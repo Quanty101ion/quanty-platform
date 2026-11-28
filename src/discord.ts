@@ -18,10 +18,11 @@ export async function startDiscord() {
     try { await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: COMMANDS }); console.log(`[discord] commands registered in guild ${guildId}`); }
     catch (e: any) { console.error(`[discord] command registration failed in ${guildId}: ${e?.message}`); }
   };
-  client.once('ready', async () => {
+  client.once('clientReady', async () => {
     const link = inviteUrl(client.user.id);
     setInviteUrl(link);
     console.log(`[discord] logged in as ${client.user.tag}; invite: ${link}`);
+    console.log(`[discord] guilds: ${client.guilds.cache.size}${client.guilds.cache.size ? '' : ' (bot is not on any server yet - use the invite link)'}`);
     for (const g of client.guilds.cache.values()) await registerFor(g.id);
   });
   client.on('guildCreate', (g: any) => registerFor(g.id));
