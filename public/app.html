@@ -5,6 +5,7 @@
 <title>Кванти — Mini App</title>
 <link rel="icon" href="/static/blackhole-sm.jpg">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/static/sound.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
 <div class="splash" id="splash" aria-hidden="true"><div class="core">
@@ -12,18 +13,19 @@
   <div class="pct"><span id="spPct">0</span><small>%</small></div>
   <div class="bar"><i id="spBar"></i></div>
   <div class="log" id="spLog"></div>
+  <div class="sndrow"><button class="snd" id="spSnd" aria-label="Звук" type="button">🔊</button><small id="spHint">коснись — включить звук 8-bit</small></div>
 </div></div>
 <script>(function(){
 if(/[?&]nosplash/.test(location.search)){document.getElementById('splash').remove();return;}
 var reduce=matchMedia('(prefers-reduced-motion:reduce)').matches, DUR=reduce?450:1900, HARD=3500;
 var steps=[[0,'init quanty.core'],[18,'verifying initData'],[38,'connecting laptop'],[58,'loading votes'],[78,'rendering art'],[96,'handshake']];
 var pctEl=document.getElementById('spPct'),bar=document.getElementById('spBar'),log=document.getElementById('spLog'),sp=document.getElementById('splash');
-var FZ=+(new URLSearchParams(location.search).get('sfreeze')||0),t0=performance.now(),dataReady=false,shown=0,done=false,cur=null;
+var FZ=+(new URLSearchParams(location.search).get('sfreeze')||0),lastPct=-1,t0=performance.now(),dataReady=false,shown=0,done=false,cur=null;
 window.splashDataReady=function(){dataReady=true;};
 function addLine(txt){ if(cur){cur.classList.remove('cur');cur.innerHTML='<b>&gt;</b> '+cur.dataset.t+'... <em>ok</em>';}
   var d=document.createElement('div');d.className='cur';d.dataset.t=txt;d.innerHTML='<b>&gt;</b> '+txt+'...';log.appendChild(d);cur=d;
   while(log.children.length>5)log.removeChild(log.firstChild);}
-function finish(){ if(done)return; done=true;
+function finish(){ if(done)return; done=true; try{window.QSound&&QSound.end();}catch(e){}
   if(cur){cur.classList.remove('cur');cur.innerHTML='<b>&gt;</b> '+cur.dataset.t+'... <em>ok</em>';}
   var d=document.createElement('div');d.innerHTML='<b>&gt;</b> ready <em>&#10003;</em>';log.appendChild(d);while(log.children.length>5)log.removeChild(log.firstChild);
   setTimeout(function(){sp.classList.add('out');setTimeout(function(){sp.remove();},650);},reduce?120:260);}
@@ -32,6 +34,7 @@ function tick(now){ var el=now-t0, p=Math.min(el/DUR,1); p=1-Math.pow(1-p,1.6); 
   if(pct>=100&&el<DUR*0.98)pct=99;
   if(FZ){pct=Math.min(pct,FZ);if(pct>=FZ){while(shown<steps.length&&steps[shown][0]<=pct){addLine(steps[shown][1]);shown++;}pctEl.textContent=pct;bar.style.width=pct+'%';return;}}
   pctEl.textContent=pct;bar.style.width=pct+'%';
+  if(pct!==lastPct){lastPct=pct;try{window.QSound&&QSound.progress(pct);}catch(e){}}
   while(shown<steps.length&&pct>=steps[shown][0]){addLine(steps[shown][1]);shown++;}
   if(pct>=100||el>=HARD+400){pctEl.textContent=100;bar.style.width='100%';finish();return;}
   requestAnimationFrame(tick);}
@@ -42,6 +45,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   <header class="top">
     <div class="avatar"><img src="/static/blackhole.jpg" alt="Кванти"></div>
     <div class="grow"><h1>Кванти</h1><small id="hello">Mini App</small></div>
+    <button class="snd" id="sndBtn" aria-label="Звук" type="button">🔊</button>
     <span class="badge hidden" id="ownerBadge">👑 владелец</span>
   </header>
 
@@ -105,6 +109,13 @@ function applyTheme() {
   if (p.destructive_text_color) root.style.setProperty('--bad', p.destructive_text_color);
 }
 const T0 = performance.now();
+(function () {
+  const S = window.QSound; const btns = [document.getElementById('spSnd'), document.getElementById('sndBtn')].filter(Boolean);
+  if (!S) { btns.forEach(b => b.remove()); return; }
+  const paint = () => { btns.forEach(b => { b.textContent = S.isMuted() ? '🔇' : '🔊'; b.setAttribute('aria-pressed', S.isMuted()); }); const hint = document.getElementById('spHint'); if (hint) hint.style.visibility = S.isUnlocked() || S.isMuted() ? 'hidden' : 'visible'; };
+  S.onChange(paint); paint();
+  btns.forEach(b => b.addEventListener('click', e => { e.stopPropagation(); S.toggle(); }));
+})();
 const hideSplash = () => { try { window.splashDataReady(); } catch {} };
 const ver = v => { try { return tw?.isVersionAtLeast(v); } catch { return false; } };
 if (tw) {
