@@ -5,7 +5,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.ts';
 import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare } from './telegram.ts';
-import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh } from './channel.ts';
+import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
+import * as sched from './schedule.ts';
 import { startDiscord } from './discord.ts';
 import { isTelegramOwner } from './auth.ts';
 
@@ -130,6 +131,28 @@ const server = createServer(async (req, res) => {
         const r = p.endsWith('/vote') ? await publishVotePost() : await publishPinPost();
         return r.ok ? json(res, 200, r) : json(res, 400, { error: r.error });
       }
+      if (m === 'GET' && p === '/api/admin/schedule') {
+        const q = sched.listQueue(); const ch = getChannel();
+        const fmt = (r: any) => ({ id: r.id, caption: r.caption, status: r.status, when: r.run_at ? sched.fmtLocal(r.run_at) : '', error: r.error, source: r.source });
+        return json(res, 200, { tz: sched.TZ_NAME, channelReady: !!(ch && ch.canPost), pending: q.pending.map(fmt), waiting: q.waiting, recent: q.recent.map(fmt) });
+      }
+      if (m === 'POST' && p === '/api/admin/schedule') {
+        const body = await readBody(req, 12 * 1024 * 1024);
+        const b64 = String(body.image || '').replace(/^data:image\/\w+;base64,/, '');
+        const buf = Buffer.from(b64, 'base64');
+        const okMagic = (buf[0] === 0xff && buf[1] === 0xd8) || (buf[0] === 0x89 && buf[1] === 0x50);
+        if (!buf.length || buf.length > 8 * 1024 * 1024 || !okMagic) return json(res, 400, { error: 'Нужна картинка JPEG/PNG до 8 МБ' });
+        const caption = String(body.caption || '');
+        if (caption.length > 1024) return json(res, 400, { error: 'Подпись длиннее 1024 символов' });
+        const now = Date.now();
+        const when = body.when === 'now' ? now : sched.parseLocalInput(body.when);
+        if (when == null || (body.when !== 'now' && when <= now)) return json(res, 400, { error: `Время должно быть в будущем (${sched.TZ_NAME})` });
+        const id = sched.addScheduledFromAdmin(buf, caption, when);
+        if (when <= now && tgMode === 'full') runScheduleNow().catch(e => console.error('[schedule] run error', e));
+        return json(res, 200, { id });
+      }
+      mm = /^\/api\/admin\/schedule\/(\d+)$/.exec(p);
+      if (m === 'DELETE' && mm) return sched.cancelScheduled(Number(mm[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'Нельзя отменить: уже отправлен или не найден' });
       if (m === 'POST' && p === '/api/admin/tasks') {
         const { title, status } = await readBody(req);
         if (!title || typeof title !== 'string') return json(res, 400, { error: 'title обязателен' });
@@ -156,5 +179,7 @@ server.listen(PORT, () => {
   if (!WEBHOOK_SECRET) console.warn('[http] TELEGRAM_WEBHOOK_SECRET not set: Telegram webhook rejects all updates');
   if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');
   setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => console.error('[tg] setup error', e));
+  logChannelStatus();
+  if (tgMode === 'full') startChannelScheduler();
   startDiscord().catch(e => console.error('[discord] start error', e));
 });

@@ -111,3 +111,53 @@ function renderTasks(el, tasks, opts = {}) {
       : `<span class="schip ${x.status}">${STATUS_RU[x.status]}</span>`}</div>`).join('')}</div>`;
   }).join('');
 }
+
+/* ---------- Channel publishing queue (admin) ---------- */
+function mountSchedule(root, getHeaders) {
+  root.innerHTML = `
+    <p class="lead" id="scInfo">Загрузка…</p>
+    <div class="form"><input type="file" id="scFile" accept="image/jpeg,image/png"></div>
+    <div class="form"><input id="scCap" placeholder="Подпись (до 1024 символов)" maxlength="1024"></div>
+    <div class="form"><input type="datetime-local" id="scWhen"><button id="scAdd">🗓 Запланировать</button><button id="scNow" class="ghost">⚡ Сейчас</button></div>
+    <small class="muted" id="scTz"></small>
+    <div id="scList"></div>`;
+  const $ = id => root.querySelector('#' + id);
+  const H = () => getHeaders();
+  async function api(method, url, body) {
+    const r = await fetch(url, { method, headers: { ...H(), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j;
+  }
+  async function toJpeg(file) { // downscale to <=1600px, JPEG
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.9);
+  }
+  async function load() {
+    try {
+      const q = await api('GET', '/api/admin/schedule');
+      $('scTz').textContent = 'Время — ' + q.tz + ' (UTC+5)';
+      $('scInfo').textContent = (q.channelReady ? '' : '⚠️ Канал не привязан — посты будут ждать. ') + (q.pending.length ? `В очереди: ${q.pending.length}` : 'Очередь пуста') + (q.waiting ? ` · ждут времени в боте: ${q.waiting}` : '');
+      $('scList').innerHTML = q.pending.map(r => `<div class="admin-row"><span>#${r.id} · ${esc(r.when)}${r.status === 'sending' ? ' (публикуется)' : ''}<br><small class="muted">${esc((r.caption || '(без подписи)').slice(0, 60))}</small></span>${r.status === 'pending' ? `<button class="danger small" data-sc-del="${r.id}">отмена</button>` : ''}</div>`).join('')
+        + (q.recent.length ? '<small class="muted">Недавние: ' + q.recent.map(r => (r.status === 'sent' ? '✅' : '❌') + '#' + r.id).join(' ') + '</small>' : '');
+    } catch (e) { $('scInfo').textContent = '⚠️ ' + e.message; }
+  }
+  async function add(now) {
+    const f = $('scFile').files[0]; if (!f) return toast('Выбери картинку');
+    if (!now && !$('scWhen').value) return toast('Выбери время');
+    if (now && !confirm('Опубликовать в канале прямо сейчас?')) return;
+    try {
+      const image = await toJpeg(f);
+      await api('POST', '/api/admin/schedule', { image, caption: $('scCap').value, when: now ? 'now' : $('scWhen').value });
+      toast(now ? 'Публикую ✅' : 'Запланировано ✅'); $('scFile').value = ''; $('scCap').value = ''; $('scWhen').value = ''; load();
+    } catch (e) { toast('⚠️ ' + e.message); }
+  }
+  $('scAdd').onclick = () => add(false); $('scNow').onclick = () => add(true);
+  $('scList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-sc-del]'); if (!b || !confirm('Отменить публикацию?')) return;
+    try { await api('DELETE', '/api/admin/schedule/' + b.dataset.scDel); toast('Отменено'); } catch (er) { toast('⚠️ ' + er.message); } load();
+  });
+  load();
+  return { reload: load };
+}

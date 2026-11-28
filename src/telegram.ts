@@ -73,9 +73,12 @@ export const OWNER_COMMANDS = [
   { command: 'channel', description: 'Канал: статус подключения' },
   { command: 'postvote', description: 'Опубликовать голосование в канале' },
   { command: 'pin', description: 'Закрепить пост «Открыть Quanty»' },
+  { command: 'queue', description: 'Очередь публикаций в канал' },
+  { command: 'cancel', description: 'Отменить пост из очереди: /cancel номер' },
+  { command: 'linkchannel', description: 'Привязать канал: /linkchannel @username' },
 ];
 const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks, /channel, /postvote, /pin';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks, /channel, /postvote, /pin, /queue, /cancel, /linkchannel';
 
 export function buildReplies(u: any, publicUrl: string): Call[] {
   if (u.message?.text) {
@@ -99,7 +102,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       const caption =
         `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n` +
         (owner
-          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📣 /channel, /postvote, /pin — канал\n📱 Всё это есть и в Mini App</blockquote>`
+          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n📱 Всё это есть и в Mini App</blockquote>`
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {

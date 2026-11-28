@@ -65,6 +65,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <p class="lead" id="chInfo">Загрузка…</p>
       <div class="form"><button id="chVote">🗳 Опубликовать голосование</button><button id="chPin" class="ghost">📌 Закрепить «Открыть Quanty»</button></div>
     </div>
+    <div class="card"><h2>🗓 Очередь публикаций</h2><div id="sched"></div></div>
     <div class="card"><h2>📝 Задачи</h2>
       <div class="form"><input id="taskTitle" placeholder="Новая задача" maxlength="200"><button id="addTask">Добавить</button></div>
       <div id="adminTasks"></div>
@@ -163,6 +164,7 @@ async function load() {
     setOwner(p.isOwner); drawPoll(p);
     if (!isOwner) return;
     loadChannel();
+    if (!window.__sc) window.__sc = mountSchedule(document.getElementById('sched'), () => H); else window.__sc.reload();
     const [s, t] = await Promise.all([fetch('/api/status', { headers: H }).then(r => r.json()), fetch('/api/tasks', { headers: H }).then(r => r.json())]);
     renderStatus(document.getElementById('status'), s);
     renderTasks(document.getElementById('tasks'), t.tasks);

@@ -5,7 +5,8 @@
  */
 import { createHash } from 'node:crypto';
 import { db, pollResults, castVote } from './db.ts';
-import { tg } from './tgapi.ts';
+import { tg, TOKEN } from './tgapi.ts';
+import * as sched from './schedule.ts';
 import { pollHtml, h, OPT_ICONS } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { BOT_USERNAME } from './brand.ts';
@@ -54,7 +55,21 @@ export function clearChannel() {
 }
 
 export const miniAppLink = () => process.env.MINIAPP_LINK || `https://t.me/${BOT_USERNAME}?startapp=vote`;
-const postUrl = (ch: ChannelInfo, messageId: number) => ch.username ? `https://t.me/${ch.username}/${messageId}` : `https://t.me/c/${String(ch.id).replace(/^-100/, '')}/${messageId}`;
+export const postUrl = (ch: ChannelInfo, messageId: number) => ch.username ? `https://t.me/${ch.username}/${messageId}` : `https://t.me/c/${String(ch.id).replace(/^-100/, '')}/${messageId}`;
+
+const BOT_ID = process.env.TELEGRAM_BOT_ID || TOKEN.split(':')[0] || '';
+export const scheduleCtx = (): sched.Ctx => ({
+  api: (m, b) => api(m, b), getChannel, miniAppLink, postUrl,
+  savePost: (c, m, k) => { savePost(c, m, k); }, ownerId: ownerTelegramId,
+});
+export const startChannelScheduler = () => sched.startScheduler(scheduleCtx());
+export const runScheduleNow = () => sched.runDue(scheduleCtx());
+export function logChannelStatus() {
+  const ch = getChannel();
+  const q = sched.listQueue();
+  console.log(ch ? `[channel] linked: ${ch.id} "${ch.title}" post=${ch.canPost} edit=${ch.canEdit} discussion=${ch.discussionId ?? 'none'}` : '[channel] NOT linked (waiting for my_chat_member, /linkchannel or a forwarded channel post)');
+  console.log(`[schedule] queue: ${q.pending.length} pending, ${q.waiting} drafts`);
+}
 
 // ---------- keyboards / texts ----------
 /** Shared (non-personal) keyboard: live percentages + link to the Mini App (web_app buttons are not allowed in channels). */
@@ -73,7 +88,7 @@ const PIN_TEXT = '💜 <b>Quanty</b>\n\nГолосуй за следующий �
 const hashOf = (...parts: unknown[]) => createHash('sha1').update(JSON.stringify(parts)).digest('hex');
 
 // ---------- posts registry ----------
-const savePost = (chat_id: number, message_id: number, kind: string, hash = '') =>
+export const savePost = (chat_id: number, message_id: number, kind: string, hash = '') =>
   db.prepare('INSERT OR REPLACE INTO channel_posts (chat_id, message_id, kind, last_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(chat_id, message_id, kind, hash, Date.now());
 const findPost = (chat_id: number, message_id: number) =>
   db.prepare('SELECT * FROM channel_posts WHERE chat_id = ? AND message_id = ?').get(chat_id, message_id) as any;
@@ -197,16 +212,35 @@ function rightsLine(m: any) {
   return `${yes(m.can_post_messages)} публикация сообщений\n${yes(m.can_edit_messages)} редактирование сообщений (нужно для живых процентов и закрепа)`;
 }
 
-async function connectChannel(chat: any, member: any) {
+/** Save the channel and return a summary for the owner. */
+async function connectChannel(chat: any, member: any): Promise<string> {
   kvSet('ch.id', String(chat.id)); kvSet('ch.title', chat.title || ''); kvSet('ch.username', chat.username || '');
   kvSet('ch.post', member.can_post_messages || member.status === 'creator' ? '1' : '0');
   kvSet('ch.edit', member.can_edit_messages || member.status === 'creator' ? '1' : '0');
   let disc = '';
   const info = await api('getChat', { chat_id: chat.id });
-  if (info.ok && info.result?.linked_chat_id) { kvSet('ch.disc', String(info.result.linked_chat_id)); disc = '\n💬 Группа обсуждения найдена — добавь туда бота админом, и я буду отвечать на комментарии.'; }
-  else kvDel('ch.disc');
+  const linked = info.ok ? info.result?.linked_chat_id : null;
+  if (linked) {
+    kvSet('ch.disc', String(linked));
+    const gm = await api('getChatMember', { chat_id: linked, user_id: Number(BOT_ID) });
+    const isAdmin = gm.ok && ['administrator', 'creator'].includes(gm.result?.status);
+    disc = gm.ok
+      ? (isAdmin ? '\n💬 Группа обсуждения подключена, бот там админ — видит все комментарии ✅' : '\n💬 Группа обсуждения найдена, но бот там не админ: сделай его админом (или выключи Group Privacy в BotFather).')
+      : '\n💬 Группа обсуждения найдена, но бота там нет — добавь его в группу админом.';
+  } else { kvDel('ch.disc'); disc = '\n💬 Группы обсуждения у канала нет (комментарии не обрабатываются).'; }
   console.log(`[channel] connected ${chat.id}`);
-  await dm(`📣 <b>Канал подключён:</b> ${h(chat.title || chat.id)}\n\nПрава бота:\n${rightsLine(member)}${disc}\n\n/postvote — опубликовать голосование\n/pin — закрепить «Открыть Quanty»\n/channel — статус`);
+  return `📣 <b>Канал подключён:</b> ${h(chat.title || chat.id)}\n\nПрава бота:\n${rightsLine(member)}${disc}\n\n/postvote — голосование · /pin — закреп · /queue — очередь постов\nПришли фото с подписью — запланирую публикацию.`;
+}
+
+/** Fallback when my_chat_member was missed: look the channel up and verify the bot is an admin there. */
+export async function linkChannel(ref: string | number): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const info = await api('getChat', { chat_id: ref });
+  if (!info.ok) return { ok: false, error: `Не нашёл канал ${ref}: ${info.description || 'нет доступа'}. Для приватного канала перешли боту любой пост из него.` };
+  const chat = info.result;
+  if (chat.type !== 'channel') return { ok: false, error: 'Это не канал (нужен именно канал, не группа).' };
+  const me = await api('getChatMember', { chat_id: chat.id, user_id: Number(BOT_ID) });
+  if (!me.ok || !['administrator', 'creator'].includes(me.result?.status)) return { ok: false, error: `Бот не администратор канала «${chat.title}». Добавь @${BOT_USERNAME} админом (публикация и редактирование сообщений) и повтори.` };
+  return { ok: true, text: await connectChannel(chat, me.result) };
 }
 
 async function onMyChatMember(u: any): Promise<boolean> {
@@ -216,7 +250,7 @@ async function onMyChatMember(u: any): Promise<boolean> {
   if (chat.type === 'channel') {
     if (active) {
       if (!byOwner) { console.log(`[channel] ignoring channel ${chat.id}: added by non-owner`); return true; }
-      await connectChannel(chat, nm);
+      await dm(await connectChannel(chat, nm));
     } else if (['left', 'kicked'].includes(nm.status) && getChannel()?.id === chat.id) {
       clearChannel();
       await dm(`⚠️ Бота убрали из канала <b>${h(chat.title || chat.id)}</b>. Подключение сброшено.`);
@@ -239,14 +273,22 @@ async function onMyChatMember(u: any): Promise<boolean> {
 
 async function onOwnerCommand(m: any): Promise<boolean> {
   const cmd = String(m.text || '').trim().split(/\s+/)[0].split('@')[0].toLowerCase();
-  if (!['/channel', '/postvote', '/pin'].includes(cmd)) return false;
+  if (!['/channel', '/postvote', '/pin', '/linkchannel'].includes(cmd)) return false;
   const chat_id = m.chat.id;
   const say = (text: string) => api('sendMessage', { chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  if (cmd === '/linkchannel') {
+    const arg = String(m.text).trim().split(/\s+/)[1] || '';
+    if (!arg) { await say('Использование: <code>/linkchannel @username</code> (или числовой id). Для приватного канала — просто перешли мне любой пост из него.'); return true; }
+    const ref = /^-?\d+$/.test(arg) ? Number(arg) : arg.startsWith('@') ? arg : '@' + arg.replace(/^https?:\/\/t\.me\//, '');
+    const r = await linkChannel(ref);
+    await say(r.ok ? r.text : `⚠️ ${h(r.error)}`);
+    return true;
+  }
   if (cmd === '/channel') {
     const ch = getChannel();
-    if (!ch) { await say('📣 <b>Канал не подключён</b>\n\nДобавь @' + BOT_USERNAME + ' админом канала (права: <i>публикация сообщений</i> и <i>редактирование сообщений</i>). Я сам определю канал и напишу тебе.'); return true; }
+    if (!ch) { await say('📣 <b>Канал не подключён</b>\n\nДобавь @' + BOT_USERNAME + ' админом канала (права: <i>публикация сообщений</i> и <i>редактирование сообщений</i>) — я сам определю канал. Если уже добавил: <code>/linkchannel @username</code> или перешли мне любой пост из канала.'); return true; }
     const n = (k: string) => Number((db.prepare('SELECT COUNT(*) c FROM channel_posts WHERE kind = ?').get(k) as any).c);
-    await say(`📣 <b>${h(ch.title)}</b>${ch.username ? ` (@${h(ch.username)})` : ''}\n${ch.canPost ? '✅' : '❌'} публикация · ${ch.canEdit ? '✅' : '❌'} редактирование\n💬 Обсуждение: ${ch.discussionId ? 'подключено' : 'нет'}\n🗳 Постов с голосованием: ${n('poll')}\n\n/postvote — опубликовать голосование\n/pin — закрепить «Открыть Quanty»`);
+    await say(`📣 <b>${h(ch.title)}</b>${ch.username ? ` (@${h(ch.username)})` : ''}\n${ch.canPost ? '✅' : '❌'} публикация · ${ch.canEdit ? '✅' : '❌'} редактирование\n💬 Обсуждение: ${ch.discussionId ? 'подключено' : 'нет'}\n🗳 Постов с голосованием: ${n('poll')}\n\n/postvote — опубликовать голосование\n/pin — закрепить «Открыть Quanty»\n/queue — очередь публикаций`);
     return true;
   }
   const r = cmd === '/postvote' ? await publishVotePost() : await publishPinPost();
@@ -275,11 +317,11 @@ async function onDiscussionMessage(m: any, now: number): Promise<boolean> {
     if (!post) return true;
     if (ch.discussionId !== m.chat.id) kvSet('ch.disc', String(m.chat.id));
     db.prepare('UPDATE channel_posts SET thread_msg_id = ? WHERE chat_id = ? AND message_id = ?').run(m.message_id, ch.id, post.message_id);
-    if (post.kind === 'poll' || post.kind === 'pin') {
+    if (['poll', 'pin', 'art'].includes(post.kind)) {
       const isPoll = post.kind === 'poll';
       const r = await api('sendMessage', {
         chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
-        text: isPoll ? '🗳 <b>Голосуй прямо здесь</b> — результаты общие с каналом и Mini App 💜' : '💜 Открывай Quanty — голосование и новинки внутри 👇',
+        text: isPoll ? '🗳 <b>Голосуй прямо здесь</b> — результаты общие с каналом и Mini App 💜' : post.kind === 'art' ? '🎨 Новый арт! Голосуй за следующий в Mini App 👇' : '💜 Открывай Quanty — голосование и новинки внутри 👇',
         reply_markup: isPoll ? channelVoteKeyboard() : pinKeyboard(),
       });
       if (r.ok && isPoll) savePost(m.chat.id, Number(r.result.message_id), 'comment', hashOf(channelVoteKeyboard()));
@@ -311,10 +353,20 @@ export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boo
   try {
     if (u.my_chat_member) return await onMyChatMember(u);
     if (u.channel_post || u.edited_channel_post || u.message_reaction || u.message_reaction_count) return true; // acknowledged, nothing to do
-    if (u.callback_query) return await onVoteCallback(u.callback_query);
+    if (u.callback_query) {
+      if (isTelegramOwner(u.callback_query.from?.id) && await sched.onScheduleCallback(u.callback_query, scheduleCtx(), now)) return true;
+      return await onVoteCallback(u.callback_query);
+    }
     const m = u.message;
     if (!m) return false;
-    if (m.chat.type === 'private') return isTelegramOwner(m.from?.id) ? await onOwnerCommand(m) : false;
+    if (m.chat.type === 'private') {
+      if (!isTelegramOwner(m.from?.id)) return false;
+      const fwd = m.forward_origin?.type === 'channel' ? m.forward_origin.chat : m.forward_from_chat?.type === 'channel' ? m.forward_from_chat : null;
+      if (fwd) { const r = await linkChannel(fwd.id); await api('sendMessage', { chat_id: m.chat.id, text: r.ok ? r.text : `⚠️ ${h(r.error)}`, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }); return true; }
+      if (m.photo) return await sched.onOwnerPhoto(m, scheduleCtx());
+      if (await onOwnerCommand(m)) return true;
+      return await sched.onOwnerText(m, scheduleCtx(), now);
+    }
     if (m.chat.type === 'group' || m.chat.type === 'supergroup') return await onDiscussionMessage(m, now);
   } catch (e) { console.error('[channel] error', e); return true; }
   return false;

@@ -23,6 +23,9 @@ const ownerCommands = [
   { command: 'channel', description: 'Канал: статус подключения' },
   { command: 'postvote', description: 'Опубликовать голосование в канале' },
   { command: 'pin', description: 'Закрепить пост «Открыть Quanty»' },
+  { command: 'queue', description: 'Очередь публикаций в канал' },
+  { command: 'cancel', description: 'Отменить пост из очереди: /cancel номер' },
+  { command: 'linkchannel', description: 'Привязать канал: /linkchannel @username' },
 ];
 const ownerId = Number(process.env.OWNER_TELEGRAM_ID || 0);
 await call('setWebhook', { url: `${url}/tg/webhook`, secret_token: secret, allowed_updates: ['message', 'callback_query', 'channel_post', 'my_chat_member', 'message_reaction', 'message_reaction_count'] });
