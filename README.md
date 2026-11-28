@@ -24,6 +24,9 @@
 | `ADMIN_TOKEN` | секрет для управления в дашборде (кнопка «Админ») и `/api/admin/*` |
 | `LAPTOP_KEY` | ключ для `POST /api/heartbeat` |
 | `DISCORD_BOT_TOKEN` | необязательно, включает Discord-бота (`/vote`, `/status`, `/tasks`) |
+| `DISCORD_LEVEL_ROLES` | необязательно: роли за уровни, `уровень:roleId` через запятую, напр. `5:123…,10:456…`. Держится только высшая достигнутая роль. Боту нужно право Manage Roles, его роль — выше этих ролей |
+| `DISCORD_CHAMPION_ROLE_ID` | необязательно: роль «Чемпион недели», каждый понедельник переходит к №1 прошлой недели |
+| `DISCORD_GUILD_ID` | необязательно: сервер для ролей (по умолчанию первый сервер бота) |
 | `PUBLIC_URL` | необязательно; по умолчанию `https://$RAILWAY_PUBLIC_DOMAIN` |
 | `DATA_DIR` | папка БД, по умолчанию `/data` в Docker |
 
@@ -37,6 +40,8 @@
 - `GET /api/me` — `{ owner, user }` по initData
 - `GET /api/status`, `GET /api/tasks` — только владелец (проверенный initData) или `Authorization: Bearer ADMIN_TOKEN`; иначе 403
 - Админ (`Authorization: Bearer <ADMIN_TOKEN>` или initData владельца): `POST /api/admin/options`, `DELETE /api/admin/options/:id`, `POST /api/admin/votes/reset`, `POST /api/admin/tasks`, `PATCH /api/admin/tasks/:id` `{status: todo|doing|done}`, `DELETE /api/admin/tasks/:id`
+
+- Сообщество (см. [docs/community.md](docs/community.md)): `GET /api/top?period=week|all` (публично, без id), `GET /api/profile`, `POST /api/link-code`, `POST /api/xp-optout` `{off}` — по initData
 
 ## Ноутбук
 

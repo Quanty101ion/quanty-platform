@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { db, pollResults, castVote } from './db.ts';
+import { telegramArtReaction } from './community.ts';
 import { tg, TOKEN } from './tgapi.ts';
 import * as sched from './schedule.ts';
 import { emitArtPublished, type ArtInfo } from './features.ts';
@@ -357,7 +358,8 @@ async function onDiscussionMessage(m: any, now: number): Promise<boolean> {
 export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boolean> {
   try {
     if (u.my_chat_member) return await onMyChatMember(u);
-    if (u.channel_post || u.edited_channel_post || u.message_reaction || u.message_reaction_count) return true; // acknowledged, nothing to do
+    if (u.message_reaction) { telegramArtReaction(u.message_reaction, now); return true; } // XP for reactions on art posts
+    if (u.channel_post || u.edited_channel_post || u.message_reaction_count) return true; // acknowledged, nothing to do
     if (u.callback_query) {
       if (isTelegramOwner(u.callback_query.from?.id) && await sched.onScheduleCallback(u.callback_query, scheduleCtx(), now)) return true;
       return await onVoteCallback(u.callback_query);
