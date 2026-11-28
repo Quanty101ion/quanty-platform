@@ -16,6 +16,7 @@ import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { logError } from './net.ts';
 import { BOT_USERNAME } from './brand.ts';
 import { noteChannelPost, noteReactionCount } from './artmeta.ts';
+import { onShutdown } from './shutdown.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS channel_posts (
@@ -75,6 +76,7 @@ export function stopChannelTasks() {
   if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
   sched.stopScheduler();
 }
+onShutdown(stopChannelTasks, 'channel');
 export const runScheduleNow = () => sched.runDue(scheduleCtx());
 export function logChannelStatus() {
   const ch = getChannel();

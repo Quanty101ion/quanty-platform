@@ -6,10 +6,11 @@ import * as store from './db.ts';
 import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, resolveIdea, tg, warnMissingBotToken } from './telegram.ts';
 import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addIdea, getIdea, listIdeas } from './features.ts';
 import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
-import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus, stopChannelTasks } from './channel.ts';
+import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
-import { startDiscord, stopDiscord } from './discord.ts';
+import { startDiscord } from './discord.ts';
+import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
 import { clientIp, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
 import { checkHttp } from './ratelimit.ts';
@@ -137,9 +138,9 @@ export const server = createServer(async (req, res) => {
     if (m === 'GET' && p === '/healthz') return json(res, 503, { ok: false, status: 'not-ready' }, headers);
     return json(res, 503, { error: 'shutting down' }, headers);
   }
+  // Counted for the whole handler run (including awaited Bot API / Discord calls), not until
+  // the socket closes: a client that hangs up early must not let the drain stop mid-work.
   inflight++;
-  let open = true;
-  res.on('close', () => { if (open) { open = false; inflight--; } });
   try {
     if (m === 'GET' && p === '/healthz') {
       const ok = store.dbHealthy();
@@ -388,35 +389,62 @@ export const server = createServer(async (req, res) => {
     const code = Number(e?.statusCode) || 400;
     if (!e?.statusCode) logError('http', e?.message || e);
     if (!res.headersSent) json(res, code, { error: code === 413 ? 'Файл слишком большой' : 'bad request' });
+  } finally {
+    inflight--;
   }
 });
 
 let drainPromise: Promise<void> | null = null;
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-/** Stop new work, wait for requests already inside the handler, then close bots and the DB. */
+/** Register a stop function that runs at the very start of the drain (Discord, queue timers, …). */
+export { onShutdown };
+export const inflightCount = () => inflight;
+
+/**
+ * Stop new work, stop background producers (onShutdown hooks: Discord client, publish-queue and
+ * channel timers), wait for requests already inside the handler, then close the server and the DB.
+ * Idempotent: a second call (or a repeated signal) returns the same promise.
+ */
 export function gracefulShutdown(opts: { exit?: boolean; signal?: string } = {}): Promise<void> {
   if (drainPromise) return drainPromise;
   const exit = opts.exit !== false;
   draining = true;
   const drainMs = readEnvInt('SHUTDOWN_DRAIN_MS', 12_000, 0, 120_000);
+  const deadline = Date.now() + drainMs;
   console.log(`[http] ${opts.signal || 'shutdown'}: draining (active ${inflight})`);
   drainPromise = (async () => {
-    const deadline = Date.now() + drainMs;
+    await runShutdownHooks(Math.min(3_000, Math.max(100, drainMs)));
     while (inflight > 0 && Date.now() < deadline) await sleep(50);
+    if (inflight > 0) console.warn(`[http] drain timeout: ${inflight} request(s) still active`);
     await sleep(20);
     await new Promise<void>(resolve => {
       server.close(() => resolve());
       server.closeAllConnections?.();
       setTimeout(resolve, 500).unref?.();
     });
-    try { stopChannelTasks(); } catch (e) { logError('http', e); }
-    try { await stopDiscord(); } catch (e) { logError('discord', e); }
     try { store.closeDb(); } catch (e) { logError('db', e); }
     console.log('[http] shutdown complete');
     if (exit) process.exit(0);
   })();
   return drainPromise;
+}
+
+/** SIGTERM/SIGINT: the first one starts the drain; repeats while draining are logged and ignored. */
+export function handleSignal(signal: string, opts: { exit?: boolean } = {}): Promise<void> {
+  if (drainPromise) {
+    console.log(`[http] ${signal} ignored: drain already in progress`);
+    return drainPromise;
+  }
+  return gracefulShutdown({ ...opts, signal });
+}
+
+let signalsInstalled = false;
+export function installSignalHandlers() {
+  if (signalsInstalled) return;
+  signalsInstalled = true;
+  process.on('SIGTERM', () => { void handleSignal('SIGTERM'); });
+  process.on('SIGINT', () => { void handleSignal('SIGINT'); });
 }
 
 export function start() {
@@ -434,8 +462,7 @@ export function start() {
     if (tgMode === 'full') startChannelScheduler();
     startDiscord().catch(e => logError('discord', e));
   });
-  process.once('SIGTERM', () => { void gracefulShutdown({ signal: 'SIGTERM' }); });
-  process.once('SIGINT', () => { void gracefulShutdown({ signal: 'SIGINT' }); });
+  installSignalHandlers();
 }
 
 const entry = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : '';

@@ -7,16 +7,23 @@ import { setDiscordSender } from './publish.ts';
 import { setDiscordEngagement } from './artmeta.ts';
 import { checkBot } from './ratelimit.ts';
 import { fetchWithTimeout, logError, retryConnect } from './net.ts';
+import { onShutdown } from './shutdown.ts';
 
 const TOO_FAST = 'Слишком часто. Подожди немного.';
 let discordClient: { destroy: () => Promise<void> | void } | null = null;
+let championTimer: ReturnType<typeof setInterval> | null = null;
+let discordStopped = false;
 
+/** Stop the gateway client and its timers. Safe to call before/while startDiscord() runs. */
 export async function stopDiscord() {
+  discordStopped = true;
+  if (championTimer) { clearInterval(championTimer); championTimer = null; }
   const c = discordClient;
   discordClient = null;
   if (!c) return;
   try { await c.destroy(); } catch (e) { logError('discord', e); }
 }
+onShutdown(stopDiscord, 'discord');
 
 export const discordEnabled = () => !!process.env.DISCORD_BOT_TOKEN;
 
@@ -25,6 +32,7 @@ export async function startDiscord() {
   const token = process.env.DISCORD_BOT_TOKEN;
   if (!token) { console.log('[discord] disabled (no DISCORD_BOT_TOKEN)'); return; }
   const d = await import('discord.js');
+  if (discordStopped) return;
   const { Client, GatewayIntentBits, REST, Routes } = d as any;
   const { Partials } = d as any;
   // One REST timeout for all calls; art cross-posts upload files up to 10 MB, so use the upload timeout (~60 s).
@@ -53,7 +61,9 @@ export async function startDiscord() {
     console.log(`[discord] guilds: ${client.guilds.cache.size}${client.guilds.cache.size ? '' : ' (bot is not on any server yet - use the invite link)'}`);
     for (const g of client.guilds.cache.values()) await registerFor(g.id);
     rotateChampion().catch(e => console.error('[discord] champion rotation failed', e?.message));
-    setInterval(() => rotateChampion().catch(e => console.error('[discord] champion rotation failed', e?.message)), 60 * 60_000).unref?.();
+    if (championTimer) clearInterval(championTimer);
+    championTimer = setInterval(() => rotateChampion().catch(e => console.error('[discord] champion rotation failed', e?.message)), 60 * 60_000);
+    championTimer.unref?.();
   });
 
   // ---------- community: XP, level roles, champion ----------
