@@ -18,7 +18,8 @@ test('icon set: 12x12 bitmaps, crisp-edge SVG with three themed colour layers', 
 
 test('every icon name used by the Mini App exists in the set', () => {
   const used = new Set<string>();
-  for (const f of ['app.html', 'common.js']) for (const m of read(f).matchAll(/(?:data-px="|px\(\s*')([a-z_]+)['"]/g)) used.add(m[1]);
+  for (const f of ['app.html', 'common.js', 'gallery.js']) for (const m of read(f).matchAll(/(?:data-px="|px\(\s*')([a-z_]+)['"]/g)) used.add(m[1]);
+  for (const m of read('gallery.js').matchAll(/'(gallery|heart_on|heart|spark|share)'/g)) used.add(m[1]);
   for (const m of read('common.js').matchAll(/OPT_ICONS = \[([^\]]+)\]/g)) for (const x of m[1].matchAll(/'([a-z_]+)'/g)) used.add(x[1]);
   assert.ok(used.size >= 20);
   for (const n of used) assert.ok(PX.names.includes(n), `missing icon: ${n}`);
