@@ -10,9 +10,11 @@ import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
 import { getChannel, publishVotePost, publishPinPost, publishNativePoll, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
+import { readLimited } from './limit-body.ts';
+import { addToInbox, approveInbox, cancelInbox, inboxImage, listInbox, rejectInbox, scheduleInbox, startArtScheduler } from './artqueue.ts';
+import { publishStats, setArtXUrl } from './artmeta.ts';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { Readable } from 'node:stream';
 import { startDiscord } from './discord.ts';
 import { isTelegramOwner } from './auth.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
@@ -72,13 +74,16 @@ function canAccessOwnerData(req: IncomingMessage) {
 async function readPublishImage(req: IncomingMessage): Promise<{ bytes: Uint8Array } | { status: number; error: string }> {
   const ct = String(req.headers['content-type'] || '');
   if (ct.startsWith('multipart/form-data')) {
-    if (Number(req.headers['content-length'] || 0) > MAX_BYTES + 1024 * 1024) return { status: 413, error: 'Файл слишком большой' };
-    const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: Readable.toWeb(req) as any, duplex: 'half' } as any).formData();
+    const raw = await readLimited(req, MAX_BYTES + 1024 * 1024);
+    if ('status' in raw) return raw;
+    const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: new Uint8Array(raw.buf) }).formData();
     const f = fd.get('image');
     if (!(f instanceof Blob)) return { status: 400, error: 'Нужно поле image (файл)' };
     return { bytes: new Uint8Array(await f.arrayBuffer()) };
   }
-  const body = await readBody(req, 16 * 1024 * 1024);
+  const raw = await readLimited(req, 16 * 1024 * 1024);
+  if ('status' in raw) return raw;
+  const body = raw.buf.length ? JSON.parse(raw.buf.toString('utf8')) : {};
   if (body.image) return { bytes: new Uint8Array(Buffer.from(String(body.image).replace(/^data:image\/[\w+]+;base64,/, ''), 'base64')) };
   if (body.url) {
     let u: URL; try { u = new URL(String(body.url)); } catch { return { status: 400, error: 'Некорректный url' }; }
@@ -92,13 +97,48 @@ async function readPublishImage(req: IncomingMessage): Promise<{ bytes: Uint8Arr
   }
   return { status: 400, error: 'Передай multipart-поле image, либо JSON {url} / {image: base64}' };
 }
+const MAX_INBOX_FILES = 8;
+function imageFromBase64(raw: unknown): Uint8Array | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const bytes = new Uint8Array(Buffer.from(s.replace(/^data:image\/[\w+.-]+;base64,/, ''), 'base64'));
+  return bytes.length ? bytes : null;
+}
+/** One or more images for the approval inbox: multipart field "image" (repeatable) or JSON {image|images, note}. */
+async function readInboxUploads(req: IncomingMessage): Promise<{ files: { bytes: Uint8Array; filename: string }[]; note: string } | { status: number; error: string }> {
+  const ct = String(req.headers['content-type'] || '');
+  const limit = MAX_INBOX_FILES * (MAX_BYTES + 256 * 1024);
+  const raw = await readLimited(req, limit);
+  if ('status' in raw) return raw;
+  if (ct.startsWith('multipart/form-data')) {
+    const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: new Uint8Array(raw.buf) }).formData();
+    const files: { bytes: Uint8Array; filename: string }[] = [];
+    for (const part of fd.getAll('image')) {
+      if (!(part instanceof Blob)) continue;
+      files.push({ bytes: new Uint8Array(await part.arrayBuffer()), filename: part instanceof File ? part.name : '' });
+      if (files.length > MAX_INBOX_FILES) return { status: 400, error: `Не больше ${MAX_INBOX_FILES} файлов за раз` };
+    }
+    const notePart = fd.get('note');
+    return { files, note: typeof notePart === 'string' ? notePart : '' };
+  }
+  let body: any = {};
+  if (raw.buf.length) {
+    try { body = JSON.parse(raw.buf.toString('utf8')); }
+    catch { return { status: 400, error: 'bad request' }; }
+  }
+  const raws = body.images != null ? (Array.isArray(body.images) ? body.images : null) : body.image != null ? [body.image] : [];
+  if (!raws) return { status: 400, error: 'images должен быть массивом' };
+  if (raws.length > MAX_INBOX_FILES) return { status: 400, error: `Не больше ${MAX_INBOX_FILES} файлов за раз` };
+  const files = raws.map((raw: unknown, i: number) => ({ bytes: imageFromBase64(raw) || new Uint8Array(), filename: `image-${i + 1}` })).filter((f: { bytes: Uint8Array }) => f.bytes.length);
+  return { files, note: String(body.note || '') };
+}
 function isPrivateAddress(a: string) {
   if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(a) || /^172\.(1[6-9]|2\d|3[01])\./.test(a)) return true;
   const v = a.toLowerCase();
   return v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80') || v.startsWith('::ffff:127.') || v.startsWith('::ffff:10.') || v.startsWith('::ffff:192.168.');
 }
 
-const server = createServer(async (req, res) => {
+export const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   const p = url.pathname; const m = req.method || 'GET';
   try {
@@ -122,6 +162,14 @@ const server = createServer(async (req, res) => {
       const got = await readPublishImage(req);
       if ('error' in got) return json(res, got.status, { error: got.error });
       const r = await publishPlainArt(got.bytes, { force: url.searchParams.get('force') === '1', notify: url.searchParams.get('notify') === '1' });
+      return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+    }
+    const xm = /^\/api\/publish-art\/(\d+)\/x-url$/.exec(p);
+    if (m === 'POST' && xm) {
+      if (!isPublishAuth(req.headers.authorization) && !canAccessOwnerData(req)) return json(res, 401, { error: 'unauthorized' });
+      const body = await readBody(req);
+      if (body.url == null && body.x_url == null) return json(res, 400, { error: 'Передай url' });
+      const r = setArtXUrl(Number(xm[1]), body.url ?? body.x_url);
       return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
     }
 
@@ -391,6 +439,53 @@ const server = createServer(async (req, res) => {
       }
       mm = /^\/api\/admin\/schedule\/(\d+)$/.exec(p);
       if (m === 'DELETE' && mm) return sched.cancelScheduled(Number(mm[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'Нельзя отменить: уже отправлен или не найден' });
+      if (m === 'GET' && p === '/api/admin/inbox') return json(res, 200, listInbox());
+      if (m === 'POST' && p === '/api/admin/inbox') {
+        const got = await readInboxUploads(req);
+        if ('error' in got) return json(res, got.status, { error: got.error });
+        if (!got.files.length) return json(res, 400, { error: 'Нужна картинка JPEG, PNG или WEBP' });
+        const added: { id: number }[] = [];
+        const errors: { filename: string; error: string }[] = [];
+        for (const f of got.files) {
+          const r = addToInbox(f.bytes, { note: got.note, filename: f.filename });
+          if (r.ok) added.push({ id: r.id });
+          else errors.push({ filename: f.filename, error: r.error });
+        }
+        if (!added.length) return json(res, 400, { error: errors[0]?.error || 'Не удалось добавить', errors });
+        return json(res, 200, { ok: true, added, errors });
+      }
+      const inboxImg = /^\/api\/admin\/inbox\/(\d+)\/image$/.exec(p);
+      if (m === 'GET' && inboxImg) {
+        const img = inboxImage(Number(inboxImg[1]));
+        if (!img) return json(res, 404, { error: 'Превью нет' });
+        res.writeHead(200, { 'content-type': img.mime, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' });
+        res.end(img.bytes);
+        return;
+      }
+      let am = /^\/api\/admin\/inbox\/(\d+)\/(approve|reject|schedule|cancel)$/.exec(p);
+      if (am && (m === 'POST' || (m === 'DELETE' && am[2] === 'cancel'))) {
+        const id = Number(am[1]);
+        if (am[2] === 'reject') {
+          const r = rejectInbox(id);
+          return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+        }
+        if (am[2] === 'cancel') {
+          const r = cancelInbox(id);
+          return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+        }
+        if (am[2] === 'schedule') {
+          const body = await readBody(req);
+          if (typeof body.when !== 'string') return json(res, 400, { error: `Время в формате ГГГГ-ММ-ДДTчч:мм (${sched.TZ_NAME}, UTC+5)` });
+          const r = scheduleInbox(id, body.when);
+          return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+        }
+        const r = await approveInbox(id, { force: url.searchParams.get('force') === '1' });
+        return r.ok ? json(res, 200, { ok: true, id: r.id, publishedId: r.publishedId }) : json(res, r.status, { error: r.error });
+      }
+      if (m === 'GET' && p === '/api/admin/publish-stats') {
+        const days = Number(url.searchParams.get('days') || 14);
+        return json(res, 200, await publishStats({ days, live: url.searchParams.get('live') === '1' }));
+      }
       if (m === 'POST' && p === '/api/admin/tasks') {
         const { title, status } = await readBody(req);
         if (!title || typeof title !== 'string') return json(res, 400, { error: 'title обязателен' });
@@ -416,6 +511,8 @@ server.listen(PORT, () => {
   if (!ADMIN_TOKEN) console.warn('[http] ADMIN_TOKEN not set: admin API disabled');
   if (!WEBHOOK_SECRET) console.warn('[http] TELEGRAM_WEBHOOK_SECRET not set: Telegram webhook rejects all updates');
   if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');
+  if (!process.env.PUBLISH_KEY) console.warn('[http] PUBLISH_KEY not set: POST /api/publish-art accepts only ADMIN_TOKEN');
+  startArtScheduler();
   setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => console.error('[tg] setup error', e));
   logChannelStatus();
   if (tgMode === 'full') startChannelScheduler();

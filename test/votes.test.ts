@@ -26,7 +26,7 @@ test('migration keeps the art poll and can add columns twice', () => {
     user_name TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new',
     option_id INTEGER, created_at INTEGER NOT NULL)`);
   db.prepare(`INSERT INTO ideas (source, user_key, text, created_at) VALUES ('tg', 'tg:9', 'старая идея', 10)`).run();
-  db.prepare('DELETE FROM schema_migrations WHERE id = ?').run('20261128_votes_ideas');
+  db.prepare('DELETE FROM votes_migrations WHERE id = ?').run('20261128_votes_ideas');
   v.migrate();
   assert.strictEqual(pollResults().options.length, n);
   assert.strictEqual(pollResults().options[0].title, title);

@@ -37,11 +37,11 @@ function ensureColumn(table: string, column: string, ddl: string) {
 
 /** Idempotent. Creates new tables and adds columns; never drops or rewrites existing rows. */
 export function migrate() {
-  db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+  db.exec(`CREATE TABLE IF NOT EXISTS votes_migrations (
     id TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
-  const done = !!db.prepare('SELECT 1 FROM schema_migrations WHERE id = ?').get(MIGRATION);
+  const done = !!db.prepare('SELECT 1 FROM votes_migrations WHERE id = ?').get(MIGRATION);
   if (done) {
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contests'").get()) {
       ensureColumn('contests', 'hide_results', 'hide_results INTEGER NOT NULL DEFAULT 1');
@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS contest_votes (
       closed_at INTEGER
     )`);
   } else ensureColumn('ideas', 'closed_at', 'closed_at INTEGER');
-  db.prepare('INSERT INTO schema_migrations (id) VALUES (?)').run(MIGRATION);
+  db.prepare('INSERT INTO votes_migrations (id) VALUES (?)').run(MIGRATION);
   backfillAccounts();
 }
 
