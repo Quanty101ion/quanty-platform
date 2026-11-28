@@ -7,9 +7,11 @@
  */
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { db } from './db.ts';
+import { db, restoredOnBoot } from './db.ts';
 import { ownerTelegramId } from './auth.ts';
 import { tg, TOKEN } from './tgapi.ts';
+import { errText, logError, redact } from './net.ts';
+import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { backupConfig, listBackupFiles, newestBackupMs, planBackup, stampIso, stampToMs } from './backup.ts';
 
 const bootedAt = Date.now();
@@ -81,16 +83,21 @@ export function evaluateBoot(prevHeartbeat: string | null, cleanExit: string | n
 }
 
 export function noteBoot(): string | null {
-  const msg = evaluateBoot(kvGet(HB), kvGet(CLEAN));
+  // After RESTORE_ON_BOOT the kv rows come from the snapshot, which was taken from a running process.
+  const msg = restoredFrom ? null : evaluateBoot(kvGet(HB), kvGet(CLEAN));
   kvSet(CLEAN, '0');
   kvSet(HB, new Date().toISOString());
   return msg;
 }
 export function markCleanExit() { kvSet(CLEAN, '1'); }
 
+/** Set by db.ts when RESTORE_ON_BOOT swapped the database in: the restored kv carries the old clean_exit/heartbeat. */
+let restoredFrom: string | null = null;
+export function noteRestoredOnBoot(from: string) { restoredFrom = from; }
+
 let stopping = false;
 export function markShuttingDown() { stopping = true; }
-export function isShuttingDown() { return stopping; }
+export function isShuttingDown() { return stopping || shutdownStarted(); }
 
 export type DiscordState = 'unknown' | 'disabled' | 'starting' | 'ready' | 'error' | 'disconnected';
 let discordState: DiscordState = 'unknown';
@@ -110,6 +117,22 @@ function esc(s: string) {
 }
 export function alertText(source: string, message: string) {
   return `⚠️ <b>Quanty</b>\n<code>${esc(source)}</code>\n${esc(message)}`;
+}
+
+/**
+ * Cooldown key for a message: the same failure with a different path, file name, timestamp or
+ * counter is the same alert (a backup retry names a new .tmp file every time).
+ */
+export function alertKey(source: string, message: string): string {
+  const norm = message
+    .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?/g, '<time>')
+    .replace(/(?:[A-Za-z]:)?(?:\/|\\)[^\s'"`,;)]+/g, '<path>')
+    .replace(/\bquanty-[\w.-]+/g, '<file>')
+    .replace(/\d{3,}/g, '#')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return `${source}:${norm}`;
 }
 
 function loadBook(): AlertBook {
@@ -142,7 +165,7 @@ let alertSender: AlertSender = defaultAlertSender;
 export function _setAlertSender(f: AlertSender | null) { alertSender = f || defaultAlertSender; }
 
 export async function reportError(source: string, message: string, opts: { alert?: boolean } = {}) {
-  const text = String(message || 'error').replace(/\s+/g, ' ').slice(0, 300);
+  const text = redact(String(message || 'error')).replace(/\s+/g, ' ').slice(0, 300);
   recordEvent(source, text);
   if (source === 'telegram') lastTgError = text;
   if (opts.alert === false) return { sent: false as const, reason: 'recorded' as const };
@@ -150,7 +173,7 @@ export async function reportError(source: string, message: string, opts: { alert
   if (!alertsEnabled()) return { sent: false as const, reason: 'disabled' as const };
   const now = Date.now();
   const book = loadBook();
-  const decision = admitAlert(book, `${source}:${text}`, now, alertPolicy());
+  const decision = admitAlert(book, alertKey(source, text), now, alertPolicy());
   saveBook(book);
   if (!decision.ok) {
     console.log(`[monitor] alert suppressed (${decision.reason}) ${source}`);
@@ -234,37 +257,83 @@ export function metrics() {
   };
 }
 
+/**
+ * Fatal path (uncaughtException / unhandledRejection). The server registers its drain here
+ * (gracefulShutdown with exit:false), so onShutdown hooks still run; the process then exits 1,
+ * so Railway's ON_FAILURE policy restarts it. clean_exit stays 0: the next boot reports it.
+ */
+type FatalDrain = () => Promise<unknown>;
+let fatalDrain: FatalDrain | null = null;
+export function setFatalDrain(fn: FatalDrain | null) { fatalDrain = fn; }
+let crashing = false;
+export function isCrashing() { return crashing; }
+const FATAL_REPORT_MS = 2_500;
+const FATAL_DRAIN_MS = 5_000;
+const within = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() => {}), new Promise(r => setTimeout(r, ms).unref?.())]);
+
+export async function handleFatal(kind: string, err: unknown, exit: (code: number) => void = code => process.exit(code)) {
+  if (crashing) return;
+  crashing = true;
+  logError('monitor', `${kind}: ${err instanceof Error ? (err.stack || err.message) : String(err)}`);
+  await within(reportError('process', `${kind === 'uncaughtException' ? 'падение' : kind}: ${errText(err)}`), FATAL_REPORT_MS);
+  if (fatalDrain) await within(Promise.resolve().then(() => fatalDrain!()), FATAL_DRAIN_MS);
+  exit(1);
+}
+
 let guards = false;
+/**
+ * SIGTERM/SIGINT are not handled here: server.ts installSignalHandlers() drains and runs the
+ * onShutdown hooks (stopMonitor marks the clean exit there). This only turns a crash into
+ * report → drain → exit 1. An unhandled rejection is treated as a crash, like Node's default.
+ */
 export function installProcessGuards() {
   if (guards) return;
   guards = true;
-  const stop = () => {
-    markShuttingDown();
-    try { markCleanExit(); } catch { /* db already closed */ }
-    process.exit(0);
-  };
-  process.once('SIGTERM', stop);
-  process.once('SIGINT', stop);
-  process.on('uncaughtException', (err) => {
-    console.error('[monitor] uncaughtException', err);
-    Promise.race([
-      reportError('process', `падение: ${err?.message || err}`),
-      new Promise(r => setTimeout(r, 2500)),
-    ]).finally(() => process.exit(1));
-  });
-  process.on('unhandledRejection', (err: any) => {
-    console.error('[monitor] unhandledRejection', err);
-    reportError('process', `unhandledRejection: ${err?.message || err}`).catch(() => {});
-  });
+  process.on('uncaughtException', err => { void handleFatal('uncaughtException', err); });
+  process.on('unhandledRejection', err => { void handleFatal('unhandledRejection', err); });
+}
+
+let beat: ReturnType<typeof setInterval> | null = null;
+export function startBeat() {
+  if (beat) return;
+  beat = setInterval(() => { try { kvSet(HB, new Date().toISOString()); } catch { /* db closed */ } }, 60_000);
+  beat.unref?.();
+}
+export function stopBeat() {
+  if (beat) clearInterval(beat);
+  beat = null;
+}
+
+/**
+ * onShutdown hook: stop the heartbeat and record a clean exit. Runs at the start of the drain,
+ * before the database is closed. A crash (handleFatal) does not count as clean.
+ */
+export function stopMonitor() {
+  markShuttingDown();
+  stopBeat();
+  if (crashing) return;
+  try { markCleanExit(); } catch { /* db already closed */ }
 }
 
 let monitorStarted = false;
 export function startMonitor() {
   if (monitorStarted) return;
   monitorStarted = true;
+  if (restoredOnBoot?.ok) restoredFrom = restoredOnBoot.from;
   const msg = noteBoot();
+  if (restoredOnBoot && !restoredOnBoot.ok) reportError('restore', `Восстановление при старте не выполнено: ${restoredOnBoot.error}`).catch(() => {});
   if (msg) reportError('process', msg).catch(() => {});
-  const beat = setInterval(() => { try { kvSet(HB, new Date().toISOString()); } catch { /* ignore */ } }, 60_000);
-  beat.unref?.();
+  if (restoredFrom) reportError('restore', `База восстановлена из бэкапа при старте (${restoredFrom})`).catch(() => {});
+  startBeat();
+  onShutdown(stopMonitor, 'monitor');
   installProcessGuards();
+}
+
+/** Tests only. */
+export function _resetMonitorForTests() {
+  stopBeat();
+  monitorStarted = false;
+  stopping = false;
+  crashing = false;
+  restoredFrom = null;
 }
