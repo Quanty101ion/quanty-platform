@@ -15,6 +15,7 @@ export async function startDiscord() {
   const rest = new REST({ version: '10' }).setToken(token);
 
   const registerFor = async (guildId: string) => {
+    console.log(`[discord] guild: "${client.guilds.cache.get(guildId)?.name}" (${guildId})`);
     try { await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: COMMANDS }); console.log(`[discord] commands registered in guild ${guildId}`); }
     catch (e: any) { console.error(`[discord] command registration failed in ${guildId}: ${e?.message}`); }
   };
