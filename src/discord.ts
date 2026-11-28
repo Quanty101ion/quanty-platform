@@ -4,6 +4,7 @@ import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
 import { tg, TOKEN as TG_TOKEN } from './tgapi.ts';
 import { setDiscordSender } from './publish.ts';
+import { setDiscordEngagement } from './artmeta.ts';
 
 export const discordEnabled = () => !!process.env.DISCORD_BOT_TOKEN;
 
@@ -136,7 +137,20 @@ export async function startDiscord() {
     if (!ch?.isTextBased?.()) throw new Error('выбранный канал не текстовый или недоступен');
     const sent = await ch.send({ files: [{ attachment: Buffer.from(bytes), name: filename }] });
     if (sent?.id) rememberDiscordArt(sent.id);
-    return { status: 'sent' };
+    return { status: 'sent', messageId: sent?.id ? String(sent.id) : '' };
+  });
+
+  setDiscordEngagement(async (messageId: string) => {
+    if (!client.isReady?.()) return null;
+    const channelId = crosspostChannelId();
+    if (!channelId) return null;
+    const ch = await client.channels.fetch(channelId);
+    if (!ch?.isTextBased?.() || !ch.messages?.fetch) return null;
+    const msg = await ch.messages.fetch(messageId);
+    let reactions = 0;
+    const cache = msg?.reactions?.cache;
+    if (cache) for (const r of cache.values()) reactions += Number(r.count) || 0;
+    return { reactions };
   });
 
   await client.login(token);

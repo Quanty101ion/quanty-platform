@@ -14,6 +14,7 @@ import { pollHtml, h, OPT_ICONS } from './format.ts';
 import { bilingual } from './i18n.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { BOT_USERNAME } from './brand.ts';
+import { noteChannelPost, noteReactionCount } from './artmeta.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS channel_posts (
@@ -371,8 +372,9 @@ async function onDiscussionMessage(m: any, now: number): Promise<boolean> {
 export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boolean> {
   try {
     if (u.my_chat_member) return await onMyChatMember(u);
+    if (u.channel_post || u.edited_channel_post) { noteChannelPost(u.channel_post || u.edited_channel_post); return true; }
+    if (u.message_reaction_count) { noteReactionCount(u.message_reaction_count); return true; }
     if (u.message_reaction) { telegramArtReaction(u.message_reaction, now); return true; } // XP for reactions on art posts
-    if (u.channel_post || u.edited_channel_post || u.message_reaction_count) return true; // acknowledged, nothing to do
     if (u.callback_query) {
       if (isTelegramOwner(u.callback_query.from?.id) && await sched.onScheduleCallback(u.callback_query, scheduleCtx(), now)) return true;
       return await onVoteCallback(u.callback_query);
