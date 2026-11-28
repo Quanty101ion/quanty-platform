@@ -97,7 +97,7 @@ const server = createServer(async (req, res) => {
     if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim() });
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
-    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'quanty-px-sm.png');
+    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'quanty-bot-sm.png');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
     if (m === 'POST' && p === '/tg/webhook') {
