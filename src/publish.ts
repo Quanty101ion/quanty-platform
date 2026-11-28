@@ -81,9 +81,11 @@ async function doPublish(bytes: Uint8Array, opts: PublishMeta): Promise<PublishR
   const url = postUrl(ch, mid);
   savePost(ch.id, mid, 'art_plain'); // no auto-comment under plain posts
   const id = Number(db.prepare('INSERT INTO published_arts (ts, sha, tg_message_id, tg_url) VALUES (?, ?, ?, ?)').run(now, sha, mid, url).lastInsertRowid);
-  const fileId = String(r.result?.photo?.at?.(-1)?.file_id || '');
+  const photos = Array.isArray(r.result?.photo) ? r.result.photo : [];
+  const fileId = String(photos.at?.(-1)?.file_id || '');
+  const thumbFileId = String(photos[0]?.file_id || '');
   const galleryId = recordGalleryArt({
-    publishedId: id, fileId, url, sha, createdAt: now,
+    publishedId: id, fileId, thumbFileId, url, sha, createdAt: now,
     tags: opts.tags, xUrl: opts.xUrl, authorKey: opts.authorKey,
   });
   console.log(`[publish] art #${id} -> gallery #${galleryId}, telegram message ${mid}`);

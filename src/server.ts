@@ -142,7 +142,13 @@ export const server = createServer(async (req, res) => {
       return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
     }
 
-    const gal = await handleGallery(m, url, telegramUser(req));
+    // initData is verified inside gallery, and only on routes that need the user (not on image/thumb).
+    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req) });
+    if (gal?.file) {
+      res.writeHead(gal.status, gal.file.headers);
+      res.end(gal.file.bytes);
+      return;
+    }
     if (gal) return json(res, gal.status, gal.body);
 
     if (m === 'GET' && p === '/api/me') {

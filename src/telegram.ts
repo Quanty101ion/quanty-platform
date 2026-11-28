@@ -32,8 +32,9 @@ export function verifyInitData(initData: string, maxAgeSec = 86400): { id: numbe
     const p2 = new URLSearchParams(params); p2.delete('hash');
     const dc = [...p2.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
     const secret = createHmac('sha256', 'WebAppData').update(TOKEN).digest();
-    const calc = createHmac('sha256', secret).update(dc).digest('hex');
-    valid = calc.length === hash.length && timingSafeEqual(Buffer.from(calc), Buffer.from(hash));
+    const calc = Buffer.from(createHmac('sha256', secret).update(dc).digest('hex'));
+    const given = Buffer.from(hash);
+    if (calc.length === given.length) valid = timingSafeEqual(calc, given);
   }
   if (!valid && signature) {
     const p2 = new URLSearchParams(params); p2.delete('hash'); p2.delete('signature');
@@ -42,7 +43,9 @@ export function verifyInitData(initData: string, maxAgeSec = 86400): { id: numbe
   }
   if (!valid) return null;
   const authDate = Number(params.get('auth_date') || 0);
-  if (!authDate || Date.now() / 1000 - authDate > maxAgeSec) return null;
+  const nowSec = Date.now() / 1000;
+  // Reject missing, expired, and future dates (30s skew so a slightly fast client clock still works).
+  if (!Number.isFinite(authDate) || authDate <= 0 || authDate > nowSec + 30 || nowSec - authDate > maxAgeSec) return null;
   try {
     const u = JSON.parse(params.get('user') || 'null');
     if (!u?.id) return null;

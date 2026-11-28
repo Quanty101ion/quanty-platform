@@ -1,32 +1,48 @@
 /**
  * Public art gallery. Every successful POST /api/publish-art is stored here
  * (file id, post URL, sha256, time, optional tags and x_url). Likes are one per
- * Telegram user. Art of the day is chosen once per Asia/Yekaterinburg date.
+ * Telegram user. Art of the day is a pure function of the Yekaterinburg date and
+ * the visible arts — GET does not write and does not post.
+ *
+ * schema_migrations and published_arts.x_url belong to feat/publishing. This module
+ * does not create that table or that column. If x_url (or file_id) is already on
+ * published_arts, backfill copies it.
  */
 import { createHash } from 'node:crypto';
 import { db } from './db.ts';
-import { ownerTelegramId } from './auth.ts';
+import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { getChannel, callApi } from './channel.ts';
 import { tg as realTg } from './tgapi.ts';
-import { awardXp } from './xp-hook.ts';
+import { verifyInitData } from './telegram.ts';
+import { awardGalleryLike } from './xp-hook.ts';
 
 const PAGE_SIZE = 20;
 export const GALLERY_PAGE_SIZE = PAGE_SIZE;
 export const TZ_NAME = 'Asia/Yekaterinburg';
 const TZ_OFFSET_MS = 5 * 3_600_000;
 const TAG_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
+const AUTHOR_NAME = 'Quanty';
+const SHARE_LIMIT = 8;
+const SHARE_WINDOW_MS = 10 * 60_000;
+const PENDING_MS = 10 * 60_000;
+const FILE_CACHE = 'public, max-age=86400';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS gallery_arts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   published_id INTEGER UNIQUE,
   file_id TEXT NOT NULL DEFAULT '',
+  thumb_file_id TEXT NOT NULL DEFAULT '',
   url TEXT NOT NULL DEFAULT '',
   sha TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   tags TEXT NOT NULL DEFAULT '[]',
   x_url TEXT NOT NULL DEFAULT '',
-  author_key TEXT NOT NULL DEFAULT ''
+  author_key TEXT NOT NULL DEFAULT '',
+  author_name TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  caption TEXT NOT NULL DEFAULT '',
+  hidden INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS gallery_arts_created ON gallery_arts (created_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS gallery_likes (
@@ -38,28 +54,57 @@ CREATE TABLE IF NOT EXISTS gallery_likes (
 CREATE INDEX IF NOT EXISTS gallery_likes_art ON gallery_likes (art_id);
 `);
 
-export type GalleryArt = {
+function columnExists(table: string, column: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  return rows.some(c => c.name === column);
+}
+function addColumn(table: string, column: string, ddl: string) {
+  if (!columnExists(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+addColumn('gallery_arts', 'thumb_file_id', `TEXT NOT NULL DEFAULT ''`);
+addColumn('gallery_arts', 'author_name', `TEXT NOT NULL DEFAULT ''`);
+addColumn('gallery_arts', 'title', `TEXT NOT NULL DEFAULT ''`);
+addColumn('gallery_arts', 'caption', `TEXT NOT NULL DEFAULT ''`);
+addColumn('gallery_arts', 'hidden', `INTEGER NOT NULL DEFAULT 0`);
+
+export type PublicArt = {
   id: number;
-  fileId: string;
-  url: string;
-  sha: string;
-  createdAt: string;
+  title: string | null;
+  caption: string | null;
+  author: { name: string };
   tags: string[];
-  xUrl: string | null;
   likes: number;
   liked: boolean;
+  createdAt: string;
+  postUrl: string;
+  xUrl: string | null;
+  hasImage: boolean;
+  image: string;
+  thumb: string;
 };
 export type TgUser = { id: number; name: string } | null;
-export type GalleryReply = { status: number; body: unknown };
+export type GalleryReply = {
+  status: number;
+  body?: unknown;
+  file?: { bytes: Uint8Array; headers: Record<string, string> };
+};
+export type GalleryAuth = { initData?: string; admin?: boolean };
 
 let nowFn = () => Date.now();
 /** Tests pin the clock (art of the day and like XP timestamps). */
 export const _setNow = (f: () => number) => { nowFn = f; };
 
-type ShareApi = (method: string, body?: Record<string, unknown>) => Promise<any>;
-let shareApi: ShareApi = realTg;
-/** Tests stub savePreparedInlineMessage. */
-export const _setShareApi = (f: ShareApi) => { shareApi = f; };
+type Api = (method: string, body?: Record<string, unknown>) => Promise<any>;
+let shareApi: Api | null = null;
+/** Tests stub savePreparedInlineMessage. Production uses the Bot API, and only when a token is set. */
+export const _setShareApi = (f: Api) => { shareApi = f; };
+
+type Loaded = { ok: true; bytes: Uint8Array; mime: string } | { ok: false; status: number; error: string };
+let fileLoader: ((fileId: string) => Promise<Loaded>) | null = null;
+/** Tests stub the Telegram file download. The real loader never returns a bot file URL. */
+export const _setFileLoader = (f: ((fileId: string) => Promise<Loaded>) | null) => { fileLoader = f; };
+
+const shareHits = new Map<number, number[]>();
 
 const kvGet = (k: string): string | null => ((db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as any)?.v) ?? null;
 const kvSet = (k: string, v: string) => {
@@ -77,7 +122,7 @@ export function yekaterinburgDateKey(now = Date.now()): string {
   return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
 }
 
-/** Stable pick: sha256(day) modulo the sorted id list. The stored id does not move for the rest of that date. */
+/** Stable pick: sha256(day) modulo the sorted id list. Pure — nothing is stored. */
 export function pickArtId(ids: number[], dayKey: string): number {
   const sorted = [...ids].sort((a, b) => a - b);
   const n = createHash('sha256').update(`quanty-art-of-day:${dayKey}`).digest().readUInt32BE(0);
@@ -152,49 +197,88 @@ function parseTags(s: string): string[] {
   } catch { return []; }
 }
 
-function toArt(r: any): GalleryArt {
+function toPublic(r: any): PublicArt {
+  const id = Number(r.id);
+  const title = String(r.title || '');
+  const caption = String(r.caption || '');
   return {
-    id: Number(r.id),
-    fileId: String(r.file_id || ''),
-    url: String(r.url || ''),
-    sha: String(r.sha || ''),
-    createdAt: new Date(Number(r.created_at)).toISOString(),
+    id,
+    title: title || null,
+    caption: caption || null,
+    author: { name: String(r.author_name || '') || AUTHOR_NAME },
     tags: parseTags(String(r.tags || '[]')),
-    xUrl: r.x_url ? String(r.x_url) : null,
     likes: Number(r.likes || 0),
     liked: Number(r.liked) === 1,
+    createdAt: new Date(Number(r.created_at)).toISOString(),
+    postUrl: String(r.url || ''),
+    xUrl: r.x_url ? String(r.x_url) : null,
+    hasImage: !!r.file_id,
+    image: `/api/gallery/${id}/image`,
+    thumb: `/api/gallery/${id}/thumb`,
   };
 }
 
 const ART_SELECT = `
-  SELECT id, file_id, url, sha, created_at, tags, x_url,
+  SELECT id, file_id, thumb_file_id, url, sha, created_at, tags, x_url, title, caption, author_name, author_key, hidden,
     (SELECT COUNT(*) FROM gallery_likes l WHERE l.art_id = gallery_arts.id) AS likes,
     EXISTS(SELECT 1 FROM gallery_likes l WHERE l.art_id = gallery_arts.id AND l.user_id = ?) AS liked
   FROM gallery_arts`;
+const VISIBLE = `hidden = 0 AND file_id != ''`;
 
-/** Copy already-published arts into the gallery. Idempotent; does not update or delete published_arts. */
+/** Copy published arts into the gallery. Idempotent. Does not add columns to published_arts. */
 export function backfillPublishedArts() {
   const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='published_arts'").get();
   if (!has) return 0;
   const author = defaultAuthorKey();
-  return db.prepare(`
+  const xExpr = columnExists('published_arts', 'x_url') ? `COALESCE(p.x_url, '')` : `''`;
+  const fileExpr = columnExists('published_arts', 'file_id') ? `COALESCE(p.file_id, '')` : `''`;
+  const n = db.prepare(`
     INSERT INTO gallery_arts (published_id, file_id, url, sha, created_at, tags, x_url, author_key)
-    SELECT p.id, '', COALESCE(p.tg_url, ''), p.sha, p.ts, '[]', '', ?
+    SELECT p.id, ${fileExpr}, COALESCE(p.tg_url, ''), p.sha, p.ts, '[]', ${xExpr}, ?
     FROM published_arts p
     WHERE NOT EXISTS (SELECT 1 FROM gallery_arts g WHERE g.published_id = p.id)
   `).run(author).changes;
+  restoreMissingFileIds();
+  return n;
+}
+
+/**
+ * Fill empty gallery file_id from published_arts when that table actually stored one
+ * (file_id or photo_file_id). The plain sendPhoto response is not kept today, so rows
+ * that never had a file id stay empty and are left out of the grid.
+ */
+export function restoreMissingFileIds(): number {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='published_arts'").get()) return 0;
+  const col = columnExists('published_arts', 'file_id') ? 'file_id'
+    : columnExists('published_arts', 'photo_file_id') ? 'photo_file_id' : '';
+  if (!col) return 0;
+  return db.prepare(`
+    UPDATE gallery_arts SET file_id = (
+      SELECT p.${col} FROM published_arts p
+      WHERE p.id = gallery_arts.published_id AND COALESCE(p.${col}, '') != ''
+    )
+    WHERE file_id = '' AND published_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM published_arts p
+        WHERE p.id = gallery_arts.published_id AND COALESCE(p.${col}, '') != ''
+      )
+  `).run().changes;
 }
 
 export type GalleryRecord = {
   publishedId: number;
   fileId: string;
+  thumbFileId?: string;
   url: string;
   sha: string;
   createdAt: number;
   tags?: string[];
   xUrl?: string;
-  /** undefined → channel owner (OWNER_TELEGRAM_ID). '' → no author. */
+  title?: string;
+  caption?: string;
+  /** undefined → channel owner (OWNER_TELEGRAM_ID). '' → no author key (display name stays Quanty). */
   authorKey?: string;
+  authorName?: string;
 };
 
 export function recordGalleryArt(row: GalleryRecord): number {
@@ -203,42 +287,49 @@ export function recordGalleryArt(row: GalleryRecord): number {
   const xNorm = normalizeXUrl(row.xUrl || '');
   const xUrl = xNorm.ok ? xNorm.xUrl : '';
   const author = row.authorKey === undefined ? defaultAuthorKey() : row.authorKey;
+  const authorName = String(row.authorName || '').slice(0, 80);
+  const title = String(row.title || '').slice(0, 120);
+  const caption = String(row.caption || '').slice(0, 1000);
+  const thumb = row.thumbFileId || '';
   const existing = db.prepare('SELECT id FROM gallery_arts WHERE published_id = ?').get(row.publishedId) as any;
   if (existing) {
-    db.prepare('UPDATE gallery_arts SET file_id = ?, url = ?, sha = ?, tags = ?, x_url = ?, author_key = ? WHERE id = ?')
-      .run(row.fileId, row.url, row.sha, tags, xUrl, author, existing.id);
+    db.prepare(`UPDATE gallery_arts SET file_id = ?, thumb_file_id = ?, url = ?, sha = ?, tags = ?, x_url = ?,
+      author_key = ?, author_name = ?, title = ?, caption = ? WHERE id = ?`)
+      .run(row.fileId, thumb, row.url, row.sha, tags, xUrl, author, authorName, title, caption, existing.id);
     return Number(existing.id);
   }
-  return Number(db.prepare(`INSERT INTO gallery_arts (published_id, file_id, url, sha, created_at, tags, x_url, author_key)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(row.publishedId, row.fileId, row.url, row.sha, row.createdAt, tags, xUrl, author).lastInsertRowid);
+  return Number(db.prepare(`INSERT INTO gallery_arts
+    (published_id, file_id, thumb_file_id, url, sha, created_at, tags, x_url, author_key, author_name, title, caption)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(row.publishedId, row.fileId, thumb, row.url, row.sha, row.createdAt, tags, xUrl, author, authorName, title, caption).lastInsertRowid);
 }
 
 function listArts(page: number, sort: 'new' | 'top', tag: string, userId: number | null) {
-  const where = `WHERE (? = '' OR EXISTS (SELECT 1 FROM json_each(gallery_arts.tags) j WHERE j.value = ?))`;
+  const where = `WHERE ${VISIBLE} AND (? = '' OR EXISTS (SELECT 1 FROM json_each(gallery_arts.tags) j WHERE j.value = ?))`;
   const order = sort === 'top' ? 'ORDER BY likes DESC, created_at DESC, id DESC' : 'ORDER BY created_at DESC, id DESC';
   const total = Number((db.prepare(`SELECT COUNT(*) c FROM gallery_arts ${where}`).get(tag, tag) as any).c);
+  const pages = total === 0 ? 0 : Math.ceil(total / PAGE_SIZE);
   const rows = db.prepare(`${ART_SELECT} ${where} ${order} LIMIT ? OFFSET ?`)
     .all(userId ?? 0, tag, tag, PAGE_SIZE, (page - 1) * PAGE_SIZE) as any[];
   return {
-    arts: rows.map(toArt),
+    arts: rows.map(toPublic),
     page,
     pageSize: PAGE_SIZE,
-    pages: total === 0 ? 0 : Math.ceil(total / PAGE_SIZE),
+    pages,
     total,
-    sort,
-    tag: tag || null,
+    hasMore: page < pages,
   };
 }
 
-function getArt(id: number, userId: number | null): GalleryArt | null {
-  const r = db.prepare(`${ART_SELECT} WHERE id = ?`).get(userId ?? 0, id) as any;
-  return r ? toArt(r) : null;
+function getArtRow(id: number, userId: number | null) {
+  return db.prepare(`${ART_SELECT} WHERE id = ? AND hidden = 0`).get(userId ?? 0, id) as any;
 }
 
 function listTags() {
   const rows = db.prepare(`
     SELECT j.value AS tag, COUNT(*) AS count
     FROM gallery_arts, json_each(gallery_arts.tags) j
+    WHERE ${VISIBLE}
     GROUP BY j.value
     ORDER BY count DESC, tag ASC`).all() as any[];
   return { tags: rows.map(r => ({ tag: String(r.tag), count: Number(r.count) })) };
@@ -251,20 +342,13 @@ function likeCount(artId: number, userId: number) {
 }
 
 function setLike(artId: number, user: { id: number; name: string }, on: boolean): GalleryReply {
-  const row = db.prepare('SELECT id, author_key FROM gallery_arts WHERE id = ?').get(artId) as any;
-  if (!row) return { status: 404, body: { error: 'Арт не найден' } };
+  const row = db.prepare('SELECT id, author_key, hidden FROM gallery_arts WHERE id = ?').get(artId) as any;
+  if (!row || row.hidden) return { status: 404, body: { error: 'Арт не найден' } };
   if (on) {
     const inserted = db.prepare('INSERT OR IGNORE INTO gallery_likes (art_id, user_id, created_at) VALUES (?, ?, ?)').run(artId, user.id, nowFn()).changes;
     if (inserted) {
-      const author = String(row.author_key || '');
-      try {
-        awardXp(`tg:${user.id}`, 'like', {
-          eventKey: `like:${artId}:${user.id}`,
-          ...(author ? { targetUserId: author } : {}),
-          name: user.name,
-          now: nowFn(),
-        });
-      } catch (e: any) { console.error('[gallery] xp', e?.message); }
+      try { awardGalleryLike(artId, user, String(row.author_key || ''), nowFn()); }
+      catch (e: any) { console.error('[gallery] xp', e?.message); }
     }
   } else {
     db.prepare('DELETE FROM gallery_likes WHERE art_id = ? AND user_id = ?').run(artId, user.id);
@@ -272,32 +356,36 @@ function setLike(artId: number, user: { id: number; name: string }, on: boolean)
   return { status: 200, body: likeCount(artId, user.id) };
 }
 
+/** Visible arts only (has a file id, not hidden). Does not write. */
 export function resolveArtOfDay(now = nowFn()): { date: string; artId: number } | null {
   const date = yekaterinburgDateKey(now);
-  const key = `gallery.aotd.${date}`;
-  const ids = (db.prepare('SELECT id FROM gallery_arts ORDER BY id').all() as any[]).map(r => Number(r.id));
+  const ids = (db.prepare(`SELECT id FROM gallery_arts WHERE ${VISIBLE} ORDER BY id`).all() as any[]).map(r => Number(r.id));
   if (!ids.length) return null;
-  const saved = Number(kvGet(key) || 0);
-  if (saved && ids.includes(saved)) return { date, artId: saved };
-  const artId = pickArtId(ids, date);
-  kvSet(key, String(artId));
-  return { date, artId };
+  return { date, artId: pickArtId(ids, date) };
 }
 
-async function maybePostArtOfDay(date: string, art: GalleryArt) {
+/** Channel post for the art of the day. Not called from GET. A pending flag older than 10 minutes is retried. */
+export async function postArtOfDayIfDue(now = nowFn()): Promise<void> {
   if (!artOfDayPostEnabled()) return;
-  const flag = `gallery.aotd.posted.${date}`;
-  const cur = kvGet(flag);
-  if (cur === '1' || cur === 'pending' || cur === 'err' || cur === 'skip') return;
-  if (!art.fileId) { kvSet(flag, 'skip'); return; }
+  const pick = resolveArtOfDay(now);
+  if (!pick) return;
+  const flag = `gallery.aotd.posted.${pick.date}`;
+  const cur = kvGet(flag) || '';
+  if (cur === '1' || cur === 'err' || cur === 'skip') return;
+  if (cur.startsWith('pending:')) {
+    const ts = Number(cur.slice(8));
+    if (Number.isFinite(ts) && now - ts < PENDING_MS) return;
+  }
+  const row = db.prepare('SELECT file_id FROM gallery_arts WHERE id = ?').get(pick.artId) as any;
+  if (!row?.file_id) { kvSet(flag, 'skip'); return; }
   const ch = getChannel();
   if (!ch?.canPost) return;
-  kvSet(flag, 'pending');
+  kvSet(flag, `pending:${now}`);
   try {
-    const [y, mo, d] = date.split('-');
+    const [y, mo, d] = pick.date.split('-');
     const r = await callApi('sendPhoto', {
       chat_id: ch.id,
-      photo: art.fileId,
+      photo: row.file_id,
       caption: `🎨 <b>Арт дня</b> · ${d}.${mo}.${y}`,
       parse_mode: 'HTML',
     });
@@ -309,18 +397,41 @@ async function maybePostArtOfDay(date: string, art: GalleryArt) {
   }
 }
 
+let aotdTimer: NodeJS.Timeout | null = null;
+export function startArtOfDayScheduler() {
+  if (aotdTimer || !artOfDayPostEnabled()) return;
+  aotdTimer = setInterval(() => postArtOfDayIfDue().catch(e => console.error('[gallery] art of day', e?.message)), 60_000);
+  aotdTimer.unref?.();
+  postArtOfDayIfDue().catch(e => console.error('[gallery] art of day', e?.message));
+}
+
+function shareAllowed(userId: number, now: number): boolean {
+  const prev = (shareHits.get(userId) || []).filter(t => now - t < SHARE_WINDOW_MS);
+  if (prev.length >= SHARE_LIMIT) { shareHits.set(userId, prev); return false; }
+  prev.push(now);
+  shareHits.set(userId, prev);
+  return true;
+}
+
+async function callShare(method: string, body: Record<string, unknown>) {
+  if (shareApi) return shareApi(method, body);
+  if (!process.env.TELEGRAM_BOT_TOKEN) return { ok: false, description: 'no token' };
+  return realTg(method, body);
+}
+
 async function shareArt(artId: number, user: { id: number; name: string }): Promise<GalleryReply> {
-  const art = getArt(artId, user.id);
-  if (!art) return { status: 404, body: { error: 'Арт не найден' } };
-  if (!process.env.TELEGRAM_BOT_TOKEN) return { status: 503, body: { error: 'Нужен TELEGRAM_BOT_TOKEN' } };
-  if (!art.fileId) return { status: 409, body: { error: 'У арта нет file_id — поделиться им пока нельзя' } };
-  const r = await shareApi('savePreparedInlineMessage', {
+  const row = getArtRow(artId, user.id);
+  if (!row) return { status: 404, body: { error: 'Арт не найден' } };
+  if (!row.file_id) return { status: 409, body: { error: 'У арта нет картинки — поделиться им нельзя' } };
+  if (!shareApi && !process.env.TELEGRAM_BOT_TOKEN) return { status: 503, body: { error: 'Нужен TELEGRAM_BOT_TOKEN' } };
+  if (!shareAllowed(user.id, nowFn())) return { status: 429, body: { error: 'Слишком много отправок, попробуй чуть позже' } };
+  const r = await callShare('savePreparedInlineMessage', {
     user_id: user.id,
     result: {
       type: 'photo',
-      id: `g${art.id}u${user.id}`.slice(0, 64),
-      photo_file_id: art.fileId,
-      ...(art.xUrl ? { caption: art.xUrl.slice(0, 1024) } : {}),
+      id: `g${artId}u${user.id}`.slice(0, 64),
+      photo_file_id: row.file_id,
+      ...(row.x_url ? { caption: String(row.x_url).slice(0, 1024) } : {}),
     },
     allow_user_chats: true,
     allow_bot_chats: true,
@@ -332,16 +443,69 @@ async function shareArt(artId: number, user: { id: number; name: string }): Prom
   return { status: 200, body: { preparedMessageId: String(prepared) } };
 }
 
-const needUser = (user: TgUser): GalleryReply | null => user ? null : { status: 401, body: { error: 'Только из Telegram Mini App' } };
+const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+
+/** Download a Telegram file by file_id. The bot file URL stays on the server. */
+async function loadTelegramFile(fileId: string): Promise<Loaded> {
+  if (fileLoader) return fileLoader(fileId);
+  const token = process.env.TELEGRAM_BOT_TOKEN || '';
+  if (!token) return { ok: false, status: 503, error: 'Нужен TELEGRAM_BOT_TOKEN' };
+  const meta = await realTg('getFile', { file_id: fileId });
+  const path = String(meta?.result?.file_path || '');
+  if (!meta?.ok || !path || path.includes('..') || path.startsWith('/')) return { ok: false, status: 502, error: 'Не удалось получить файл' };
+  let bytes: Uint8Array;
+  try {
+    const r = await fetch(`https://api.telegram.org/file/bot${token}/${path}`);
+    if (!r.ok) return { ok: false, status: 502, error: 'Не удалось скачать файл' };
+    bytes = new Uint8Array(await r.arrayBuffer());
+  } catch {
+    return { ok: false, status: 502, error: 'Не удалось скачать файл' };
+  }
+  const ext = path.split('.').pop()?.toLowerCase() || '';
+  return { ok: true, bytes, mime: MIME[ext] || 'application/octet-stream' };
+}
+
+async function sendImage(artId: number, kind: 'image' | 'thumb'): Promise<GalleryReply> {
+  const row = db.prepare('SELECT file_id, thumb_file_id, hidden FROM gallery_arts WHERE id = ?').get(artId) as any;
+  if (!row || row.hidden) return { status: 404, body: { error: 'Арт не найден' } };
+  const fileId = kind === 'thumb' ? (row.thumb_file_id || row.file_id) : row.file_id;
+  if (!fileId) return { status: 404, body: { error: 'У арта нет картинки' } };
+  const got = await loadTelegramFile(fileId);
+  if (!got.ok) return { status: got.status, body: { error: got.error } };
+  return {
+    status: 200,
+    file: {
+      bytes: got.bytes,
+      headers: { 'content-type': got.mime, 'cache-control': FILE_CACHE, 'x-content-type-options': 'nosniff' },
+    },
+  };
+}
+
+function hideArt(artId: number): GalleryReply {
+  const row = db.prepare('SELECT id FROM gallery_arts WHERE id = ? AND hidden = 0').get(artId) as any;
+  if (!row) return { status: 404, body: { error: 'Арт не найден' } };
+  db.prepare('UPDATE gallery_arts SET hidden = 1 WHERE id = ?').run(artId);
+  return { status: 200, body: { ok: true, hidden: true } };
+}
+
+function userOf(auth: GalleryAuth): TgUser {
+  if (!auth.initData) return null;
+  return verifyInitData(auth.initData);
+}
 
 /**
  * Gallery HTTP API. Returns null when the path is not under /api/gallery.
- * `user` is the verified Mini App user (X-Telegram-Init-Data), or null.
+ * initData is checked only for routes that need the user (list/detail/art-of-day when the
+ * header is present, and like/share/hide). Image and thumb never verify it.
  */
-export async function handleGallery(method: string, url: URL, user: TgUser): Promise<GalleryReply | null> {
+export async function handleGallery(method: string, url: URL, auth: GalleryAuth = {}): Promise<GalleryReply | null> {
   const p = url.pathname;
   if (p !== '/api/gallery' && !p.startsWith('/api/gallery/')) return null;
   const m = method.toUpperCase();
+
+  const media = /^\/api\/gallery\/(\d+)\/(image|thumb)$/.exec(p);
+  if (media && m === 'GET') return sendImage(Number(media[1]), media[2] as 'image' | 'thumb');
+  if (media) return { status: 405, body: { error: 'method not allowed' } };
 
   if (p === '/api/gallery') {
     if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
@@ -361,6 +525,7 @@ export async function handleGallery(method: string, url: URL, user: TgUser): Pro
       if (tags.tags.length !== 1) return { status: 400, body: { error: 'Укажи один тег' } };
       tag = tags.tags[0];
     }
+    const user = userOf(auth);
     return { status: 200, body: listArts(page, sortRaw, tag, user?.id ?? null) };
   }
 
@@ -373,25 +538,33 @@ export async function handleGallery(method: string, url: URL, user: TgUser): Pro
     if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
     const pick = resolveArtOfDay();
     if (!pick) return { status: 404, body: { error: 'В галерее пока нет артов' } };
-    const art = getArt(pick.artId, user?.id ?? null);
-    if (!art) return { status: 404, body: { error: 'В галерее пока нет артов' } };
-    await maybePostArtOfDay(pick.date, art);
-    return { status: 200, body: { date: pick.date, tz: TZ_NAME, art } };
+    const row = getArtRow(pick.artId, userOf(auth)?.id ?? null);
+    if (!row) return { status: 404, body: { error: 'В галерее пока нет артов' } };
+    return { status: 200, body: { date: pick.date, art: toPublic(row) } };
   }
 
   const one = /^\/api\/gallery\/(\d+)$/.exec(p);
   if (one) {
-    if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
-    const art = getArt(Number(one[1]), user?.id ?? null);
-    return art ? { status: 200, body: art } : { status: 404, body: { error: 'Арт не найден' } };
+    const id = Number(one[1]);
+    if (m === 'GET') {
+      const row = getArtRow(id, userOf(auth)?.id ?? null);
+      return row ? { status: 200, body: toPublic(row) } : { status: 404, body: { error: 'Арт не найден' } };
+    }
+    if (m === 'DELETE') {
+      const admin = !!auth.admin;
+      const user = admin ? null : userOf(auth);
+      if (!admin && !(user && isTelegramOwner(user.id))) return { status: 403, body: { error: 'forbidden' } };
+      return hideArt(id);
+    }
+    return { status: 405, body: { error: 'method not allowed' } };
   }
 
   const sub = /^\/api\/gallery\/(\d+)\/(like|share)$/.exec(p);
   if (sub) {
     const id = Number(sub[1]);
     const action = sub[2];
-    const denied = needUser(user);
-    if (denied || !user) return denied;
+    const user = userOf(auth);
+    if (!user) return { status: 401, body: { error: 'Только из Telegram Mini App' } };
     if (action === 'like' && m === 'POST') return setLike(id, user, true);
     if (action === 'like' && m === 'DELETE') return setLike(id, user, false);
     if (action === 'share' && m === 'POST') return shareArt(id, user);
@@ -400,3 +573,5 @@ export async function handleGallery(method: string, url: URL, user: TgUser): Pro
 
   return { status: 404, body: { error: 'not found' } };
 }
+
+if (artOfDayPostEnabled()) startArtOfDayScheduler();

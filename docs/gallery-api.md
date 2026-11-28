@@ -1,59 +1,44 @@
 # Галерея артов
 
-Код: `src/gallery.ts`. Контракт согласован с Mini App (`feat/gallery-ui`).
+Код: `src/gallery.ts`. Контракт для Mini App (фронт подстраивается под этот документ).
 
-Авторизация там, где она нужна, — заголовок `X-Telegram-Init-Data` (та же проверка, что у голосования: HMAC, если есть токен бота, иначе Ed25519). Невалидный или просроченный initData для чтения равен анониму. Для лайка и шаринга без валидного initData ответ `401` `{ "error": "Только из Telegram Mini App" }`.
+Чтение списка, карточки, арта дня, тегов и картинок публичное. `X-Telegram-Init-Data` проверяется только там, где нужен пользователь: список, карточка и арт дня — если заголовок передан, чтобы заполнить `liked`; лайк и шаринг — всегда, иначе `401`. Картинки (`/image`, `/thumb`) заголовок не смотрят.
 
-Ошибки везде: `{ "error": "..." }`.
+Ошибки: `{ "error": "..." }`.
 
-## Откуда берутся арты
+## Откуда берётся арт
 
-Успешный `POST /api/publish-art` пишет строку в `published_arts` и копию в `gallery_arts`: `file_id` фото из Telegram, URL поста, sha256 файла, время, теги и `x_url`, если их передали.
+Успешный `POST /api/publish-art` пишет строку в `published_arts` и карточку в `gallery_arts`: file_id (крупный размер), thumb file_id (меньший, если Telegram его вернул), URL поста, sha256, время, теги и `x_url`.
 
-Необязательные поля публикации (JSON-тело, multipart-поля или query):
+Таблица `schema_migrations` и колонка `published_arts.x_url` принадлежат ветке публикаций. Галерея их не создаёт. Если колонка `x_url` или `file_id` на `published_arts` уже есть, копирование её подхватывает.
 
-| Поле | Формат |
-|---|---|
-| `tags` | массив строк, строка через запятую или `#тег`. До 8 штук, каждый 1–32 символа (буквы, цифры, `_`, `-`). Регистр сбрасывается |
-| `x_url` / `xUrl` | `https://…`, до 500 символов |
-| `author` | `tg:<id>`, `dc:<id>` или числовой Telegram id. Если не передан, автор — `tg:$OWNER_TELEGRAM_ID` (для антифарма лайков). В ответах галереи автор не отдаётся |
-
-В ответ публикации добавлен `galleryId` — id арта в галерее.
+Старые строки без file_id остаются с `hasImage: false`. В сетку, теги и арт дня они не попадают, `POST .../share` отвечает `409`. `GET /api/gallery/:id` такую карточку всё ещё отдаёт.
 
 ## Объект арта
 
 ```json
 {
   "id": 12,
-  "fileId": "AgACAgQAAxkBAAI...",
-  "url": "https://t.me/c/4428564359/120",
-  "sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-  "createdAt": "2026-11-28T15:04:00.000Z",
-  "tags": ["winter", "night"],
-  "xUrl": "https://x.com/quanty/status/1",
+  "title": null,
+  "caption": null,
+  "author": { "name": "Quanty" },
+  "tags": ["winter"],
   "likes": 3,
-  "liked": false
+  "liked": false,
+  "createdAt": "2026-11-28T15:04:00.000Z",
+  "postUrl": "https://t.me/c/4428564359/120",
+  "xUrl": null,
+  "hasImage": true,
+  "image": "/api/gallery/12/image",
+  "thumb": "/api/gallery/12/thumb"
 }
 ```
 
-- `fileId` — file_id Telegram. Пустая строка у артов, которые попали в галерею только миграцией старых `published_arts` (у них не сохранился file_id).
-- `url` — ссылка на пост в канале.
-- `sha` — sha256 байтов картинки.
-- `createdAt` — UTC ISO, момент публикации.
-- `xUrl` — `null`, если ссылки на пост в X нет.
-- `liked` — лайк текущего пользователя. Без валидного initData всегда `false`.
+`title` и `caption` — `null`, если пусто. `author.name` по умолчанию `"Quanty"`. `image` и `thumb` — относительные пути этого же сервера. Ссылку `api.telegram.org/file/bot<TOKEN>` клиент не получает.
 
 ## GET /api/gallery?page=&sort=new|top&tag=
 
-Список. Чтение публичное.
-
-| Query | По умолчанию | |
-|---|---|---|
-| `page` | `1` | целое ≥ 1 |
-| `sort` | `new` | `new` — сначала свежие; `top` — сначала по числу лайков, при равенстве свежее |
-| `tag` | нет | один тег, точное совпадение после нормализации |
-
-Размер страницы фиксирован: 20.
+`page` с 1, `sort` — `new` (по умолчанию) или `top`, `tag` — один тег. Страница 20. В выдаче только арты с картинкой и не скрытые.
 
 `200`
 
@@ -64,125 +49,73 @@
   "pageSize": 20,
   "pages": 0,
   "total": 0,
-  "sort": "new",
-  "tag": null
+  "hasMore": false
 }
 ```
 
-`tag` в ответе — `null`, если фильтр не задан, иначе нормализованный тег. `pages` — `0`, если артов нет.
-
-`400` — неизвестный `sort`, плохая страница или некорректный тег (в том числе больше одного).
+`hasMore` — есть ли следующая страница.
 
 ```bash
-curl -s 'https://HOST/api/gallery?page=1&sort=top&tag=winter' \
-  -H 'X-Telegram-Init-Data: …'
+curl -s 'https://HOST/api/gallery?page=1&sort=top&tag=winter'
 ```
 
 ## GET /api/gallery/tags
 
-Все теги, которые есть хотя бы у одного арта.
-
-`200`
-
-```json
-{ "tags": [ { "tag": "winter", "count": 4 }, { "tag": "neon", "count": 1 } ] }
-```
-
-Сортировка: по `count` убыванию, затем по имени.
+`{ "tags": [ { "tag": "winter", "count": 4 } ] }` — только по видимым артам.
 
 ## GET /api/gallery/art-of-day
 
-Один арт на календарные сутки **Asia/Yekaterinburg (UTC+5, без DST)**. Выбор детерминированный (sha256 даты по отсортированным id) и **записывается на эти сутки**: новые арты, опубликованные позже в тот же день, выбор не меняют. Если сохранённый арт исчез, выбор считается заново.
+Один видимый арт на календарные сутки Asia/Yekaterinburg (UTC+5). Выбор — sha256 даты по отсортированным id, без записи в базу и без поста в канал.
 
-`200`
+`200` `{ "date": "2026-11-28", "art": { ... } }`
 
-```json
-{
-  "date": "2026-11-28",
-  "tz": "Asia/Yekaterinburg",
-  "art": { "id": 12, "fileId": "…", "url": "…", "sha": "…", "createdAt": "…", "tags": [], "xUrl": null, "likes": 0, "liked": false }
-}
-```
+`404`, если видимых артов нет.
 
-`404` `{ "error": "В галерее пока нет артов" }`, если галерея пустая.
-
-Пост этого арта в канал выключен, пока `GALLERY_ART_OF_DAY_POST` не равен `1`, `true` или `yes`. Когда флаг включён, первый запрос за эти сутки (при привязанном канале и непустом `fileId`) один раз шлёт фото в канал. Повторного поста в те же сутки нет. Ошибка Telegram не ломает ответ эндпоинта.
+Пост в канал делает отдельный планировщик, и только если `GALLERY_ART_OF_DAY_POST` равен `1`, `true` или `yes`. Флаг `pending` старше 10 минут считается зависшим и запрос повторяется. `GET` этот планировщик не запускает.
 
 ## GET /api/gallery/:id
 
-`200` — объект арта. `404` `{ "error": "Арт не найден" }`.
+Карточка, в том числе с `hasImage: false`. Скрытый арт — `404`.
 
-## POST /api/gallery/:id/like
+## GET /api/gallery/:id/image и GET /api/gallery/:id/thumb
 
-Поставить лайк. Один лайк на пользователя: повторный POST не увеличивает счётчик.
+Тело — байты файла. Заголовки: `Content-Type` картинки и `Cache-Control: public, max-age=86400`. Файл забирается через Bot API `getFile` на сервере. `thumb` использует меньший file_id, а если его нет — тот же, что и `image`.
 
-`200`
+`404` если арта нет, он скрыт или без картинки. `503` без токена бота.
 
-```json
-{ "liked": true, "likes": 4 }
+## POST и DELETE /api/gallery/:id/like
+
+Нужен initData. Один лайк на пользователя. Ответ `{ "liked": true, "likes": 4 }`. Повторный POST счётчик не увеличивает. Снятие — `DELETE`, тот же объект.
+
+Новый лайк зовёт уже существующие причины XP (новую причину `like` галерея не заводит):
+
+```ts
+awardXp(`tg:${userId}`, 'like_given', { eventKey: `like:${artId}:${userId}`, targetUserId: authorKey, name });
+awardXp(authorKey, 'like_received', { eventKey: `like:${artId}:${userId}`, targetUserId: `tg:${userId}` });
 ```
 
-`401` без initData, `404` если арта нет.
-
-## DELETE /api/gallery/:id/like
-
-Снять лайк. Повторный DELETE остаётся `{ "liked": false, "likes": N }`.
-
-`200` — тот же объект `{ "liked", "likes" }`. `401` / `404` как у POST.
-
-```bash
-curl -s -X POST "https://HOST/api/gallery/12/like" -H 'X-Telegram-Init-Data: …'
-curl -s -X DELETE "https://HOST/api/gallery/12/like" -H 'X-Telegram-Init-Data: …'
-```
+Лайк своего арта в галерее остаётся, XP лайкнувшему не начисляется (`blocked: 'self'`). Снятие лайка XP не отзывает.
 
 ## POST /api/gallery/:id/share
 
-Готовит сообщение для `Telegram.WebApp.shareMessage`. Бот вызывает `savePreparedInlineMessage`: фото по `file_id` арта (`InlineQueryResultCachedPhoto`), `user_id` из initData. Разрешены личные чаты, чаты с ботами, группы и каналы (`allow_user_chats`, `allow_bot_chats`, `allow_group_chats`, `allow_channel_chats`).
+initData обязателен. `savePreparedInlineMessage`: фото по file_id, `user_id` из initData, разрешены личные чаты, чаты с ботами, группы и каналы.
 
-`200`
+`200` `{ "preparedMessageId": "…" }`
 
-```json
-{ "preparedMessageId": "abc123" }
-```
+`409` без картинки, `429` если больше 8 шарингов за 10 минут, `401` без initData.
 
-`401` без initData, `404` если арта нет, `409` если у арта нет `file_id`, `503` без `TELEGRAM_BOT_TOKEN`, `502` если Bot API не вернул id.
+## DELETE /api/gallery/:id
 
-```bash
-curl -s -X POST "https://HOST/api/gallery/12/share" -H 'X-Telegram-Init-Data: …'
-```
+Скрытие админом: `Authorization: Bearer ADMIN_TOKEN` или initData владельца. Строка остаётся, из сетки, арта дня, картинок и шаринга пропадает. `{ "ok": true, "hidden": true }`. Иначе `403`.
 
-## XP за лайк
+## Миграция
 
-Только новый лайк (не повтор и не снятие) вызывает `awardXp` из `src/community.ts` через тонкую обёртку `src/xp-hook.ts`. `community.ts` эта ветка не меняет.
+`CREATE TABLE IF NOT EXISTS` и `ALTER TABLE ... ADD COLUMN`, только для `gallery_arts` / `gallery_likes`. Существующие строки не удаляются. Колонки, которые добавляет ветка публикаций, не создаются здесь.
 
-```ts
-awardXp(`tg:${userId}`, 'like', {
-  eventKey: `like:${artId}:${userId}`,
-  targetUserId: authorKey, // автор арта, антифарм: свой арт не даёт XP
-  name,
-});
-```
+## Env
 
-- `reason` — `like`. Правило регистрирует `xp-hook` (1 XP, до 20 в сутки, кулдаун 5 с), только если в `XP_RULES` его ещё нет.
-- `eventKey` стабильный: снять лайк и поставить снова не фармит XP (`blocked: 'duplicate'`).
-- `targetUserId` — автор. Лайк своего арта сохраняется в галерее, но XP не начисляется (`blocked: 'self'`).
-- Снятие лайка XP не отзывает. Сбой XP не отменяет лайк.
-
-## Миграция SQLite
-
-При старте, если таблиц ещё нет (`CREATE TABLE IF NOT EXISTS`, данные не стираются):
-
-- `gallery_arts` — id, `published_id` (уникальная связь с `published_arts`), `file_id`, `url`, `sha`, `created_at`, `tags` (JSON-массив), `x_url`, `author_key`
-- `gallery_likes` — `(art_id, user_id)` первичный ключ
-
-Уже опубликованные строки `published_arts` один раз копируются в галерею (`INSERT … WHERE NOT EXISTS`). `published_arts`, голоса, задачи и остальное не изменяются и не удаляются. У скопированных старых артов `file_id` пустой: шаринг и пост «арт дня» для них недоступны, пока арт не публиковался уже с галереей.
-
-Выбор арта дня лежит в `kv`: `gallery.aotd.YYYY-MM-DD`.
+`GALLERY_ART_OF_DAY_POST` — пусто значит не постить. `1` / `true` / `yes` включает планировщик поста арта дня.
 
 ## Проверка
 
-```bash
-npm test
-```
-
-Смотреть `test/gallery.test.ts`: список и пагинация, `sort=top`, фильтр тега, лайки (один на пользователя, снятие, XP и антифарм), арт дня на границе суток Екатеринбурга, шаринг, миграция без потери `published_arts`.
+`npm test` на Node 24. Тесты галереи не задают `TELEGRAM_BOT_TOKEN` и не ходят на `api.telegram.org`.
