@@ -20,9 +20,12 @@ const ownerCommands = [
   ...publicCommands,
   { command: 'status', description: 'Статус ноутбука' },
   { command: 'tasks', description: 'Список задач' },
+  { command: 'channel', description: 'Канал: статус подключения' },
+  { command: 'postvote', description: 'Опубликовать голосование в канале' },
+  { command: 'pin', description: 'Закрепить пост «Открыть Quanty»' },
 ];
 const ownerId = Number(process.env.OWNER_TELEGRAM_ID || 0);
-await call('setWebhook', { url: `${url}/tg/webhook`, secret_token: secret, allowed_updates: ['message', 'callback_query'] });
+await call('setWebhook', { url: `${url}/tg/webhook`, secret_token: secret, allowed_updates: ['message', 'callback_query', 'channel_post', 'my_chat_member', 'message_reaction', 'message_reaction_count'] });
 await call('setMyCommands', { commands: publicCommands });
 await call('setMyCommands', { commands: publicCommands, language_code: 'ru' });
 if (ownerId) {

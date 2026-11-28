@@ -61,6 +61,10 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <div id="optList"></div>
       <div style="margin-top:12px"><button class="danger small" id="resetVotes">Сбросить все голоса</button></div>
     </div>
+    <div class="card"><h2>📣 Канал</h2>
+      <p class="lead" id="chInfo">Загрузка…</p>
+      <div class="form"><button id="chVote">🗳 Опубликовать голосование</button><button id="chPin" class="ghost">📌 Закрепить «Открыть Quanty»</button></div>
+    </div>
     <div class="card"><h2>📝 Задачи</h2>
       <div class="form"><input id="taskTitle" placeholder="Новая задача" maxlength="200"><button id="addTask">Добавить</button></div>
       <div id="adminTasks"></div>
@@ -119,6 +123,16 @@ const A = (method, url, body) => fetch(url, { method, headers: { ...H, 'content-
   .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); toast('⚠️ ' + (j.error || 'Ошибка ' + r.status)); hap('error'); } else { toast('Готово ✅'); hap('success'); } return load(); });
 document.getElementById('addOpt').onclick = () => { const t = optTitle.value.trim(); if (t) A('POST', '/api/admin/options', { title: t, description: optDesc.value.trim() }); optTitle.value = optDesc.value = ''; };
 document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
+async function loadChannel() {
+  try {
+    const c = await fetch('/api/admin/channel', { headers: H }).then(r => r.json());
+    document.getElementById('chInfo').textContent = c.connected ? `Канал: ${c.title}${c.username ? ' (@' + c.username + ')' : ''}. Публикация: ${c.canPost ? 'да' : 'нет'}, обсуждение: ${c.discussion ? 'подключено' : 'нет'}.` : 'Канал не подключён: добавь бота админом канала (публикация и редактирование сообщений).';
+    ['chVote', 'chPin'].forEach(i => document.getElementById(i).disabled = !c.connected);
+  } catch {}
+}
+const chAct = (url, ok) => async () => { if (!confirm(ok)) return; const r = await fetch(url, { method: 'POST', headers: H }); const j = await r.json().catch(() => ({})); toast(r.ok ? 'Опубликовано ✅' : '⚠️ ' + (j.error || r.status)); hap(r.ok ? 'success' : 'error'); };
+document.getElementById('chVote').onclick = chAct('/api/admin/channel/vote', 'Опубликовать голосование в канале?');
+document.getElementById('chPin').onclick = chAct('/api/admin/channel/pin', 'Опубликовать и закрепить пост в канале?');
 document.getElementById('addTask').onclick = () => { const t = taskTitle.value.trim(); if (t) A('POST', '/api/admin/tasks', { title: t }); taskTitle.value = ''; };
 document.getElementById('adminTasks').addEventListener('click', e => { const b = e.target.closest('[data-act=del]'); if (b && confirm('Удалить задачу?')) A('DELETE', '/api/admin/tasks/' + b.dataset.id); });
 document.getElementById('adminTasks').addEventListener('change', e => { const s = e.target.closest('[data-act=status]'); if (s) A('PATCH', '/api/admin/tasks/' + s.dataset.id, { status: s.value }); });
@@ -148,6 +162,7 @@ async function load() {
     const p = await fetch('/api/poll', { headers: H }).then(r => r.json());
     setOwner(p.isOwner); drawPoll(p);
     if (!isOwner) return;
+    loadChannel();
     const [s, t] = await Promise.all([fetch('/api/status', { headers: H }).then(r => r.json()), fetch('/api/tasks', { headers: H }).then(r => r.json())]);
     renderStatus(document.getElementById('status'), s);
     renderTasks(document.getElementById('tasks'), t.tasks);

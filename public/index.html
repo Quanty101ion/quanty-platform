@@ -30,6 +30,8 @@
       </section>
     </div>
     <section class="card admin hidden"><h2>💻 Ноутбук</h2><div id="status" style="margin-top:10px"></div></section>
+    <section class="card admin hidden"><h2>📣 Канал</h2><p class="lead" id="chInfo">…</p>
+      <div class="form"><button id="chVote">🗳 Опубликовать голосование</button><button id="chPin" class="ghost">📌 Закрепить «Открыть Quanty»</button></div></section>
     <section class="card admin hidden"><h2>📋 Задачи</h2>
       <div class="form"><input id="taskTitle" placeholder="Новая задача"><button id="addTask">Добавить</button></div>
       <div id="tasks"></div>
@@ -53,6 +55,14 @@ document.getElementById('adminBtn').onclick = async () => {
 };
 document.getElementById('addOpt').onclick = () => { const t = optTitle.value.trim(); if (t) A('POST', '/api/admin/options', { title: t, description: optDesc.value.trim() }); optTitle.value = optDesc.value = ''; };
 document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
+async function loadChannel() {
+  const c = await fetch('/api/admin/channel', { headers: auth() }).then(r => r.json()).catch(() => ({}));
+  document.getElementById('chInfo').textContent = c.connected ? `Канал: ${c.title}${c.username ? ' (@' + c.username + ')' : ''}. Публикация: ${c.canPost ? 'да' : 'нет'}, обсуждение: ${c.discussion ? 'подключено' : 'нет'}.` : 'Канал не подключён: добавь бота админом канала (публикация и редактирование сообщений).';
+  ['chVote', 'chPin'].forEach(i => document.getElementById(i).disabled = !c.connected);
+}
+const chAct = (url, ask) => async () => { if (!confirm(ask)) return; const r = await fetch(url, { method: 'POST', headers: auth() }); const j = await r.json().catch(() => ({})); toast(r.ok ? 'Опубликовано ✅' : '⚠️ ' + (j.error || r.status)); };
+document.getElementById('chVote').onclick = chAct('/api/admin/channel/vote', 'Опубликовать голосование в канале?');
+document.getElementById('chPin').onclick = chAct('/api/admin/channel/pin', 'Опубликовать и закрепить пост в канале?');
 document.getElementById('addTask').onclick = () => { const t = taskTitle.value.trim(); if (t) A('POST', '/api/admin/tasks', { title: t }); taskTitle.value = ''; };
 document.getElementById('tasks').addEventListener('click', e => { const b = e.target.closest('[data-act=del]'); if (b && confirm('Удалить задачу?')) A('DELETE', '/api/admin/tasks/' + b.dataset.id); });
 document.getElementById('tasks').addEventListener('change', e => { const s = e.target.closest('[data-act=status]'); if (s) A('PATCH', '/api/admin/tasks/' + s.dataset.id, { status: s.value }); });
@@ -65,6 +75,7 @@ async function load() {
   if (token) {
     const [s, t] = await Promise.all([fetch('/api/status', { headers: auth() }).then(r => r.json()), fetch('/api/tasks', { headers: auth() }).then(r => r.json())]);
     if (s.error || t.error) return;
+    loadChannel();
     renderStatus(document.getElementById('status'), s);
     renderTasks(document.getElementById('tasks'), t.tasks, { manage: true });
   }

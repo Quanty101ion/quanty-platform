@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.ts';
 import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare } from './telegram.ts';
+import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh } from './channel.ts';
 import { startDiscord } from './discord.ts';
 import { isTelegramOwner } from './auth.ts';
 
@@ -80,6 +81,7 @@ const server = createServer(async (req, res) => {
       if (!user) return json(res, 401, { error: 'Голосовать можно только из Telegram Mini App' });
       const { optionId } = await readBody(req);
       if (!store.castVote(`tg:${user.id}`, Number(optionId), user.name)) return json(res, 404, { error: 'Вариант не найден' });
+      scheduleChannelRefresh();
       return json(res, 200, { ...store.pollResults(), myVote: Number(optionId), isOwner: isTelegramOwner(user.id) });
     }
     if (m === 'POST' && p === '/api/share') {
@@ -112,11 +114,22 @@ const server = createServer(async (req, res) => {
       if (m === 'POST' && p === '/api/admin/options') {
         const { title, description } = await readBody(req);
         if (!title || typeof title !== 'string') return json(res, 400, { error: 'title обязателен' });
-        return json(res, 200, { id: store.addOption(title.slice(0, 120), String(description || '').slice(0, 300)) });
+        const id = store.addOption(title.slice(0, 120), String(description || '').slice(0, 300));
+        scheduleChannelRefresh();
+        return json(res, 200, { id });
       }
       let mm = /^\/api\/admin\/options\/(\d+)$/.exec(p);
-      if (m === 'DELETE' && mm) { store.removeOption(Number(mm[1])); return json(res, 200, { ok: true }); }
-      if (m === 'POST' && p === '/api/admin/votes/reset') { store.resetVotes(); return json(res, 200, { ok: true }); }
+      if (m === 'DELETE' && mm) { store.removeOption(Number(mm[1])); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
+      if (m === 'POST' && p === '/api/admin/votes/reset') { store.resetVotes(); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
+      if (m === 'GET' && p === '/api/admin/channel') {
+        const ch = getChannel();
+        return json(res, 200, { telegram: tgMode, connected: !!ch, title: ch?.title || '', username: ch?.username || '', canPost: !!ch?.canPost, canEdit: !!ch?.canEdit, discussion: !!ch?.discussionId });
+      }
+      if (m === 'POST' && (p === '/api/admin/channel/vote' || p === '/api/admin/channel/pin')) {
+        if (tgMode !== 'full') return json(res, 503, { error: 'Нужен TELEGRAM_BOT_TOKEN в Railway' });
+        const r = p.endsWith('/vote') ? await publishVotePost() : await publishPinPost();
+        return r.ok ? json(res, 200, r) : json(res, 400, { error: r.error });
+      }
       if (m === 'POST' && p === '/api/admin/tasks') {
         const { title, status } = await readBody(req);
         if (!title || typeof title !== 'string') return json(res, 400, { error: 'title обязателен' });

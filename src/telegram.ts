@@ -2,9 +2,11 @@ import { createHmac, createPublicKey, timingSafeEqual, verify } from 'node:crypt
 import { pollResults, castVote } from './db.ts';
 import { pollHtml, statusHtml, tasksHtml, OPT_ICONS, h } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
+import { TOKEN, tg } from './tgapi.ts';
+export { tg };
+import { handleChannelUpdate } from './channel.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
 
-const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
 const BOT_ID = process.env.TELEGRAM_BOT_ID || TOKEN.split(':')[0] || '';
 /** full: token available (HMAC + direct API calls); reply-only: answers via webhook response, Ed25519 initData. */
@@ -12,15 +14,6 @@ export const tgMode = TOKEN ? 'full' : BOT_ID ? 'webhook-reply' : 'off';
 export const tgEnabled = tgMode !== 'off';
 const TG_PUBKEY_HEX = process.env.TELEGRAM_PUBKEY_HEX || (process.env.TELEGRAM_TEST_ENV ? '40055058a4ee38156a06562e52eece92a771bcd8346a8c4615cb7376eddf72ec' : 'e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d');
 const TG_PUBKEY = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(TG_PUBKEY_HEX, 'hex')]), format: 'der', type: 'spki' });
-
-export async function tg(method: string, body: Record<string, unknown> = {}) {
-  const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const j: any = await r.json().catch(() => ({ ok: false }));
-  if (!j.ok) console.error(`[tg] ${method} failed: ${j.description || r.status}`);
-  return j;
-}
 
 /**
  * Validate Telegram WebApp initData.
@@ -72,13 +65,17 @@ export const PUBLIC_COMMANDS = [
   { command: 'start', description: 'Открыть Mini App' },
   { command: 'vote', description: 'Голосовать за следующий арт' },
 ];
+export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'message_reaction', 'message_reaction_count'];
 export const OWNER_COMMANDS = [
   ...PUBLIC_COMMANDS,
   { command: 'status', description: 'Статус ноутбука' },
   { command: 'tasks', description: 'Список задач' },
+  { command: 'channel', description: 'Канал: статус подключения' },
+  { command: 'postvote', description: 'Опубликовать голосование в канале' },
+  { command: 'pin', description: 'Закрепить пост «Открыть Quanty»' },
 ];
 const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks, /channel, /postvote, /pin';
 
 export function buildReplies(u: any, publicUrl: string): Call[] {
   if (u.message?.text) {
@@ -102,7 +99,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       const caption =
         `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n` +
         (owner
-          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📱 Всё это есть и в Mini App</blockquote>`
+          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📣 /channel, /postvote, /pin — канал\n📱 Всё это есть и в Mini App</blockquote>`
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
@@ -143,6 +140,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
 
 /** Handle an update; returns the body for the webhook HTTP response (a Bot API call when the token is not configured). */
 export async function handleUpdate(u: any, publicUrl: string): Promise<Call | null> {
+  if (TOKEN && await handleChannelUpdate(u)) return null;
   const calls = buildReplies(u, publicUrl);
   if (!calls.length) return null;
   if (!TOKEN) { const first = calls.find(c => !c.optional); if (!first) return null; const { optional, ...rest } = first; return rest; }
@@ -194,7 +192,7 @@ async function setupProfile() {
 export async function setupTelegram(publicUrl: string, webhookSecret: string) {
   console.log(`[tg] mode: ${tgMode}`);
   if (!TOKEN || !publicUrl) { console.log('[tg] auto-setup skipped (needs TELEGRAM_BOT_TOKEN and public URL); run scripts/telegram-setup.mjs'); return; }
-  await tg('setWebhook', { url: `${publicUrl}/tg/webhook`, secret_token: webhookSecret, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false });
+  await tg('setWebhook', { url: `${publicUrl}/tg/webhook`, secret_token: webhookSecret, allowed_updates: ALLOWED_UPDATES, drop_pending_updates: false });
   await tg('setMyCommands', { commands: PUBLIC_COMMANDS });
   await tg('setMyCommands', { commands: PUBLIC_COMMANDS, language_code: 'ru' });
   const ownerId = ownerTelegramId();
