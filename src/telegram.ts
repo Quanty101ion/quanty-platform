@@ -7,6 +7,7 @@ export { tg };
 import { handleChannelUpdate, scheduleChannelRefresh } from './channel.ts';
 import { profileText, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, isXpOptedOut } from './community.ts';
 import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
+import { applyTelegramPoll, type CloseEffect } from './votes.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
 
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
@@ -77,7 +78,7 @@ export const PUBLIC_COMMANDS = [
   { command: 'link', description: 'Связать с Discord' },
   { command: 'xp', description: 'Участвовать в XP: /xp on | /xp off' },
 ];
-export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'message_reaction', 'message_reaction_count'];
+export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'message_reaction', 'message_reaction_count', 'poll'];
 export const OWNER_COMMANDS = [
   ...PUBLIC_COMMANDS,
   { command: 'status', description: 'Статус ноутбука' },
@@ -220,8 +221,24 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
   return [];
 }
 
+/** Private note to the owner. Never posts to the channel. */
+export function notifyOwnerHtml(html: string) {
+  const owner = ownerTelegramId();
+  if (!owner || !TOKEN) return;
+  tg('sendMessage', { chat_id: owner, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(e => console.error('[owner] notify failed', e?.message));
+}
+export function deliverClose(e: CloseEffect) {
+  notifyOwnerHtml(e.html);
+  if (e.stopPoll && TOKEN) tg('stopPoll', { chat_id: e.stopPoll.chatId, message_id: e.stopPoll.messageId }).catch(() => {});
+}
+
 /** Handle an update; returns the body for the webhook HTTP response (a Bot API call when the token is not configured). */
 export async function handleUpdate(u: any, publicUrl: string): Promise<Call | null> {
+  if (u.poll) {
+    const e = applyTelegramPoll(u.poll);
+    if (e) deliverClose(e);
+    return null;
+  }
   if (TOKEN && await handleChannelUpdate(u)) return null;
   const calls = buildReplies(u, publicUrl);
   if (!calls.length) return null;

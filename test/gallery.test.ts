@@ -94,7 +94,10 @@ test('migration copies published arts, does not invent a file id, and can restor
   assert.equal(g.restoreMissingFileIds(), 0);
   assert.equal((db.prepare('SELECT tg_url FROM published_arts WHERE sha = ?').get('abc123') as any).tg_url, 'https://t.me/c/1/9');
   assert.equal(Number((db.prepare('SELECT COUNT(*) c FROM options').get() as any).c), optBefore);
-  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'schema_migrations'").get(), undefined);
+  const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as any[]).map(r => Number(r.version));
+  assert.ok(versions.includes(3), 'gallery tables come from migration v3');
+  const gcols = (db.prepare('PRAGMA table_info(gallery_arts)').all() as any[]).map(c => c.name);
+  assert.equal(gcols.includes('x_url'), false);
   db.exec(`ALTER TABLE published_arts ADD COLUMN file_id TEXT NOT NULL DEFAULT ''`);
   db.prepare('UPDATE published_arts SET file_id = ? WHERE sha = ?').run('RESTORED', 'abc123');
   assert.equal(g.restoreMissingFileIds(), 1);
@@ -126,6 +129,7 @@ test('publish stores file id, thumb, hash, tags and x_url without calling Telegr
   assert.equal(stored.thumb_file_id, 'FILE-4');
   assert.equal(stored.sha, sha);
   assert.equal(stored.author_key, `tg:${OWNER}`);
+  assert.equal((db.prepare('SELECT x_url FROM published_arts WHERE id = ?').get(r.id) as any).x_url, 'https://x.com/quanty/status/9');
   const dup: any = await pub.publishPlainArt(bytes);
   assert.equal(dup.ok, false);
   assert.equal(dup.status, 409);
@@ -228,12 +232,13 @@ test('likes use like_given and like_received, one per user', async () => {
   g._setNow(() => Date.now());
 });
 
-test('art of the day is deterministic and GET does not write or post', async () => {
+test('art of the day is pinned for the day: GET pins once, never posts; new arts do not change it; hidden falls back', async () => {
   const day = Date.UTC(2026, 10, 28, 10, 0);
   const next = Date.UTC(2026, 10, 28, 20, 0);
   assert.equal(g.yekaterinburgDateKey(day), '2026-11-28');
   assert.equal(g.yekaterinburgDateKey(next), '2026-11-29');
   assert.equal(g.pickArtId([3, 1, 2], '2026-11-28'), g.pickArtId([1, 2, 3], '2026-11-28'));
+  const pin = (d: string) => (db.prepare('SELECT v FROM kv WHERE k = ?').get(`gallery.aotd.pick.${d}`) as any)?.v;
   const keysBefore = aotdKeys();
   const sendsBefore = calls.filter(c => c.method === 'sendPhoto').length;
   g._setNow(() => day);
@@ -244,12 +249,28 @@ test('art of the day is deterministic and GET does not write or post', async () 
   assert.equal(a.json.art.id, b.json.art.id);
   assert.equal(a.json.art.hasImage, true);
   assert.equal(Object.keys(a.json).sort().join(), 'art,date');
-  assert.equal(aotdKeys(), keysBefore);
+  assert.equal(aotdKeys(), keysBefore + 1, 'one INSERT OR IGNORE pin, not one per request');
+  assert.equal(Number(pin('2026-11-28')), a.json.art.id);
+  // A burst of new arts (a different id list) must not move today's pick.
+  for (let i = 0; i < 7; i++) {
+    g.recordGalleryArt({ publishedId: 8100 + i, fileId: 'NEW' + i, url: 'https://t.me/c/1/n' + i, sha: 'sha-new-' + i, createdAt: day, tags: [], authorKey: '' });
+  }
+  assert.equal((await api('GET', '/api/gallery/art-of-day')).json.art.id, a.json.art.id);
   assert.equal(calls.filter(c => c.method === 'sendPhoto').length, sendsBefore);
+  // Pinned art hidden by the admin: a visible fallback, and the pin follows so the scheduler agrees.
+  assert.equal((await api('DELETE', '/api/gallery/' + a.json.art.id, { token: 'adm-test' })).status, 200);
+  const fb = await api('GET', '/api/gallery/art-of-day');
+  assert.equal(fb.status, 200);
+  assert.notEqual(fb.json.art.id, a.json.art.id);
+  assert.equal(Number(pin('2026-11-28')), fb.json.art.id);
+  assert.equal(g.resolveArtOfDay(day)?.artId, fb.json.art.id);
+  db.prepare('UPDATE gallery_arts SET hidden = 0 WHERE id = ?').run(a.json.art.id);
+  assert.equal((await api('GET', '/api/gallery/art-of-day')).json.art.id, fb.json.art.id, 'unhiding does not flip the day back');
   g._setNow(() => next);
   const c = await api('GET', '/api/gallery/art-of-day');
   assert.equal(c.json.date, '2026-11-29');
-  assert.equal(aotdKeys(), keysBefore);
+  assert.equal(aotdKeys(), keysBefore + 2);
+  assert.equal(calls.filter(c => c.method === 'sendPhoto').length, sendsBefore);
   g._setNow(() => Date.now());
 });
 
@@ -268,12 +289,16 @@ test('art of the day post runs from the scheduler, and a stuck pending flag is r
   assert.equal(posts.length, 1);
   assert.equal(posts[0].body.chat_id, -1004428564359);
   assert.match(posts[0].body.caption, /02\.06\.2026/);
+  const pinned = Number((db.prepare('SELECT v FROM kv WHERE k = ?').get(`gallery.aotd.pick.${date}`) as any).v);
+  assert.equal(posts[0].body.photo, (db.prepare('SELECT file_id FROM gallery_arts WHERE id = ?').get(pinned) as any).file_id, 'posts the pinned art');
+  assert.equal((await api('GET', '/api/gallery/art-of-day')).json.art.id, pinned);
   assert.equal((db.prepare('SELECT v FROM kv WHERE k = ?').get(`gallery.aotd.posted.${date}`) as any).v, '1');
   delete process.env.GALLERY_ART_OF_DAY_POST;
   g._setNow(() => Date.now());
 });
 
 test('share is prepared for the initData user and rate limited; empty file cannot be shared', async () => {
+  db.prepare("INSERT INTO published_arts (id, ts, sha, tg_url) VALUES (6001, ?, 'sha-share', 'https://t.me/c/1/s')").run(Date.now());
   const id = g.recordGalleryArt({
     publishedId: 6001, fileId: 'SHAREFILE', url: 'https://t.me/c/1/s', sha: 'sha-share',
     createdAt: Date.now(), tags: [], xUrl: 'https://x.com/quanty/status/3', authorKey: 'tg:1',
@@ -284,6 +309,7 @@ test('share is prepared for the initData user and rate limited; empty file canno
   assert.equal(shareBody.body.user_id, 900);
   assert.equal(shareBody.body.allow_channel_chats, true);
   assert.equal(shareBody.body.result.photo_file_id, 'SHAREFILE');
+  assert.equal(shareBody.body.result.caption, 'https://x.com/quanty/status/3', 'x link read from published_arts.x_url');
   let last = ok.status;
   for (let i = 0; i < 10; i++) last = (await api('POST', '/api/gallery/' + id + '/share', { user: { id: 900, name: 'Fan' } })).status;
   assert.equal(last, 429);
@@ -310,4 +336,82 @@ test('community routes still answer and publish meta rejects a bad x_url', async
   assert.equal(top.status, 200);
   assert.ok(Array.isArray(top.json.top));
   assert.equal(g.parsePublishMeta({ x_url: 'http://x.com/a' }).ok, false);
+});
+
+test('image rate limit: a feed of 20 thumbs and a few scrolls pass, a flood gets 429 with Retry-After', async () => {
+  g._resetCaches();
+  const t0 = 1_950_000_000_000;
+  g._setNow(() => t0);
+  const ids = (db.prepare("SELECT id FROM gallery_arts WHERE hidden = 0 AND file_id != '' ORDER BY id LIMIT 20").all() as any[]).map(r => r.id);
+  assert.equal(ids.length, 20);
+  const feed = await Promise.all(ids.map(id => fetch(base + `/api/gallery/${id}/thumb`).then(r => r.status)));
+  assert.deepEqual(feed, ids.map(() => 200), '20 thumbnails of the first page');
+  for (let scroll = 0; scroll < 3; scroll++) {
+    const st = await Promise.all(ids.map(id => fetch(base + `/api/gallery/${id}/thumb`).then(r => r.status)));
+    assert.ok(st.every(x => x === 200), 'scroll ' + scroll);
+  }
+  assert.equal((await fetch(base + `/api/gallery/${ids[0]}/image`)).status, 200, 'open one art');
+  let limited: Response | null = null;
+  for (let i = 0; i < 40 && !limited; i++) {
+    const r = await fetch(base + `/api/gallery/${ids[0]}/thumb`);
+    if (r.status === 429) limited = r; else await r.arrayBuffer();
+  }
+  assert.ok(limited, 'flood is limited');
+  assert.ok(Number(limited!.headers.get('retry-after')) >= 1);
+  assert.equal(JSON.parse(await limited!.text()).error.length > 0, true);
+  // Other routes are not limited, and the bucket refills: 120 a minute.
+  assert.equal((await api('GET', '/api/gallery?page=1')).status, 200);
+  g._setNow(() => t0 + 30_000);
+  assert.equal((await fetch(base + `/api/gallery/${ids[0]}/thumb`)).status, 200);
+  g._resetCaches();
+  g._setNow(() => Date.now());
+});
+
+test('real image proxy: getFile cached, no redirects, 10 MB cap, Content-Type from magic bytes', async () => {
+  g._resetCaches();
+  g._setFileLoader(null);
+  process.env.TELEGRAM_BOT_TOKEN = '999:FAKE-TEST';
+  const seen: { kind: string; redirect?: string }[] = [];
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 1, 0xff, 0xd9]);
+  let body: () => Response = () => new Response(jpg, { headers: { 'content-length': String(jpg.length) } });
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: any, init?: any) => {
+    const u = String(input?.url || input || '');
+    if (!u.includes('api.telegram.org')) return prevFetch(input, init);
+    if (u.endsWith('/getFile')) { seen.push({ kind: 'getFile' }); return Response.json({ ok: true, result: { file_path: 'photos/file_1.png' } }); }
+    if (u.includes('/file/bot')) { seen.push({ kind: 'file', redirect: init?.redirect }); return body(); }
+    throw new Error('unexpected Telegram call');
+  }) as typeof fetch;
+  try {
+    const id = (db.prepare("SELECT id FROM gallery_arts WHERE hidden = 0 AND file_id != '' ORDER BY id LIMIT 1").get() as any).id;
+    const a = await fetch(base + `/api/gallery/${id}/image`);
+    assert.equal(a.status, 200);
+    assert.equal(a.headers.get('content-type'), 'image/jpeg', 'sniffed JPEG, not .png from the path');
+    assert.deepEqual(new Uint8Array(await a.arrayBuffer()), jpg);
+    assert.equal((await fetch(base + `/api/gallery/${id}/image`)).status, 200);
+    assert.equal(seen.filter(x => x.kind === 'getFile').length, 1, 'file_path cached by file_id');
+    assert.ok(seen.filter(x => x.kind === 'file').every(x => x.redirect === 'error'));
+
+    body = () => new Response(new TextEncoder().encode('<html>not an image at all</html>'));
+    const html = await api('GET', `/api/gallery/${id}/image`);
+    assert.equal(html.status, 502);
+
+    body = () => new Response(new Uint8Array(16), { headers: { 'content-length': String(11 * 1024 * 1024) } });
+    assert.equal((await api('GET', `/api/gallery/${id}/image`)).status, 502, 'Content-Length over 10 MB');
+
+    let pulled = 0;
+    body = () => new Response(new ReadableStream({
+      pull(c) { pulled++; c.enqueue(new Uint8Array(1024 * 1024)); if (pulled > 40) c.close(); },
+    }));
+    const big = await api('GET', `/api/gallery/${id}/image`);
+    assert.equal(big.status, 502, 'stream cut at 10 MB');
+    assert.ok(pulled <= 13, 'download stopped near the cap, pulled ' + pulled);
+    assert.equal(big.text.includes('FAKE-TEST'), false);
+    assert.equal(big.text.includes('api.telegram.org'), false);
+  } finally {
+    globalThis.fetch = prevFetch;
+    delete process.env.TELEGRAM_BOT_TOKEN;
+    g._setFileLoader(async () => ({ ok: true, bytes: jpegBytes, mime: 'image/jpeg' }));
+    g._resetCaches();
+  }
 });

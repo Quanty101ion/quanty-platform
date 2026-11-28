@@ -8,9 +8,11 @@
 
 ## Откуда берётся арт
 
-Успешный `POST /api/publish-art` пишет строку в `published_arts` и карточку в `gallery_arts`: file_id (крупный размер), thumb file_id (меньший, если Telegram его вернул), URL поста, sha256, время, теги и `x_url`.
+Каждая успешная публикация (`POST /api/publish-art`, одобрение из очереди и календарь — все через `publishPlainArt`) пишет строку в `published_arts` и карточку в `gallery_arts`: file_id (крупный размер), thumb file_id (меньший, если Telegram его вернул), URL поста, sha256, время, теги, автор. Ошибка записи в галерею публикацию не валит: пост в канале уже есть.
 
-Таблица `schema_migrations` и колонка `published_arts.x_url` принадлежат ветке публикаций. Галерея их не создаёт. Если колонка `x_url` или `file_id` на `published_arts` уже есть, копирование её подхватывает.
+Ссылка на X хранится в одном месте — `published_arts.x_url` (миграция v1). Её пишут `x_url` у `POST /api/publish-art` и `POST /api/publish-art/:id/x-url`; галерея читает её через join. Формат как у `x-url`: `https://x.com/<имя>/status/<id>`.
+
+`author` в `POST /api/publish-art` (кому идёт XP `like_received`) принимается только с `ADMIN_TOKEN`. С `PUBLISH_KEY` — `403`. Без `author` автор — владелец канала (`OWNER_TELEGRAM_ID`).
 
 Старые строки без file_id остаются с `hasImage: false`. В сетку, теги и арт дня они не попадают, `POST .../share` отвечает `409`. `GET /api/gallery/:id` такую карточку всё ещё отдаёт.
 
@@ -65,7 +67,7 @@ curl -s 'https://HOST/api/gallery?page=1&sort=top&tag=winter'
 
 ## GET /api/gallery/art-of-day
 
-Один видимый арт на календарные сутки Asia/Yekaterinburg (UTC+5). Выбор — sha256 даты по отсортированным id, без записи в базу и без поста в канал.
+Один видимый арт на календарные сутки Asia/Yekaterinburg (UTC+5). Первый запрос дня выбирает арт (sha256 даты по отсортированным id) и закрепляет его в `kv` (`gallery.aotd.pick.<дата>`, `INSERT OR IGNORE`). Это единственная запись из `GET`, идемпотентная. Новые арты в течение дня выбор не меняют. Если закреплённый арт скрыли или у него пропала картинка, выбирается другой видимый и закрепление переписывается — планировщик постит тот же id. Пост в канал `GET` не делает.
 
 `200` `{ "date": "2026-11-28", "art": { ... } }`
 
@@ -79,9 +81,11 @@ curl -s 'https://HOST/api/gallery?page=1&sort=top&tag=winter'
 
 ## GET /api/gallery/:id/image и GET /api/gallery/:id/thumb
 
-Тело — байты файла. Заголовки: `Content-Type` картинки и `Cache-Control: public, max-age=86400`. Файл забирается через Bot API `getFile` на сервере. `thumb` использует меньший file_id, а если его нет — тот же, что и `image`.
+Тело — байты файла. Заголовки: `Content-Type`, `Cache-Control: public, max-age=86400`, `X-Content-Type-Options: nosniff`. Файл забирается через Bot API `getFile` на сервере; `file_path` кэшируется по file_id на 30 минут. Скачивание без редиректов (`redirect: 'error'`), не больше 10 МБ (проверка `Content-Length` и обрыв потока), байты должны быть JPEG/PNG/WEBP — `Content-Type` берётся из сигнатуры (`sniffImage`), а не из имени файла. `thumb` использует меньший file_id, а если его нет — тот же, что и `image`.
 
-`404` если арта нет, он скрыт или без картинки. `503` без токена бота.
+Лимит на клиента (IP; правый адрес `X-Forwarded-For` от прокси): в среднем 120 запросов в минуту, сразу до 90 — страница из 20 миниатюр и несколько прокруток проходят. Сверх — `429` с `Retry-After`.
+
+`404` если арта нет, он скрыт или без картинки. `502` если Telegram не отдал файл, он больше 10 МБ или не картинка. `503` без токена бота.
 
 ## POST и DELETE /api/gallery/:id/like
 
@@ -110,7 +114,7 @@ initData обязателен. `savePreparedInlineMessage`: фото по file_i
 
 ## Миграция
 
-`CREATE TABLE IF NOT EXISTS` и `ALTER TABLE ... ADD COLUMN`, только для `gallery_arts` / `gallery_likes`. Существующие строки не удаляются. Колонки, которые добавляет ветка публикаций, не создаются здесь.
+`src/migrate.ts`, версия 3 `gallery_arts_and_likes` (после v1/v2 публикаций): `CREATE TABLE IF NOT EXISTS` для `gallery_arts` / `gallery_likes`, недостающие колонки через `ADD COLUMN`, индексы. Колонку `published_arts.x_url` не трогает (её добавляет v1). Если у старой `gallery_arts` была своя `x_url`, непустые значения переносятся в пустые `published_arts.x_url`. Строки не удаляются. После `migrate()` `publish.ts` копирует старые `published_arts` в галерею (идемпотентно). На импорте `gallery.ts` DDL не выполняет и планировщик не запускает — он стартует в `server.listen`.
 
 ## Env
 
@@ -118,4 +122,4 @@ initData обязателен. `savePreparedInlineMessage`: фото по file_i
 
 ## Проверка
 
-`npm test` на Node 24. Тесты галереи не задают `TELEGRAM_BOT_TOKEN` и не ходят на `api.telegram.org`.
+`npm test` на Node 24. Тесты галереи не ходят на `api.telegram.org`: где нужен токен, он фейковый, а `fetch` подменён.
