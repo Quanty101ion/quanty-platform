@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { db, pollResults, castVote } from './db.ts';
+import { sendPollWithFallback } from './votes.ts';
 import { telegramArtReaction } from './community.ts';
 import { tg, TOKEN } from './tgapi.ts';
 import * as sched from './schedule.ts';
@@ -125,6 +126,15 @@ export async function publishVotePost(): Promise<PublishResult> {
   savePost(ch.id, id, 'poll', 'v2:' + hashOf(text, markup));
   emitArtPublished({ kind: 'vote', caption: '', url: postUrl(ch, id) });
   return { ok: true, messageId: id, url: postUrl(ch, id) };
+}
+
+/** Native Telegram poll (sendPoll). Owner-initiated. Does not announce a winner. */
+export async function publishNativePoll(pollId: number): Promise<PublishResult> {
+  const ch = precheck(); if (typeof ch === 'string') return { ok: false, error: ch };
+  const r = await sendPollWithFallback((m, b) => api(m, b), ch.id, pollId);
+  if (!r.ok) return { ok: false, error: r.error };
+  savePost(ch.id, r.messageId, 'tg-poll');
+  return { ok: true, messageId: r.messageId, url: postUrl(ch, r.messageId) };
 }
 
 export async function publishPinPost(): Promise<PublishResult> {

@@ -4,10 +4,10 @@ import { timingSafeEqual } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.ts';
-import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, resolveIdea, tg } from './telegram.ts';
+import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, resolveIdea, tg, deliverClose } from './telegram.ts';
 import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addIdea, getIdea, listIdeas } from './features.ts';
 import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
-import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
+import { getChannel, publishVotePost, publishPinPost, publishNativePoll, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
 import { readLimited } from './limit-body.ts';
@@ -18,6 +18,7 @@ import { isIP } from 'node:net';
 import { startDiscord } from './discord.ts';
 import { isTelegramOwner } from './auth.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
+import * as votes from './votes.ts';
 
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
@@ -53,6 +54,14 @@ async function sendFile(res: ServerResponse, name: string) {
 const isAdmin = (req: IncomingMessage) => safeEq((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), ADMIN_TOKEN);
 function telegramUser(req: IncomingMessage) {
   return verifyInitData(String(req.headers['x-telegram-init-data'] || ''));
+}
+function flushCloses() {
+  try { for (const e of votes.sweep()) deliverClose(e); } catch (e: any) { console.error('[votes] sweep', e?.message); }
+}
+function actor(req: IncomingMessage) {
+  const user = telegramUser(req);
+  if (user) votes.noteAccount(`tg:${user.id}`);
+  return { userKey: user ? `tg:${user.id}` : undefined, name: user?.name || '', reveal: canAccessOwnerData(req) };
 }
 /** Owner via verified Mini App initData, or dashboard admin via ADMIN_TOKEN. */
 function canAccessOwnerData(req: IncomingMessage) {
@@ -166,10 +175,12 @@ export const server = createServer(async (req, res) => {
 
     if (m === 'GET' && p === '/api/me') {
       const user = telegramUser(req);
+      if (user) votes.noteAccount(`tg:${user.id}`);
       return json(res, 200, { owner: !!(user && isTelegramOwner(user.id)), user: user ? { id: user.id, name: user.name } : null });
     }
     if (m === 'GET' && p === '/api/poll') {
       const user = telegramUser(req);
+      if (user) votes.noteAccount(`tg:${user.id}`);
       return json(res, 200, { ...store.pollResults(), myVote: user ? store.myVote(`tg:${user.id}`) : null, isOwner: !!(user && isTelegramOwner(user.id)) });
     }
     if (m === 'POST' && p === '/api/vote') {
@@ -181,6 +192,64 @@ export const server = createServer(async (req, res) => {
       return json(res, 200, { ...store.pollResults(), myVote: Number(optionId), isOwner: isTelegramOwner(user.id) });
     }
     if (m === 'GET' && p === '/api/stats') return json(res, 200, weekStats());
+    if (m === 'GET' && p === '/api/polls') return json(res, 200, { polls: votes.listPolls(actor(req)) });
+    let vm = /^\/api\/polls\/(\d+)$/.exec(p);
+    if (m === 'GET' && vm) {
+      const poll = votes.pollView(Number(vm[1]), actor(req));
+      return poll ? json(res, 200, poll) : json(res, 404, { error: 'Опрос не найден' });
+    }
+    vm = /^\/api\/polls\/(\d+)\/vote$/.exec(p);
+    if (m === 'POST' && vm) {
+      const a = actor(req);
+      if (!a.userKey) return json(res, 401, { error: 'Голосовать можно только из Telegram Mini App' });
+      const body = await readBody(req);
+      const ids = Array.isArray(body.optionIds) ? body.optionIds : [body.optionId];
+      const r = votes.castPollVote(Number(vm[1]), a.userKey, a.name, ids.map(Number));
+      if (!r.ok) return json(res, r.status, { error: r.error });
+      return json(res, 200, votes.pollView(Number(vm[1]), a));
+    }
+    vm = /^\/api\/polls\/(\d+)\/options$/.exec(p);
+    if (m === 'POST' && vm) {
+      const a = actor(req);
+      if (!a.userKey) return json(res, 401, { error: 'Только из Telegram Mini App' });
+      const { title } = await readBody(req);
+      const r = votes.addPollOption(Number(vm[1]), a.userKey, a.name, String(title || ''));
+      if (!r.ok) return json(res, r.status, { error: r.error });
+      return json(res, 200, votes.pollView(Number(vm[1]), a));
+    }
+    if (m === 'GET' && p === '/api/ideas') return json(res, 200, { ideas: votes.listPublicIdeas(actor(req)) });
+    let iv = /^\/api\/ideas\/(\d+)\/vote$/.exec(p);
+    if (m === 'POST' && iv) {
+      const a = actor(req);
+      if (!a.userKey) return json(res, 401, { error: 'Только из Telegram Mini App' });
+      const r = votes.voteIdea(Number(iv[1]), a.userKey, a.name);
+      if (!r.ok) return json(res, r.status, { error: r.error });
+      return json(res, 200, r);
+    }
+    if (m === 'GET' && p === '/api/contests') return json(res, 200, { contests: votes.listContests(actor(req)) });
+    let cv = /^\/api\/contests\/(\d+)$/.exec(p);
+    if (m === 'GET' && cv) {
+      const c = votes.contestView(Number(cv[1]), actor(req));
+      return c ? json(res, 200, c) : json(res, 404, { error: 'Конкурс не найден' });
+    }
+    cv = /^\/api\/contests\/(\d+)\/entries$/.exec(p);
+    if (m === 'POST' && cv) {
+      const a = actor(req);
+      if (!a.userKey) return json(res, 401, { error: 'Только из Telegram Mini App' });
+      const body = await readBody(req);
+      const r = votes.submitEntry(Number(cv[1]), a.userKey, a.name, String(body.title || ''), String(body.body || body.text || ''));
+      if (!r.ok) return json(res, r.status, { error: r.error });
+      return json(res, 200, r);
+    }
+    cv = /^\/api\/contests\/(\d+)\/vote$/.exec(p);
+    if (m === 'POST' && cv) {
+      const a = actor(req);
+      if (!a.userKey) return json(res, 401, { error: 'Только из Telegram Mini App' });
+      const { entryId } = await readBody(req);
+      const r = votes.castContestVote(Number(cv[1]), a.userKey, a.name, Number(entryId));
+      if (!r.ok) return json(res, r.status, { error: r.error });
+      return json(res, 200, { ...r, contest: votes.contestView(Number(cv[1]), a) });
+    }
     // ---------- community ----------
     if (m === 'GET' && p === '/api/top') {
       const period = url.searchParams.get('period') === 'all' ? 'all' : 'week';
@@ -264,12 +333,78 @@ export const server = createServer(async (req, res) => {
       let mm = /^\/api\/admin\/options\/(\d+)$/.exec(p);
       if (m === 'DELETE' && mm) { store.removeOption(Number(mm[1])); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
       if (m === 'POST' && p === '/api/admin/votes/reset') { store.resetVotes(); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
-      if (m === 'GET' && p === '/api/admin/ideas') return json(res, 200, { ideas: listIdeas(), subscribers: subscriberCount() });
+      if (m === 'GET' && p === '/api/admin/ideas') return json(res, 200, { ideas: votes.enrichIdeas(listIdeas()), subscribers: subscriberCount() });
       let im = /^\/api\/admin\/ideas\/(\d+)\/(accept|reject)$/.exec(p);
       if (m === 'POST' && im) {
         const r = resolveIdea(Number(im[1]), im[2] === 'accept');
         if (!r) return json(res, 404, { error: 'Идея не найдена или уже обработана' });
         if (r.notify && tgMode === 'full') { const { method, optional, ...body } = r.notify; tg(method, body).catch(() => {}); }
+        return json(res, 200, { ok: true });
+      }
+      im = /^\/api\/admin\/ideas\/(\d+)\/close$/.exec(p);
+      if (m === 'POST' && im) {
+        const r = votes.closeIdeaVoting(Number(im[1]));
+        if (!r.ok) return json(res, r.status, { error: r.error });
+        deliverClose({ html: r.html });
+        return json(res, 200, { ok: true });
+      }
+      if (m === 'POST' && p === '/api/admin/polls') {
+        const body = await readBody(req);
+        const closesAt = votes.parseClosesAt(body.closesAt);
+        if (closesAt === undefined) return json(res, 400, { error: 'Некорректное время закрытия' });
+        const options = Array.isArray(body.options) ? body.options : String(body.optionsText || '').split(/\n+/);
+        const r = votes.createPoll({
+          title: body.title, description: body.description, options,
+          multi: !!body.multi, maxChoices: body.maxChoices == null ? undefined : Number(body.maxChoices),
+          closesAt, hideResults: !!body.hideResults, blockOwn: body.blockOwn !== false, suggestions: !!body.suggestions,
+        });
+        if (!r.ok) return json(res, r.status, { error: r.error });
+        return json(res, 200, { id: r.id });
+      }
+      let pm = /^\/api\/admin\/polls\/(\d+)\/close$/.exec(p);
+      if (m === 'POST' && pm) {
+        const e = votes.closePoll(Number(pm[1]));
+        if (!e) return json(res, 404, { error: 'Опрос не найден или уже закрыт' });
+        deliverClose(e);
+        return json(res, 200, { ok: true });
+      }
+      pm = /^\/api\/admin\/polls\/(\d+)\/channel$/.exec(p);
+      if (m === 'POST' && pm) {
+        if (tgMode !== 'full') return json(res, 503, { error: 'Нужен TELEGRAM_BOT_TOKEN' });
+        const r = await publishNativePoll(Number(pm[1]));
+        return r.ok ? json(res, 200, r) : json(res, 400, { error: r.error });
+      }
+      if (m === 'POST' && p === '/api/admin/contests') {
+        const body = await readBody(req);
+        const submitClosesAt = votes.parseClosesAt(body.submitClosesAt);
+        const voteClosesAt = votes.parseClosesAt(body.voteClosesAt);
+        if (submitClosesAt === undefined || voteClosesAt === undefined) return json(res, 400, { error: 'Некорректное время' });
+        const r = votes.createContest({
+          title: body.title, description: body.description, jury: !!body.jury, audience: body.audience !== false,
+          submitClosesAt, voteClosesAt,
+        });
+        if (!r.ok) return json(res, r.status, { error: r.error });
+        return json(res, 200, { id: r.id });
+      }
+      let cm = /^\/api\/admin\/contests\/(\d+)\/phase$/.exec(p);
+      if (m === 'POST' && cm) {
+        const { phase } = await readBody(req);
+        const r = votes.advanceContest(Number(cm[1]), phase);
+        if (!r.ok) return json(res, r.status, { error: r.error });
+        if (r.effect) deliverClose(r.effect);
+        return json(res, 200, { ok: true });
+      }
+      cm = /^\/api\/admin\/contests\/(\d+)\/jury$/.exec(p);
+      if (m === 'POST' && cm) {
+        const { userKey, on } = await readBody(req);
+        const r = votes.setContestJury(Number(cm[1]), String(userKey || ''), on !== false);
+        if (!r.ok) return json(res, r.status, { error: r.error });
+        return json(res, 200, { ok: true });
+      }
+      cm = /^\/api\/admin\/contests\/(\d+)\/entries\/(\d+)\/reject$/.exec(p);
+      if (m === 'POST' && cm) {
+        const r = votes.rejectEntry(Number(cm[1]), Number(cm[2]));
+        if (!r.ok) return json(res, r.status, { error: r.error });
         return json(res, 200, { ok: true });
       }
       if (m === 'GET' && p === '/api/admin/discord') return json(res, 200, { enabled: !!process.env.DISCORD_BOT_TOKEN, invite: getInviteUrl(), crosspostChannelSet: !!crosspostChannelId() });
@@ -382,4 +517,5 @@ server.listen(PORT, () => {
   logChannelStatus();
   if (tgMode === 'full') startChannelScheduler();
   startDiscord().catch(e => console.error('[discord] start error', e));
+  setInterval(flushCloses, 8_000).unref?.();
 });
