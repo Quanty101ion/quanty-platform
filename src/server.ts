@@ -1,4 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { open as openFile } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import { readFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,11 +14,13 @@ import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
 import { startDiscord } from './discord.ts';
 import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
-import { clientIp, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
+import { clientIp, errText, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
 import { checkHttp } from './ratelimit.ts';
 import { readLimited } from './limit-body.ts';
 import { addToInbox, approveInbox, cancelInbox, inboxImage, listInbox, rejectInbox, scheduleInbox, startArtScheduler } from './artqueue.ts';
 import { publishStats, setArtXUrl } from './artmeta.ts';
+import * as backups from './backup.ts';
+import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler } from './gallery.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
@@ -149,6 +153,37 @@ async function readInboxUploads(req: IncomingMessage): Promise<{ files: { bytes:
   return { files, note: String(body.note || '') };
 }
 
+/**
+ * Stream a backup file. The file is opened before any header is written, so a missing or
+ * unreadable file is a JSON 404/500. A read error after the headers destroys the response.
+ * pipeline() closes the file handle when the client hangs up. Never throws.
+ */
+async function sendBackupFile(res: ServerResponse, info: { name: string; path: string }) {
+  let fh: Awaited<ReturnType<typeof openFile>>;
+  try { fh = await openFile(info.path, 'r'); }
+  catch (e: any) {
+    if (e?.code === 'ENOENT') return json(res, 404, { error: 'Бэкап не найден' });
+    logError('backup', `download ${info.name}: ${errText(e)}`);
+    return json(res, 500, { error: 'Не удалось прочитать бэкап' });
+  }
+  try {
+    const st = await fh.stat();
+    res.writeHead(200, {
+      'content-type': 'application/vnd.sqlite3',
+      'content-length': st.size,
+      'content-disposition': `attachment; filename="${info.name}"`,
+      'cache-control': 'no-store',
+    });
+    await pipeline(fh.createReadStream({ autoClose: true }), res);
+  } catch (e) {
+    if (!res.headersSent) json(res, 500, { error: 'Не удалось прочитать бэкап' });
+    else res.destroy();
+    if ((e as any)?.code !== 'ERR_STREAM_PREMATURE_CLOSE') logError('backup', `download ${info.name}: ${errText(e)}`);
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
+
 export const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   const p = url.pathname; const m = req.method || 'GET';
@@ -180,8 +215,13 @@ export const server = createServer(async (req, res) => {
 
     if (m === 'POST' && p === '/tg/webhook') {
       if (!secretEquals(String(req.headers['x-telegram-bot-api-secret-token'] || ''), WEBHOOK_SECRET)) return json(res, 401, { error: 'bad secret' });
+      noteTelegramActivity();
       const update = await readBody(req);
-      const reply = await handleUpdate(update, PUBLIC_URL).catch(e => { logError('tg', e); return null; });
+      const reply = await handleUpdate(update, PUBLIC_URL).catch(e => {
+        logError('tg', e);
+        reportError('telegram', `update: ${errText(e)}`).catch(() => {});
+        return null;
+      });
       return json(res, 200, reply || { ok: true });
     }
 
@@ -378,6 +418,18 @@ export const server = createServer(async (req, res) => {
         return json(res, 401, { error: 'Нужен ADMIN_TOKEN' });
       }
       if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });
+      if (m === 'GET' && p === '/api/admin/metrics') return json(res, 200, metrics());
+      if (m === 'GET' && p === '/api/admin/backups') return json(res, 200, backups.listBackups());
+      if (m === 'POST' && p === '/api/admin/backups') {
+        const r = await backups.createBackupNow(Date.now(), 'manual');
+        return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+      }
+      const bfile = /^\/api\/admin\/backups\/([^/]+)$/.exec(p);
+      if (m === 'GET' && bfile) {
+        const info = backups.openBackup(bfile[1]);
+        if (!info) return json(res, 404, { error: 'Бэкап не найден' });
+        return sendBackupFile(res, info);
+      }
       if (m === 'POST' && p === '/api/admin/options') {
         const { title, description } = await readBody(req);
         if (!title || typeof title !== 'string') return json(res, 400, { error: 'title обязателен' });
@@ -564,6 +616,8 @@ export const server = createServer(async (req, res) => {
   }
 });
 
+backups.setBackupFailureHook(message => { reportError('backup', message).catch(() => {}); });
+
 let drainPromise: Promise<void> | null = null;
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -632,7 +686,8 @@ onShutdown(stopVotesSweep, 'votes');
 export function start() {
   if (server.listening) return;
   server.listen(PORT, () => {
-    console.log(`[http] listening on ${PORT}, public url: ${PUBLIC_URL || '(none)'}`);
+    const addr = server.address();
+    console.log(`[http] listening on ${typeof addr === 'object' && addr ? addr.port : PORT}, public url: ${PUBLIC_URL || '(none)'}`);
     warnMissingBotToken();
     if (!ADMIN_TOKEN) console.warn('[http] ADMIN_TOKEN not set: admin API disabled');
     if (!WEBHOOK_SECRET) console.warn('[http] TELEGRAM_WEBHOOK_SECRET not set: Telegram webhook rejects all updates');
@@ -640,11 +695,17 @@ export function start() {
     if (!process.env.PUBLISH_KEY) console.warn('[http] PUBLISH_KEY not set: POST /api/publish-art accepts only ADMIN_TOKEN');
     startArtScheduler();
     startArtOfDayScheduler();
-    setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => logError('tg', e));
+    setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {
+      logError('tg', e);
+      reportError('telegram', `setup: ${errText(e)}`).catch(() => {});
+    });
     logChannelStatus();
     if (tgMode === 'full') startChannelScheduler();
     startDiscord().catch(e => logError('discord', e));
     startVotesSweep();
+    setFatalDrain(() => gracefulShutdown({ exit: false, signal: 'crash' }));
+    startMonitor();
+    backups.startBackupScheduler();
   });
   installSignalHandlers();
 }

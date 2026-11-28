@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert';
+
+process.env.OWNER_TELEGRAM_ID = '42';
+process.env.TELEGRAM_BOT_TOKEN = '123:TEST';
+process.env.MONITOR_ALERTS = '0';
+process.env.BACKUP_ENABLED = '0';
+process.env.BACKUP_SEND_TELEGRAM = '0';
+process.env.DISCORD_BOT_TOKEN = '';
+process.env.DATA_DIR = '/tmp/quanty-test-monitor-' + process.pid;
+
+const mon = await import('../src/monitor.ts');
+const { db } = await import('../src/db.ts');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS scheduled_posts (status TEXT);
+CREATE TABLE IF NOT EXISTS published_arts (discord TEXT, ts INTEGER);
+`);
+
+test('admitAlert suppresses the same key inside the cooldown and caps the window', () => {
+  const book = { byKey: {} as Record<string, number>, sentAt: [] as number[] };
+  const policy = { cooldownMs: 1000, windowMs: 10_000, maxPerWindow: 2 };
+  assert.deepStrictEqual(mon.admitAlert(book, 'a', 0, policy), { ok: true });
+  assert.deepStrictEqual(mon.admitAlert(book, 'a', 500, policy), { ok: false, reason: 'cooldown' });
+  assert.deepStrictEqual(mon.admitAlert(book, 'b', 500, policy), { ok: true });
+  assert.deepStrictEqual(mon.admitAlert(book, 'c', 2_000, policy), { ok: false, reason: 'rate' });
+  assert.deepStrictEqual(mon.admitAlert(book, 'c', 10_000, policy), { ok: true });
+});
+
+test('a restart is a crash only when the previous process did not mark a clean exit', () => {
+  assert.strictEqual(mon.evaluateBoot(null, null), null);
+  assert.strictEqual(mon.evaluateBoot(null, '0'), null);
+  assert.strictEqual(mon.evaluateBoot('2026-11-28T00:00:00.000Z', '1'), null);
+  assert.match(mon.evaluateBoot('2026-11-28T00:00:00.000Z', '0') || '', /чистого завершения/);
+  assert.match(mon.evaluateBoot('2026-11-28T00:00:00.000Z', null) || '', /heartbeat/);
+  assert.strictEqual(mon.noteBoot(), null);
+  assert.match(mon.noteBoot() || '', /чистого завершения/);
+  mon.markCleanExit();
+  assert.strictEqual(mon.noteBoot(), null);
+});
+
+test('owner alerts escape HTML, send once per cooldown, and stay quiet when disabled', async () => {
+  const sent: string[] = [];
+  mon._setAlertSender(async text => { sent.push(text); return { ok: true }; });
+  process.env.MONITOR_ALERTS = '1';
+  const first = await mon.reportError('publish', 'Telegram: <boom> & co');
+  const second = await mon.reportError('publish', 'Telegram: <boom> & co');
+  assert.strictEqual(first.sent, true);
+  assert.strictEqual(second.sent, false);
+  assert.strictEqual(second.reason, 'cooldown');
+  assert.strictEqual(sent.length, 1);
+  assert.match(sent[0], /<code>publish<\/code>/);
+  assert.match(sent[0], /&lt;boom&gt; &amp; co/);
+  assert.doesNotMatch(sent[0], /<boom>/);
+  process.env.MONITOR_ALERTS = '0';
+  const quiet = await mon.reportError('publish', 'another failure');
+  assert.strictEqual(quiet.reason, 'disabled');
+  assert.strictEqual(sent.length, 1);
+  const recorded = await mon.reportError('schedule', 'Пост #1 не опубликован', { alert: false });
+  assert.strictEqual(recorded.reason, 'recorded');
+  assert.strictEqual(sent.length, 1);
+});
+
+test('metrics cover uptime, database size, publication failures and connector status', () => {
+  db.prepare(`INSERT INTO scheduled_posts (status) VALUES ('failed')`).run();
+  db.prepare(`INSERT INTO published_arts (discord, ts) VALUES ('failed', ?)`).run(Date.now());
+  db.prepare(`INSERT INTO published_arts (discord, ts) VALUES ('sent', ?)`).run(Date.now());
+  mon.setDiscordStatus('ready');
+  mon.noteTelegramActivity();
+  process.env.DISCORD_BOT_TOKEN = 'discord-configured';
+  const m = mon.metrics();
+  delete process.env.DISCORD_BOT_TOKEN;
+  assert.ok(m.uptimeSec >= 0);
+  assert.ok(m.db.bytes > 0);
+  assert.ok(m.publish.failedScheduled >= 1);
+  assert.strictEqual(m.publish.discordFailed24h, 1);
+  assert.ok(m.publish.events24h >= 1);
+  assert.ok(m.publish.recent.some(e => e.source === 'publish' && e.message.includes('boom')));
+  assert.strictEqual(m.telegram.mode, 'full');
+  assert.ok(m.telegram.lastUpdateAt);
+  assert.strictEqual(m.telegram.lastError, null);
+  assert.strictEqual(m.discord.configured, true);
+  assert.strictEqual(m.discord.state, 'ready');
+  assert.strictEqual(m.discord.lastError, null);
+  assert.strictEqual(m.alerts.enabled, false);
+  assert.strictEqual(m.backup.sendTelegram, false);
+  const blob = JSON.stringify(m);
+  assert.doesNotMatch(blob, /123:TEST|BOT_TOKEN|ADMIN_TOKEN/);
+});
+
+test('alert policy rejects junk and keeps the defaults', () => {
+  const p = mon.alertPolicy({});
+  assert.strictEqual(p.cooldownMs, 900_000);
+  assert.strictEqual(p.maxPerWindow, 5);
+  const bad = mon.alertPolicy({ MONITOR_ALERT_COOLDOWN_SEC: '0', MONITOR_ALERT_MAX_PER_HOUR: 'nope' });
+  assert.strictEqual(bad.cooldownMs, 900_000);
+  assert.strictEqual(bad.maxPerWindow, 5);
+  assert.strictEqual(mon.alertsEnabled({}), false);
+  assert.strictEqual(mon.alertsEnabled({ TELEGRAM_BOT_TOKEN: 't', OWNER_TELEGRAM_ID: '1' }), true);
+  assert.strictEqual(mon.alertsEnabled({ TELEGRAM_BOT_TOKEN: 't', OWNER_TELEGRAM_ID: '1', MONITOR_ALERTS: '0' }), false);
+});

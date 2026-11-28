@@ -4,6 +4,7 @@ import assert from 'node:assert';
 process.env.OWNER_TELEGRAM_ID = '6346641244';
 process.env.OWNER_DISCORD_ID = '555';
 process.env.TELEGRAM_BOT_TOKEN = '888:TEST';
+process.env.MONITOR_ALERTS = '0';
 process.env.PUBLIC_URL = 'https://ex.test';
 process.env.DATA_DIR = '/tmp/quanty-test-features-' + process.pid;
 

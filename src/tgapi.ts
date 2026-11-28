@@ -2,6 +2,13 @@ import { errorCode, fetchWithTimeout, logError, netAttempts, readEnvInt, redact,
 
 export const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 
+/** Named upload. A bare Uint8Array stays a JPEG (photos); this form is for other files, such as a SQLite backup. */
+export type TgUpload = { bytes: Uint8Array; filename: string; mime?: string };
+function isUpload(v: unknown): v is TgUpload {
+  return !!v && typeof v === 'object' && !(v instanceof Uint8Array)
+    && (v as TgUpload).bytes instanceof Uint8Array && typeof (v as TgUpload).filename === 'string';
+}
+
 /**
  * Methods that are safe to repeat when the outcome is unknown (attempt timeout, 5xx):
  * reads, webhook setup, callback answers and edits converge to the same state.
@@ -47,7 +54,7 @@ export function retryAfterError(method: string, e: unknown): boolean {
  */
 export async function tg(method: string, body: Record<string, unknown> = {}) {
   const attempts = netAttempts();
-  const hasBin = Object.values(body).some(v => v instanceof Uint8Array);
+  const hasBin = Object.values(body).some(v => v instanceof Uint8Array || isUpload(v));
   const timeoutMs = hasBin ? uploadTimeoutMs() : undefined;
   const build = (): RequestInit => {
     if (!hasBin) return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
@@ -55,6 +62,7 @@ export async function tg(method: string, body: Record<string, unknown> = {}) {
     for (const [k, v] of Object.entries(body)) {
       if (v == null) continue;
       if (v instanceof Uint8Array) fd.append(k, new Blob([v as any], { type: 'image/jpeg' }), `${k}.jpg`);
+      else if (isUpload(v)) fd.append(k, new Blob([v.bytes as any], { type: v.mime || 'application/octet-stream' }), v.filename);
       else fd.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
     }
     return { method: 'POST', body: fd };

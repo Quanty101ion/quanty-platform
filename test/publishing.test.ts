@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 process.env.OWNER_TELEGRAM_ID = '6346641244';
 process.env.TELEGRAM_BOT_TOKEN = '999:TEST';
+process.env.MONITOR_ALERTS = '0'; // owner alerts would call the real Bot API
 process.env.DATA_DIR = '/tmp/quanty-test-publishing-' + process.pid;
 
 const OWNER = 6346641244;

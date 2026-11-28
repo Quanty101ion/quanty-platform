@@ -5,6 +5,7 @@
  */
 import { db } from './db.ts';
 import { h } from './format.ts';
+import { reportError } from './monitor.ts';
 import { logError } from './net.ts';
 
 export const TZ_NAME = 'Asia/Yekaterinburg';
@@ -146,6 +147,7 @@ export async function runDue(ctx: Ctx, now = Date.now()): Promise<number> {
     // a post stuck in "sending" (restart mid-publish) is NOT retried: it may already be in the channel
     for (const r of db.prepare(`SELECT id, caption FROM scheduled_posts WHERE status = 'sending' AND next_try < ?`).all(now - 5 * 60_000) as any[]) {
       db.prepare(`UPDATE scheduled_posts SET status = 'failed', error = 'прервано при публикации (перезапуск) — проверь канал' WHERE id = ?`).run(r.id);
+      await reportError('schedule', `Пост #${r.id} прерван при публикации`, { alert: false }).catch(() => {});
       await notify(`⚠️ Пост #${r.id} «${h(snippet(r.caption))}» был прерван на публикации (перезапуск сервиса). Проверь канал — возможно, он уже вышел. Автоповтора нет, чтобы не было дубля.`);
     }
     const due = db.prepare(`SELECT * FROM scheduled_posts WHERE status = 'pending' AND run_at <= ? AND next_try <= ? ORDER BY run_at, id LIMIT 3`).all(now, now) as any[];
@@ -179,6 +181,7 @@ export async function runDue(ctx: Ctx, now = Date.now()): Promise<number> {
         const err = String(res.description || 'sendPhoto failed').slice(0, 300);
         if (attempts >= 3) {
           db.prepare(`UPDATE scheduled_posts SET status = 'failed', attempts = ?, error = ? WHERE id = ?`).run(attempts, err, row.id);
+          await reportError('schedule', `Пост #${row.id} не опубликован: ${err}`, { alert: false }).catch(() => {});
           await notify(`❌ Пост #${row.id} не опубликован после 3 попыток: ${h(err)}`);
         } else db.prepare(`UPDATE scheduled_posts SET status = 'pending', attempts = ?, error = ?, next_try = ? WHERE id = ?`).run(attempts, err, now + 60_000, row.id);
       }

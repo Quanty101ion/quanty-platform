@@ -110,3 +110,12 @@ test('clientIp: X-Real-IP (Railway edge), never the last X-Forwarded-For hop; so
   assert.strictEqual(net.clientIp({ 'x-real-ip': 'not-an-ip' }, '127.0.0.1'), '127.0.0.1');
   assert.strictEqual(net.clientIp({}, undefined), 'unknown');
 });
+
+test('redact masks any secret-looking env value and bare bot tokens', () => {
+  const env = { MY_API_KEY: 'k-1234567890', SOME_SECRET: 'shh-secret-1', PUBLIC_URL: 'https://example.org', SHORT_TOKEN: 'abc' } as NodeJS.ProcessEnv;
+  const out = net.redact('k-1234567890 shh-secret-1 https://example.org abc 1234567:AAbbccddeeffgghhiijjkkllmmnnooppq', env);
+  assert.doesNotMatch(out, /k-1234567890|shh-secret-1|AAbbccdd/);
+  assert.match(out, /https:\/\/example\.org/);
+  assert.match(out, / abc /);
+  assert.strictEqual(net.errText(new Error('a\n  b')), 'a b');
+});

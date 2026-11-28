@@ -34,6 +34,16 @@
 | `GALLERY_ART_OF_DAY_POST` | необязательно: `1` / `true` / `yes` — один раз в сутки постить арт дня в привязанный канал. Пусто — не постить |
 | `VOTE_MIN_ACCOUNT_AGE_HOURS` | необязательно, по умолчанию `0` (проверка выключена). Сколько часов аккаунту, чтобы голосовать в опросах, за идеи и в конкурсах. Discord — по snowflake, Telegram — с первого визита |
 | `POLL_MEMBERS_ONLY` | необязательно, по умолчанию `1`: у `sendPoll` в канал ставится `members_only`, если Bot API его принимает |
+| `BACKUP_ENABLED` | ежедневный снимок SQLite. По умолчанию включён; `0` выключает только расписание, ручной запуск остаётся |
+| `BACKUP_AT` | время снимка `ЧЧ:ММ` в Екатеринбурге (UTC+5), по умолчанию `04:00` |
+| `BACKUP_KEEP` | сколько суточных снимков хранить, по умолчанию `7` (от 1 до 100) |
+| `BACKUP_KEEP_MANUAL` | сколько ручных снимков (`quanty-manual-*.db`) хранить, по умолчанию `3`. Ручные не вытесняют суточные |
+| `BACKUP_DIR` | каталог копий, по умолчанию `$DATA_DIR/backups` (на Railway это `/data/backups`, тот же volume) |
+| `BACKUP_SEND_TELEGRAM` | `1` — отправить файл бэкапа владельцу в Telegram. По умолчанию выключено. Файл больше 49 МБ не отправляется |
+| `RESTORE_ON_BOOT` | `1` — при старте подставить заранее подготовленную `$DATA_DIR/restore/quanty.db` (см. «Восстановление»). После старта убрать |
+| `MONITOR_ALERTS` | алерт владельцу в Telegram при ошибках и падении. По умолчанию включён, если заданы токен и `OWNER_TELEGRAM_ID`; `0` выключает |
+| `MONITOR_ALERT_COOLDOWN_SEC` | пауза для одного и того же текста, по умолчанию `900` |
+| `MONITOR_ALERT_MAX_PER_HOUR` | сколько алертов за час, по умолчанию `5` |
 
 Если `TELEGRAM_BOT_TOKEN` задан, при старте сервис сам вызывает `setWebhook` (с `secret_token`), `setMyCommands` и `setChatMenuButton` (кнопка меню → Mini App). Без токена это делается один раз скриптом `scripts/telegram-setup.mjs` там, где токен есть.
 
@@ -45,6 +55,38 @@
 - `GET /api/me` — `{ owner, user }` по initData
 - `GET /api/status`, `GET /api/tasks` — только владелец (проверенный initData) или `Authorization: Bearer ADMIN_TOKEN`; иначе 403
 - Админ (`Authorization: Bearer <ADMIN_TOKEN>` или initData владельца): `POST /api/admin/options`, `DELETE /api/admin/options/:id`, `POST /api/admin/votes/reset`, `POST /api/admin/tasks`, `PATCH /api/admin/tasks/:id` `{status: todo|doing|done}`, `DELETE /api/admin/tasks/:id`
+- `GET /api/admin/metrics` — аптайм, размер БД, ошибки публикаций, режим Telegram, состояние Discord, последний бэкап
+- `GET /api/admin/backups`, `POST /api/admin/backups` (снимок сейчас), `GET /api/admin/backups/<имя>` (скачать файл)
+
+## Бэкапы
+
+Раз в сутки, в `BACKUP_AT` по Екатеринбургу, сервис делает консистентный снимок `VACUUM INTO` (только зафиксированные данные, вместе с WAL) во временный `*.db.tmp`, проверяет его `integrity_check` и переименовывает в `quanty-ГГГГММДД-ЧЧММСС.db` в `BACKUP_DIR`. Суточных файлов хранится `BACKUP_KEEP`. Если процесс поднялся уже после сегодняшнего слота и суточного снимка за этот слот ещё нет, он снимается вскоре после старта, затем снова ждёт следующий день. При ошибке повтор через 1, затем 5, затем каждые 30 минут; после успеха счётчик сбрасывается. Брошенные `*.db.tmp` старше часа удаляются перед следующим снимком.
+
+Ручной снимок: `POST /api/admin/backups` с тем же доступом, что и остальные `/api/admin/*`. Он называется `quanty-manual-ГГГГММДД-ЧЧММСС.db` и ротируется отдельно (`BACKUP_KEEP_MANUAL`), так что серия ручных снимков не вытесняет суточные.
+
+`BACKUP_SEND_TELEGRAM=1` отправляет файл владельцу (`OWNER_TELEGRAM_ID`). Флаг по умолчанию выключен. Файл больше 49 МБ в Telegram не уходит, локальная копия остаётся, владелец получает алерт. Загрузка не повторяется после таймаута (Telegram мог уже получить файл), повтор только если соединение не открылось.
+
+Снимки лежат на том же volume, что и база: от потери volume они не спасают. Для внешней копии включи `BACKUP_SEND_TELEGRAM=1` или забирай файлы через `GET /api/admin/backups/<имя>`.
+
+### Восстановление на Railway
+
+Остановленный сервис на Railway недоступен для shell, поэтому подмена делается при старте процесса, до открытия базы.
+
+1. В работающем сервисе (`railway ssh` в quanty-hub) подготовь копию. Скрипт проверяет бэкап (заголовок SQLite и `integrity_check`), копирует его через временный файл в `/data/restore/quanty.db` и ничего не перезаписывает:
+   ```bash
+   node scripts/restore-sqlite.mjs /data/backups/quanty-20261128-040000.db --data-dir /data
+   ```
+2. Поставь переменную сервиса `RESTORE_ON_BOOT=1` (Railway перезапустит сервис; если нет — перезапусти сам).
+3. При старте, до открытия базы, сервис ещё раз проверяет копию, переименовывает текущую базу вместе с `-wal`/`-shm` в `quanty.db.before-restore-<время>` (её можно открыть как есть) и переименовывает `restore/quanty.db` в `quanty.db`. Файл восстановления при этом исчезает, поэтому повторный старт ничего не подменит. Битая копия переименовывается в `restore/quanty.db.rejected-<время>`, живая база остаётся. В обоих случаях владельцу уходит алерт; ложного «перезапуск без чистого завершения» после восстановления нет.
+4. Убери `RESTORE_ON_BOOT` и проверь `GET /api/health` и данные.
+
+Без Railway (локально, сервис остановлен) достаточно тех же шагов 1–2 или ручной подмены, которую печатает скрипт.
+
+## Мониторинг
+
+`GET /api/admin/metrics` (только владелец или `ADMIN_TOKEN`) отдаёт аптайм, размер `quanty.db` вместе с WAL, число сорвавшихся отложенных постов, неудачные кросспосты в Discord за сутки, последние события, режим Telegram и состояние Discord.
+
+Алерт в Telegram владельцу уходит при сбое публикации арта, обрыве Discord, ошибке `setWebhook`, неудачном бэкапе и если процесс поднялся без чистого завершения (падение или SIGKILL). Одинаковый текст молчит `MONITOR_ALERT_COOLDOWN_SEC`, а всего за час не больше `MONITOR_ALERT_MAX_PER_HOUR`. Книга алертов лежит в базе, поэтому цикл перезапусков не шлёт сообщение на каждый старт. `SIGTERM` и `SIGINT` обрабатывает общий drain из `server.ts`: хуки `onShutdown` останавливают таймер бэкапа и heartbeat и помечают выход чистым до закрытия базы. Необработанное исключение и необработанный отказ промиса (`unhandledRejection`) считаются падением, как в Node по умолчанию: алерт, тот же drain, `exit 1`, чтобы Railway перезапустил сервис (`ON_FAILURE`); такой выход не помечается чистым. Тексты логов, событий, метрик и алертов проходят через `redact` (значения секретов из env и всё, похожее на токен бота). Ошибки очереди постов по-прежнему приходят отдельным сообщением от планировщика и в метрики попадают без второго алерта.
 
 - Сообщество (см. [docs/community.md](docs/community.md)): `GET /api/top?period=week|all` (публично, без id), `GET /api/profile`, `POST /api/link-code`, `POST /api/xp-optout` `{off}` — по initData
 - Галерея (см. [docs/gallery-api.md](docs/gallery-api.md)): `GET /api/gallery`, `GET /api/gallery/tags`, `GET /api/gallery/art-of-day`, `GET /api/gallery/:id`, `POST`/`DELETE /api/gallery/:id/like`, `POST /api/gallery/:id/share`
@@ -83,6 +125,17 @@ npm install
 ADMIN_TOKEN=x LAPTOP_KEY=y DATA_DIR=./data npm start   # http://localhost:8080
 npm test
 ```
+
+Проверка бэкапа и метрик (сервис уже запущен с `ADMIN_TOKEN=x`):
+
+```bash
+curl -s -H "Authorization: Bearer x" -X POST http://localhost:8080/api/admin/backups
+curl -s -H "Authorization: Bearer x" http://localhost:8080/api/admin/backups
+curl -s -H "Authorization: Bearer x" http://localhost:8080/api/admin/metrics
+node scripts/restore-sqlite.mjs ./data/backups/quanty-ГГГГММДД-ЧЧММСС.db --data-dir ./data
+```
+
+Последняя команда только готовит `./data/restore/quanty.db` и печатает дальнейшие шаги. Файл `./data/quanty.db` она не меняет; подмену делает старт с `RESTORE_ON_BOOT=1`.
 
 ## Доступ
 

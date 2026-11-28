@@ -10,6 +10,7 @@ import { getChannel, savePost, postUrl, callApi } from './channel.ts';
 import { emitArtPublished } from './features.ts';
 import { migrate } from './migrate.ts';
 import { logPublishError } from './artmeta.ts';
+import { reportError } from './monitor.ts';
 import { backfillPublishedArts, recordGalleryArt } from './gallery.ts';
 
 db.exec(`
@@ -105,6 +106,7 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
     // "network error:" is how tg() reports a failed fetch, including a timeout after the body may have been sent.
     const uncertain = /^network error:/i.test(desc);
     logPublishError({ stage: 'telegram', status: 502, error, sha });
+    await reportError('publish', error).catch(() => {});
     return uncertain ? { ok: false, status: 502, error, uncertain: true } : { ok: false, status: 502, error };
   }
   const mid = Number(r.result.message_id);
@@ -139,6 +141,7 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
   db.prepare('UPDATE published_arts SET discord = ?, discord_error = ?, discord_message_id = ? WHERE id = ?').run(discord.status, discord.error || '', discordMessageId, id);
   if (discord.status === 'failed') logPublishError({ stage: 'discord', status: 502, error: discord.error || 'discord failed', sha, artId: id });
   console.log(`[publish] art #${id} -> discord ${discord.status}${discord.error ? ` (${discord.error})` : ''}`);
+  if (discord.status === 'failed') await reportError('publish', `Discord: ${discord.error || 'cross-post failed'}`).catch(() => {});
 
   if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });
   return { ok: true, id, galleryId, telegram: { messageId: mid, url }, discord };
