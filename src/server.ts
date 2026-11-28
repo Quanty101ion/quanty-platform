@@ -1,23 +1,23 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { timingSafeEqual } from 'node:crypto';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as store from './db.ts';
-import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, resolveIdea, tg, deliverClose } from './telegram.ts';
+import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, resolveIdea, tg, warnMissingBotToken, deliverClose } from './telegram.ts';
 import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addIdea, getIdea, listIdeas } from './features.ts';
 import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
 import { getChannel, publishVotePost, publishPinPost, publishNativePoll, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
+import { startDiscord } from './discord.ts';
+import { onShutdown, runShutdownHooks } from './shutdown.ts';
+import { isTelegramOwner, secretEquals } from './auth.ts';
+import { clientIp, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
+import { checkHttp } from './ratelimit.ts';
 import { readLimited } from './limit-body.ts';
 import { addToInbox, approveInbox, cancelInbox, inboxImage, listInbox, rejectInbox, scheduleInbox, startArtScheduler } from './artqueue.ts';
 import { publishStats, setArtXUrl } from './artmeta.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler } from './gallery.ts';
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
-import { startDiscord } from './discord.ts';
-import { isTelegramOwner } from './auth.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 
@@ -28,19 +28,13 @@ const LAPTOP_KEY = process.env.LAPTOP_KEY || '';
 const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
 const PUB = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
-function safeEq(a: string, b: string) {
-  if (!a || !b) return false;
-  const x = Buffer.from(a), y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-function json(res: ServerResponse, code: number, body: unknown) {
-  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+function json(res: ServerResponse, code: number, body: unknown, extra: Record<string, string> = {}) {
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra });
   res.end(JSON.stringify(body));
 }
 async function readBody(req: IncomingMessage, limit = 256 * 1024): Promise<any> {
-  const chunks: Buffer[] = []; let size = 0;
-  for await (const c of req) { size += c.length; if (size > limit) throw new Error('too large'); chunks.push(c as Buffer); }
-  const s = Buffer.concat(chunks).toString('utf8');
+  const raw = await readLimitedOrThrow(req, limit);
+  const s = raw.toString('utf8');
   return s ? JSON.parse(s) : {};
 }
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
@@ -52,7 +46,7 @@ async function sendFile(res: ServerResponse, name: string) {
     res.end(data);
   } catch { json(res, 404, { error: 'not found' }); }
 }
-const isAdmin = (req: IncomingMessage) => safeEq((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), ADMIN_TOKEN);
+const isAdmin = (req: IncomingMessage) => secretEquals((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), ADMIN_TOKEN);
 function telegramUser(req: IncomingMessage) {
   return verifyInitData(String(req.headers['x-telegram-init-data'] || ''));
 }
@@ -71,50 +65,54 @@ function canAccessOwnerData(req: IncomingMessage) {
   return !!(user && isTelegramOwner(user.id));
 }
 
-/** Client IP for rate limits: the right-most X-Forwarded-For entry is the one our proxy (Railway) added. */
-function clientIp(req: IncomingMessage): string {
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(x => x.trim()).filter(Boolean);
-  return xff.at(-1) || req.socket.remoteAddress || '';
-}
-
 const textField = (fd: FormData, key: string) => { const v = fd.get(key); return typeof v === 'string' ? v : undefined; };
 
+type PublishImage = { bytes: Uint8Array; tags: string[]; xUrl: string; authorKey?: string };
 /** Image from multipart (field "image"), JSON {url} or JSON {image: base64}. Optional gallery meta: tags, x_url, author. */
-async function readPublishImage(req: IncomingMessage): Promise<{ bytes: Uint8Array; tags: string[]; xUrl: string; authorKey?: string } | { status: number; error: string }> {
+async function readPublishImage(req: IncomingMessage): Promise<PublishImage | { status: number; error: string }> {
   const ct = String(req.headers['content-type'] || '');
+  const declared = Number(req.headers['content-length'] || 0);
+  const cap = MAX_BYTES + 1024 * 1024;
+  if (Number.isFinite(declared) && declared > cap) return { status: 413, error: 'Файл слишком большой' };
   let bytes: Uint8Array | undefined;
   let meta: any = {};
   if (ct.startsWith('multipart/form-data')) {
-    const raw = await readLimited(req, MAX_BYTES + 1024 * 1024);
+    const raw = await readLimited(req, cap);
     if ('status' in raw) return raw;
     const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: new Uint8Array(raw.buf) }).formData();
     const f = fd.get('image');
     if (!(f instanceof Blob)) return { status: 400, error: 'Нужно поле image (файл)' };
     bytes = new Uint8Array(await f.arrayBuffer());
+    if (bytes.length > MAX_BYTES) return { status: 413, error: 'Файл больше 10 МБ' };
     meta = { tags: textField(fd, 'tags'), x_url: textField(fd, 'x_url') ?? textField(fd, 'xUrl'), author: textField(fd, 'author') ?? textField(fd, 'authorKey') };
   } else {
     const raw = await readLimited(req, 16 * 1024 * 1024);
     if ('status' in raw) return raw;
-    const body = raw.buf.length ? JSON.parse(raw.buf.toString('utf8')) : {};
+    let body: any = {};
+    if (raw.buf.length) {
+      try { body = JSON.parse(raw.buf.toString('utf8')); }
+      catch { return { status: 400, error: 'bad request' }; }
+    }
     meta = body;
-    if (body.image) bytes = new Uint8Array(Buffer.from(String(body.image).replace(/^data:image\/[\w+]+;base64,/, ''), 'base64'));
-    else if (body.url) {
+    if (body.image) {
+      bytes = new Uint8Array(Buffer.from(String(body.image).replace(/^data:image\/[\w+.-]+;base64,/, ''), 'base64'));
+      if (bytes.length > MAX_BYTES) return { status: 413, error: 'Файл больше 10 МБ' };
+    } else if (body.url) {
       let u: URL; try { u = new URL(String(body.url)); } catch { return { status: 400, error: 'Некорректный url' }; }
-      if (u.protocol !== 'https:') return { status: 400, error: 'Только https-ссылки' };
-      const addrs = isIP(u.hostname) ? [{ address: u.hostname }] : await lookup(u.hostname, { all: true }).catch(() => []);
-      if (!addrs.length || addrs.some(a => isPrivateAddress(a.address))) return { status: 400, error: 'Адрес недоступен' };
-      const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(20_000) }).catch(() => null);
-      if (!r || !r.ok) return { status: 400, error: 'Не удалось скачать картинку по ссылке' };
-      const buf = new Uint8Array(await r.arrayBuffer());
-      if (buf.length > MAX_BYTES) return { status: 413, error: 'Файл больше 10 МБ' };
-      bytes = buf;
+      const got = await fetchPublicHttps(u, MAX_BYTES);
+      if (!got.ok) return { status: got.status, error: got.error };
+      bytes = got.bytes;
     }
   }
   if (!bytes) return { status: 400, error: 'Передай multipart-поле image, либо JSON {url} / {image: base64}' };
   const parsed = parsePublishMeta(meta);
   if (!parsed.ok) return { status: 400, error: parsed.error };
-  return { bytes, ...parsed };
+  return { bytes, tags: parsed.tags, xUrl: parsed.xUrl, authorKey: parsed.authorKey };
 }
+
+let draining = false;
+let inflight = 0;
+export function isDraining() { return draining; }
 const MAX_INBOX_FILES = 8;
 function imageFromBase64(raw: unknown): Uint8Array | null {
   const s = String(raw || '').trim();
@@ -150,27 +148,40 @@ async function readInboxUploads(req: IncomingMessage): Promise<{ files: { bytes:
   const files = raws.map((raw: unknown, i: number) => ({ bytes: imageFromBase64(raw) || new Uint8Array(), filename: `image-${i + 1}` })).filter((f: { bytes: Uint8Array }) => f.bytes.length);
   return { files, note: String(body.note || '') };
 }
-function isPrivateAddress(a: string) {
-  if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(a) || /^172\.(1[6-9]|2\d|3[01])\./.test(a)) return true;
-  const v = a.toLowerCase();
-  return v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80') || v.startsWith('::ffff:127.') || v.startsWith('::ffff:10.') || v.startsWith('::ffff:192.168.');
-}
 
 export const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   const p = url.pathname; const m = req.method || 'GET';
+  if (draining) {
+    const headers = { connection: 'close' };
+    if (m === 'GET' && p === '/healthz') return json(res, 503, { ok: false, status: 'not-ready' }, headers);
+    return json(res, 503, { error: 'shutting down' }, headers);
+  }
+  // Counted for the whole handler run (including awaited Bot API / Discord calls), not until
+  // the socket closes: a client that hangs up early must not let the drain stop mid-work.
+  inflight++;
   try {
+    if (m === 'GET' && p === '/healthz') {
+      const ok = store.dbHealthy();
+      return json(res, ok ? 200 : 503, ok ? { ok: true } : { ok: false, status: 'db' });
+    }
     if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
     if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim() });
+    // Gallery image/thumb have their own limiter (gallery.ts): a feed of 20 thumbnails would trip the generic burst.
+    if (p.startsWith('/api/') && !/^\/api\/gallery\/\d+\/(image|thumb)$/.test(p)) {
+      const user = telegramUser(req);
+      const decision = checkHttp(clientIp(req.headers, req.socket.remoteAddress), user ? `tg:${user.id}` : null);
+      if (!decision.ok) return json(res, 429, { error: 'Слишком часто. Подожди немного.' }, { 'retry-after': String(decision.retryAfterSec) });
+    }
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
     if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'quanty-bot-sm.png');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
     if (m === 'POST' && p === '/tg/webhook') {
-      if (!safeEq(String(req.headers['x-telegram-bot-api-secret-token'] || ''), WEBHOOK_SECRET)) return json(res, 401, { error: 'bad secret' });
+      if (!secretEquals(String(req.headers['x-telegram-bot-api-secret-token'] || ''), WEBHOOK_SECRET)) return json(res, 401, { error: 'bad secret' });
       const update = await readBody(req);
-      const reply = await handleUpdate(update, PUBLIC_URL).catch(e => { console.error('[tg] update error', e); return null; });
+      const reply = await handleUpdate(update, PUBLIC_URL).catch(e => { logError('tg', e); return null; });
       return json(res, 200, reply || { ok: true });
     }
 
@@ -209,14 +220,11 @@ export const server = createServer(async (req, res) => {
     }
 
     // initData is verified inside gallery, and only on routes that need the user (not on image/thumb).
-    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req), client: clientIp(req) });
-    if (gal?.headers) for (const [k, v] of Object.entries(gal.headers)) res.setHeader(k, v);
-    if (gal?.file) {
-      res.writeHead(gal.status, gal.file.headers);
-      res.end(gal.file.bytes);
-      return;
+    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req), client: clientIp(req.headers, req.socket.remoteAddress) });
+    if (gal) {
+      if (gal.file) { res.writeHead(gal.status, { ...gal.file.headers, ...gal.headers }); res.end(gal.file.bytes); return; }
+      return json(res, gal.status, gal.body, gal.headers);
     }
-    if (gal) return json(res, gal.status, gal.body);
 
     if (m === 'GET' && p === '/api/me') {
       const user = telegramUser(req);
@@ -231,10 +239,11 @@ export const server = createServer(async (req, res) => {
     if (m === 'POST' && p === '/api/vote') {
       const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Голосовать можно только из Telegram Mini App' });
-      const { optionId } = await readBody(req);
-      if (!store.castVote(`tg:${user.id}`, Number(optionId), user.name)) return json(res, 404, { error: 'Вариант не найден' });
+      const body = await readBody(req);
+      const optionId = Number(body.optionId);
+      if (!Number.isInteger(optionId) || optionId <= 0 || !store.castVote(`tg:${user.id}`, optionId, user.name)) return json(res, 404, { error: 'Вариант не найден' });
       scheduleChannelRefresh();
-      return json(res, 200, { ...store.pollResults(), myVote: Number(optionId), isOwner: isTelegramOwner(user.id) });
+      return json(res, 200, { ...store.pollResults(), myVote: optionId, isOwner: isTelegramOwner(user.id) });
     }
     if (m === 'GET' && p === '/api/stats') return json(res, 200, weekStats());
     if (m === 'GET' && p === '/api/polls') return json(res, 200, { polls: votes.listPolls(actor(req)) });
@@ -336,9 +345,10 @@ export const server = createServer(async (req, res) => {
       const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Идею можно отправить только из Telegram Mini App' });
       const { text } = await readBody(req);
-      const r = addIdea('tg', `tg:${user.id}`, user.name, String(text || ''));
+      if (typeof text !== 'string') return json(res, 400, { error: 'Нужен текст идеи' });
+      const r = addIdea('tg', `tg:${user.id}`, user.name, text);
       if (!r.ok) return json(res, 429, { error: r.error });
-      notifyOwnerIdea(getIdea(r.id)).catch(e => console.error('[idea] notify error', e));
+      notifyOwnerIdea(getIdea(r.id)).catch(e => logError('idea', e));
       return json(res, 200, { ok: true });
     }
     if (m === 'POST' && p === '/api/share') {
@@ -357,7 +367,7 @@ export const server = createServer(async (req, res) => {
     }
 
     if (m === 'POST' && p === '/api/heartbeat') {
-      if (!safeEq(String(req.headers['x-laptop-key'] || ''), LAPTOP_KEY)) return json(res, 401, { error: 'bad key' });
+      if (!secretEquals(String(req.headers['x-laptop-key'] || ''), LAPTOP_KEY)) return json(res, 401, { error: 'bad key' });
       store.saveHeartbeat(await readBody(req));
       return json(res, 200, { ok: true });
     }
@@ -479,7 +489,7 @@ export const server = createServer(async (req, res) => {
         const when = body.when === 'now' ? now : sched.parseLocalInput(body.when);
         if (when == null || (body.when !== 'now' && when <= now)) return json(res, 400, { error: `Время должно быть в будущем (${sched.TZ_NAME})` });
         const id = sched.addScheduledFromAdmin(buf, caption, when);
-        if (when <= now && tgMode === 'full') runScheduleNow().catch(e => console.error('[schedule] run error', e));
+        if (when <= now && tgMode === 'full') runScheduleNow().catch(e => logError('schedule', e));
         return json(res, 200, { id });
       }
       mm = /^\/api\/admin\/schedule\/(\d+)$/.exec(p);
@@ -546,22 +556,98 @@ export const server = createServer(async (req, res) => {
     }
     json(res, 404, { error: 'not found' });
   } catch (e: any) {
-    console.error('[http] error', e?.message);
-    if (!res.headersSent) json(res, 400, { error: 'bad request' });
+    const code = Number(e?.statusCode) || 400;
+    if (!e?.statusCode) logError('http', e?.message || e);
+    if (!res.headersSent) json(res, code, { error: code === 413 ? 'Файл слишком большой' : 'bad request' });
+  } finally {
+    inflight--;
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`[http] listening on ${PORT}, public url: ${PUBLIC_URL || '(none)'}`);
-  if (!ADMIN_TOKEN) console.warn('[http] ADMIN_TOKEN not set: admin API disabled');
-  if (!WEBHOOK_SECRET) console.warn('[http] TELEGRAM_WEBHOOK_SECRET not set: Telegram webhook rejects all updates');
-  if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');
-  if (!process.env.PUBLISH_KEY) console.warn('[http] PUBLISH_KEY not set: POST /api/publish-art accepts only ADMIN_TOKEN');
-  startArtScheduler();
-  startArtOfDayScheduler();
-  setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => console.error('[tg] setup error', e));
-  logChannelStatus();
-  if (tgMode === 'full') startChannelScheduler();
-  startDiscord().catch(e => console.error('[discord] start error', e));
-  setInterval(flushCloses, 8_000).unref?.();
-});
+let drainPromise: Promise<void> | null = null;
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+/** Register a stop function that runs at the very start of the drain (Discord, queue timers, …). */
+export { onShutdown };
+export const inflightCount = () => inflight;
+
+/**
+ * Stop new work, stop background producers (onShutdown hooks: Discord client, publish-queue and
+ * channel timers), wait for requests already inside the handler, then close the server and the DB.
+ * Idempotent: a second call (or a repeated signal) returns the same promise.
+ */
+export function gracefulShutdown(opts: { exit?: boolean; signal?: string } = {}): Promise<void> {
+  if (drainPromise) return drainPromise;
+  const exit = opts.exit !== false;
+  draining = true;
+  const drainMs = readEnvInt('SHUTDOWN_DRAIN_MS', 12_000, 0, 120_000);
+  const deadline = Date.now() + drainMs;
+  console.log(`[http] ${opts.signal || 'shutdown'}: draining (active ${inflight})`);
+  drainPromise = (async () => {
+    await runShutdownHooks(Math.min(3_000, Math.max(100, drainMs)));
+    while (inflight > 0 && Date.now() < deadline) await sleep(50);
+    if (inflight > 0) console.warn(`[http] drain timeout: ${inflight} request(s) still active`);
+    await sleep(20);
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+      setTimeout(resolve, 500).unref?.();
+    });
+    try { store.closeDb(); } catch (e) { logError('db', e); }
+    console.log('[http] shutdown complete');
+    if (exit) process.exit(0);
+  })();
+  return drainPromise;
+}
+
+/** SIGTERM/SIGINT: the first one starts the drain; repeats while draining are logged and ignored. */
+export function handleSignal(signal: string, opts: { exit?: boolean } = {}): Promise<void> {
+  if (drainPromise) {
+    console.log(`[http] ${signal} ignored: drain already in progress`);
+    return drainPromise;
+  }
+  return gracefulShutdown({ ...opts, signal });
+}
+
+let signalsInstalled = false;
+export function installSignalHandlers() {
+  if (signalsInstalled) return;
+  signalsInstalled = true;
+  process.on('SIGTERM', () => { void handleSignal('SIGTERM'); });
+  process.on('SIGINT', () => { void handleSignal('SIGINT'); });
+}
+
+// PR #8: closes due polls/contests every 8 s; stopped at the start of the drain.
+let votesSweepTimer: ReturnType<typeof setInterval> | null = null;
+function startVotesSweep() {
+  if (votesSweepTimer) return;
+  votesSweepTimer = setInterval(flushCloses, 8_000);
+  votesSweepTimer.unref?.();
+}
+export function stopVotesSweep() {
+  if (votesSweepTimer) { clearInterval(votesSweepTimer); votesSweepTimer = null; }
+}
+onShutdown(stopVotesSweep, 'votes');
+
+export function start() {
+  if (server.listening) return;
+  server.listen(PORT, () => {
+    console.log(`[http] listening on ${PORT}, public url: ${PUBLIC_URL || '(none)'}`);
+    warnMissingBotToken();
+    if (!ADMIN_TOKEN) console.warn('[http] ADMIN_TOKEN not set: admin API disabled');
+    if (!WEBHOOK_SECRET) console.warn('[http] TELEGRAM_WEBHOOK_SECRET not set: Telegram webhook rejects all updates');
+    if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');
+    if (!process.env.PUBLISH_KEY) console.warn('[http] PUBLISH_KEY not set: POST /api/publish-art accepts only ADMIN_TOKEN');
+    startArtScheduler();
+    startArtOfDayScheduler();
+    setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => logError('tg', e));
+    logChannelStatus();
+    if (tgMode === 'full') startChannelScheduler();
+    startDiscord().catch(e => logError('discord', e));
+    startVotesSweep();
+  });
+  installSignalHandlers();
+}
+
+const entry = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : '';
+if (entry === import.meta.url) start();

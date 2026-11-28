@@ -7,6 +7,9 @@ process.env.DATA_DIR = '/tmp/quanty-test-gallery-' + process.pid;
 process.env.TELEGRAM_BOT_ID = '123';
 process.env.TELEGRAM_PUBKEY_HEX = publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex');
 process.env.PORT = '0';
+// The generic /api limiter (PR #7) is not under test here; the gallery's own image limiter is.
+process.env.RATE_LIMIT_HTTP_BURST_MAX = '10000';
+process.env.RATE_LIMIT_IP_PER_MIN = '100000';
 process.env.OWNER_TELEGRAM_ID = '6346641244';
 process.env.ADMIN_TOKEN = 'adm-test';
 delete process.env.TELEGRAM_BOT_TOKEN;
@@ -46,7 +49,7 @@ const community = await import('../src/community.ts');
 const { db } = await import('../src/db.ts');
 const { server } = await import('../src/server.ts');
 
-await new Promise<void>(r => server.listening ? r() : server.once('listening', () => r()));
+await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
 const addr = server.address();
 const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
 after(() => new Promise<void>(r => server.close(() => r())));
@@ -352,16 +355,23 @@ test('image rate limit: a feed of 20 thumbs and a few scrolls pass, a flood gets
   }
   assert.equal((await fetch(base + `/api/gallery/${ids[0]}/image`)).status, 200, 'open one art');
   let limited: Response | null = null;
-  for (let i = 0; i < 40 && !limited; i++) {
+  for (let i = 0; i < 60 && !limited; i++) {
     const r = await fetch(base + `/api/gallery/${ids[0]}/thumb`);
     if (r.status === 429) limited = r; else await r.arrayBuffer();
   }
   assert.ok(limited, 'flood is limited');
   assert.ok(Number(limited!.headers.get('retry-after')) >= 1);
   assert.equal(JSON.parse(await limited!.text()).error.length > 0, true);
-  // Other routes are not limited, and the bucket refills: 120 a minute.
+  // The client IP is X-Real-IP (net.clientIp, as in the generic limiter), so another client is not affected.
+  const other = await fetch(base + `/api/gallery/${ids[0]}/thumb`, { headers: { 'x-real-ip': '203.0.113.9' } });
+  assert.equal(other.status, 200);
+  await other.arrayBuffer();
+  // A spoofed X-Forwarded-For does not give the flooder a new bucket.
+  const xff = await fetch(base + `/api/gallery/${ids[0]}/thumb`, { headers: { 'x-forwarded-for': '198.51.100.7' } });
+  assert.equal(xff.status, 429);
+  // Other routes are not limited, and the window rolls over after a minute.
   assert.equal((await api('GET', '/api/gallery?page=1')).status, 200);
-  g._setNow(() => t0 + 30_000);
+  g._setNow(() => t0 + 61_000);
   assert.equal((await fetch(base + `/api/gallery/${ids[0]}/thumb`)).status, 200);
   g._resetCaches();
   g._setNow(() => Date.now());
@@ -413,5 +423,26 @@ test('real image proxy: getFile cached, no redirects, 10 MB cap, Content-Type fr
     delete process.env.TELEGRAM_BOT_TOKEN;
     g._setFileLoader(async () => ({ ok: true, bytes: jpegBytes, mime: 'image/jpeg' }));
     g._resetCaches();
+  }
+});
+
+test('the gallery timer is a shutdown hook: stopped by runShutdownHooks, and not restarted after it', async () => {
+  const { shutdownHookNames, runShutdownHooks, _resetShutdownHooks } = await import('../src/shutdown.ts');
+  assert.ok(shutdownHookNames().includes('gallery'), shutdownHookNames().join(','));
+  process.env.GALLERY_ART_OF_DAY_POST = '1';
+  try {
+    g.startArtOfDayScheduler();
+    assert.equal(g.artOfDaySchedulerRunning(), true);
+    g.startArtOfDayScheduler(); // idempotent: still one timer
+    await runShutdownHooks(1000);
+    assert.equal(g.artOfDaySchedulerRunning(), false, 'timer cleared by the hook');
+    g.startArtOfDayScheduler();
+    assert.equal(g.artOfDaySchedulerRunning(), false, 'no new timer once the drain started');
+    const sends = calls.filter(c => c.method === 'sendPhoto').length;
+    await g.postArtOfDayIfDue(Date.UTC(2031, 0, 5, 8, 0));
+    assert.equal(calls.filter(c => c.method === 'sendPhoto').length, sends, 'no post after the drain started');
+  } finally {
+    delete process.env.GALLERY_ART_OF_DAY_POST;
+    _resetShutdownHooks();
   }
 });

@@ -189,7 +189,7 @@ test('review: opt-out made before /link survives the link (both directions)', ()
   assert.strictEqual(c.linkDiscord('dc:8200', c.createLinkCode('tg:82', T0), T0).ok, true);
   assert.strictEqual(c.isXpOptedOut('tg:82'), true);
   assert.strictEqual(c.isXpOptedOut('dc:8200'), true);
-  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM xp_optout WHERE user_key = 'dc:8200'").get().c, 0);
+  assert.strictEqual((db.prepare("SELECT COUNT(*) c FROM xp_optout WHERE user_key = 'dc:8200'").get() as { c: number }).c, 0);
   assert.strictEqual(c.awardXp('dc:8200', 'discord_message', { now: T0 + 1 }).blocked, 'opted_out');
   assert.ok(!c.allTimeTop(100).some(r => r.userKey === 'tg:82'));
 });
@@ -215,7 +215,7 @@ test('review: wrong link codes are rate-limited and burn pending codes', () => {
   const pending = c.createLinkCode('tg:85', now + 20 * 60_000);
   let u = 0;
   for (let i = 0; i < c.LINK_MAX_FAILS_GLOBAL; i++) c.linkDiscord(`dc:85${String(Math.floor(i / 4)).padStart(2, '0')}0`, '111111', now + 20 * 60_000 + i), u++;
-  assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM link_codes WHERE code = ?').get(pending).c, 0);
+  assert.strictEqual((db.prepare('SELECT COUNT(*) c FROM link_codes WHERE code = ?').get(pending) as { c: number }).c, 0);
 });
 
 test('review: account_links.tg_key is unique', () => {

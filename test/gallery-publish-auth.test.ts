@@ -30,7 +30,7 @@ const pub = await import('../src/publish.ts');
 pub.setDiscordSender(async () => ({ status: 'skipped' } as any));
 const { db } = await import('../src/db.ts');
 const { server } = await import('../src/server.ts');
-await new Promise<void>(r => server.listening ? r() : server.once('listening', () => r()));
+await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
 const addr = server.address();
 const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
 after(() => new Promise<void>(r => server.close(() => r())));

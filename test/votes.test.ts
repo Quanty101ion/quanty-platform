@@ -73,7 +73,7 @@ test('poll: single choice is shared, multi is capped, results hide until close',
   assert.strictEqual(effect.stopPoll, undefined);
   assert.strictEqual(v.pollView(id)!.hidden, false);
   assert.strictEqual(v.pollView(id)!.status, 'closed');
-  assert.strictEqual(v.castPollVote(id, 'tg:3', 'В', [a]).status, 409);
+  assert.strictEqual((v.castPollVote(id, 'tg:3', 'В', [a]) as any).status, 409);
   assert.strictEqual(v.closePoll(id), null);
 });
 
@@ -84,14 +84,14 @@ test('own option, suggestions and account age', () => {
   });
   const id = (made as any).id;
   const [other, mine] = v.pollView(id)!.options;
-  assert.strictEqual(v.castPollVote(id, 'tg:10', 'Я', [mine.id]).status, 403);
+  assert.strictEqual((v.castPollVote(id, 'tg:10', 'Я', [mine.id]) as any).status, 403);
   assert.strictEqual(v.castPollVote(id, 'tg:10', 'Я', [other.id]).ok, true);
   assert.strictEqual(v.castPollVote(id, 'tg:11', 'Ты', [mine.id]).ok, true);
   const sug = v.addPollOption(id, 'tg:11', 'Ты', 'ещё');
   assert.strictEqual(sug.ok, true);
   const added = v.pollView(id, { userKey: 'tg:11' })!.options.find(o => o.title === 'ещё')!;
   assert.strictEqual(added.authored, true);
-  assert.strictEqual(v.castPollVote(id, 'tg:11', 'Ты', [added.id]).status, 403);
+  assert.strictEqual((v.castPollVote(id, 'tg:11', 'Ты', [added.id]) as any).status, 403);
 
   process.env.VOTE_MIN_ACCOUNT_AGE_HOURS = '24';
   const fresh = v.createPoll({ title: 'Возраст', options: ['да', 'нет'] });
@@ -136,9 +136,9 @@ test('ideas: like after accept, not your own, XP via awardXp, close notifies', (
   assert.strictEqual(idea.ok, true);
   const id = (idea as any).id;
   assert.strictEqual(getProfile('tg:80').xp >= 10, true);
-  assert.strictEqual(v.voteIdea(id, 'tg:81', 'Зритель').status, 409);
+  assert.strictEqual((v.voteIdea(id, 'tg:81', 'Зритель') as any).status, 409);
   f.decideIdea(id, true);
-  assert.strictEqual(v.voteIdea(id, 'tg:80', 'Автор').status, 403);
+  assert.strictEqual((v.voteIdea(id, 'tg:80', 'Автор') as any).status, 403);
   const before = getProfile('tg:81').xp;
   const like = v.voteIdea(id, 'tg:81', 'Зритель');
   assert.strictEqual(like.ok, true);
@@ -150,7 +150,7 @@ test('ideas: like after accept, not your own, XP via awardXp, close notifies', (
   const closed = v.closeIdeaVoting(id);
   assert.strictEqual(closed.ok, true);
   assert.match((closed as any).html, /не публикуется/);
-  assert.strictEqual(v.voteIdea(id, 'tg:82', 'Ещё').status, 409);
+  assert.strictEqual((v.voteIdea(id, 'tg:82', 'Ещё') as any).status, 409);
 });
 
 test('contest phases, jury vs audience, no vote for your work', () => {
@@ -158,14 +158,14 @@ test('contest phases, jury vs audience, no vote for your work', () => {
   const id = (c as any).id;
   assert.strictEqual(v.contestView(id), null);
   assert.strictEqual(v.contestView(id, { reveal: true })!.phase, 'draft');
-  assert.strictEqual(v.submitEntry(id, 'tg:90', 'А', 'Работа А').status, 409);
+  assert.strictEqual((v.submitEntry(id, 'tg:90', 'А', 'Работа А') as any).status, 409);
   assert.strictEqual(v.advanceContest(id, 'vote').ok, false);
   assert.strictEqual(v.advanceContest(id, 'submit').ok, true);
   const a = v.submitEntry(id, 'tg:90', 'А', 'Работа А') as any;
   const b = v.submitEntry(id, 'tg:91', 'Б', 'Работа Б') as any;
   assert.strictEqual(v.setContestJury(id, 'dc:555', true).ok, true);
   assert.strictEqual(v.advanceContest(id, 'vote').ok, true);
-  assert.strictEqual(v.castContestVote(id, 'tg:90', 'А', a.id).status, 403);
+  assert.strictEqual((v.castContestVote(id, 'tg:90', 'А', a.id) as any).status, 403);
   assert.strictEqual(v.castContestVote(id, 'tg:92', 'Зритель', b.id).ok, true);
   assert.strictEqual((v.castContestVote(id, 'dc:555', 'Жюри', a.id) as any).role, 'jury');
   const view = v.contestView(id, { reveal: true })!;
@@ -176,7 +176,7 @@ test('contest phases, jury vs audience, no vote for your work', () => {
   assert.match(done.effect.html, /Работа А/);
   assert.match(done.effect.html, /не публикуется/);
   assert.strictEqual(done.effect.stopPoll, undefined);
-  assert.strictEqual(v.castContestVote(id, 'tg:93', 'Поздно', b.id).status, 409);
+  assert.strictEqual((v.castContestVote(id, 'tg:93', 'Поздно', b.id) as any).status, 409);
   assert.strictEqual(v.advanceContest(id, 'submit').ok, false);
 });
 
@@ -256,7 +256,7 @@ test('sendPoll sends hide_results_until_closes and members_only, then drops what
   const plain = v.createPoll({ title: 'Без скрытия', options: ['а', 'б'], hideResults: false });
   const pid = (plain as any).id;
   const calls3: any[] = [];
-  const dropped = await v.sendPollWithFallback(async (_m, body) => {
+  const dropped = await v.sendPollWithFallback(async (_m, body: any) => {
     calls3.push(JSON.parse(JSON.stringify(body)));
     if (body.members_only) return { ok: false, description: 'Bad Request: unsupported parameter members_only' };
     if (body.options?.[0] && typeof body.options[0] === 'object') return { ok: false, description: 'Bad Request: options must be a string' };
@@ -363,7 +363,7 @@ test('suggestions are limited per person and contest votes stay hidden until res
   const shown: any = dl.handleButton(`c:open:${oid}`, '82', 'z');
   assert.match(shown.embeds[0].description, /— 1/);
   v.advanceContest(cid, 'results');
-  assert.strictEqual(v.contestView(cid)!.entries.find((x: any) => x.id === a.id).votesAudience, 1);
+  assert.strictEqual(v.contestView(cid)!.entries.find((x: any) => x.id === a.id)!.votesAudience, 1);
 });
 
 test('Discord poll text escapes markdown', async () => {

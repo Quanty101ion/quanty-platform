@@ -20,6 +20,9 @@ import { verifyInitData } from './telegram.ts';
 import { awardGalleryLike } from './xp-hook.ts';
 import { normalizeXUrl as normalizeXPostUrl } from './artmeta.ts';
 import { columnExists } from './migrate.ts';
+import { hit, resetLimits } from './ratelimit.ts';
+import { onShutdown, shutdownStarted } from './shutdown.ts';
+import { readEnvInt } from './net.ts';
 
 const PAGE_SIZE = 20;
 export const GALLERY_PAGE_SIZE = PAGE_SIZE;
@@ -36,8 +39,17 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 /** Telegram keeps a file_path valid for at least an hour; reuse it for 30 minutes. */
 const FILE_PATH_TTL_MS = 30 * 60_000;
 const FILE_PATH_CACHE_MAX = 2000;
-/** /image and /thumb per client: 120 a minute on average, up to 90 at once (a page of 20 thumbs and a few scrolls). */
-export const IMAGE_RATE = { perMinute: 120, burst: 90 };
+/**
+ * /image and /thumb per client IP (X-Real-IP via net.clientIp, same as the generic API limiter), on the shared
+ * fixed-window `hit` from ratelimit.ts: 120 a minute and 90 per 10 s. A page of 20 thumbnails and a few
+ * scrolls pass; a flood does not. server.ts leaves these two routes out of the generic /api limiter
+ * (its 40-per-10-s burst would trip on one page of thumbnails). Env: GALLERY_IMAGE_PER_MIN, GALLERY_IMAGE_BURST.
+ */
+export const imageRate = () => ({
+  perMinute: readEnvInt('GALLERY_IMAGE_PER_MIN', 120, 1, 100_000),
+  burst: readEnvInt('GALLERY_IMAGE_BURST', 90, 1, 10_000),
+  burstWindowMs: 10_000,
+});
 
 export type PublicArt = {
   id: number;
@@ -80,9 +92,8 @@ export const _setFileLoader = (f: ((fileId: string) => Promise<Loaded>) | null) 
 
 const shareHits = new Map<number, number[]>();
 const filePaths = new Map<string, { path: string; at: number }>();
-const imageBuckets = new Map<string, { tokens: number; at: number }>();
 /** Tests reset the in-memory caches. */
-export const _resetCaches = () => { filePaths.clear(); imageBuckets.clear(); };
+export const _resetCaches = () => { filePaths.clear(); resetLimits(); };
 
 const kvGet = (k: string): string | null => ((db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as any)?.v) ?? null;
 const kvSet = (k: string, v: string) => {
@@ -228,7 +239,7 @@ export function restoreMissingFileIds(): number {
   const col = columnExists('published_arts', 'file_id') ? 'file_id'
     : columnExists('published_arts', 'photo_file_id') ? 'photo_file_id' : '';
   if (!col) return 0;
-  return db.prepare(`
+  return Number(db.prepare(`
     UPDATE gallery_arts SET file_id = (
       SELECT p.${col} FROM published_arts p
       WHERE p.id = gallery_arts.published_id AND COALESCE(p.${col}, '') != ''
@@ -238,7 +249,7 @@ export function restoreMissingFileIds(): number {
         SELECT 1 FROM published_arts p
         WHERE p.id = gallery_arts.published_id AND COALESCE(p.${col}, '') != ''
       )
-  `).run().changes;
+  `).run().changes);
 }
 
 export type GalleryRecord = {
@@ -361,7 +372,7 @@ export function resolveArtOfDay(now = nowFn()): { date: string; artId: number } 
 
 /** Channel post for the art of the day. Not called from GET. A pending flag older than 10 minutes is retried. */
 export async function postArtOfDayIfDue(now = nowFn()): Promise<void> {
-  if (!artOfDayPostEnabled()) return;
+  if (!artOfDayPostEnabled() || shutdownStarted()) return;
   const pick = resolveArtOfDay(now);
   if (!pick) return;
   const flag = `gallery.aotd.posted.${pick.date}`;
@@ -393,8 +404,15 @@ export async function postArtOfDayIfDue(now = nowFn()): Promise<void> {
 }
 
 let aotdTimer: NodeJS.Timeout | null = null;
+export function stopArtOfDayScheduler() {
+  if (aotdTimer) { clearInterval(aotdTimer); aotdTimer = null; }
+}
+export const artOfDaySchedulerRunning = () => aotdTimer != null;
+/** The gallery's only timer; stopped at the start of the SIGTERM drain together with the other modules' timers. */
+onShutdown(stopArtOfDayScheduler, 'gallery');
+
 export function startArtOfDayScheduler() {
-  if (aotdTimer || !artOfDayPostEnabled()) return;
+  if (aotdTimer || shutdownStarted() || !artOfDayPostEnabled()) return;
   aotdTimer = setInterval(() => postArtOfDayIfDue().catch(e => console.error('[gallery] art of day', e?.message)), 60_000);
   aotdTimer.unref?.();
   postArtOfDayIfDue().catch(e => console.error('[gallery] art of day', e?.message));
@@ -509,20 +527,16 @@ async function loadTelegramFile(fileId: string): Promise<Loaded> {
   return { ok: true, bytes, mime: img.mime };
 }
 
-/** Token bucket per client for /image and /thumb. */
+/** Per-IP limit for /image and /thumb. */
 function imageAllowed(client: string, now: number): { ok: true } | { ok: false; retryAfter: number } {
-  const { perMinute, burst } = IMAGE_RATE;
-  const key = client || 'unknown';
-  const b = imageBuckets.get(key) || { tokens: burst, at: now };
-  b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.at) * perMinute / 60_000);
-  b.at = now;
-  imageBuckets.set(key, b);
-  if (imageBuckets.size > 10_000) {
-    for (const [k, v] of imageBuckets) if (now - v.at > 60_000) imageBuckets.delete(k);
-  }
-  if (b.tokens < 1) return { ok: false, retryAfter: Math.max(1, Math.ceil((1 - b.tokens) * 60 / perMinute)) };
-  b.tokens -= 1;
-  return { ok: true };
+  const c = imageRate();
+  const ip = client || 'unknown';
+  const checks = [
+    hit(`gallery:img:burst:${ip}`, c.burst, c.burstWindowMs, now),
+    hit(`gallery:img:min:${ip}`, c.perMinute, 60_000, now),
+  ];
+  const failed = checks.find(x => !x.ok);
+  return failed ? { ok: false, retryAfter: failed.retryAfterSec } : { ok: true };
 }
 
 async function sendImage(artId: number, kind: 'image' | 'thumb'): Promise<GalleryReply> {

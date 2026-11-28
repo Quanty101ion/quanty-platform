@@ -4,6 +4,8 @@ import { pollHtml, statusHtml, tasksHtml, OPT_ICONS, h } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { TOKEN, tg } from './tgapi.ts';
 export { tg };
+import { checkBot, duplicateUpdate } from './ratelimit.ts';
+import { logError } from './net.ts';
 import { handleChannelUpdate, scheduleChannelRefresh } from './channel.ts';
 import { profileText, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, isXpOptedOut } from './community.ts';
 import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
@@ -23,34 +25,44 @@ const TG_PUBKEY = createPublicKey({ key: Buffer.concat([Buffer.from('302a3005060
  * With the bot token: HMAC-SHA256 (key = HMAC("WebAppData", bot_token)) over the data-check-string.
  * Without it: Ed25519 `signature` with Telegram's public key over "<bot_id>:WebAppData\n" + data-check-string.
  */
+function safeHmacEqual(calc: string, hash: string): boolean {
+  const a = Buffer.from(calc), b = Buffer.from(hash);
+  if (a.length !== b.length) return false;
+  try { return timingSafeEqual(a, b); } catch { return false; }
+}
+
+export function warnMissingBotToken() {
+  if (!process.env.TELEGRAM_BOT_TOKEN) console.warn('[tg] TELEGRAM_BOT_TOKEN is empty: direct Bot API calls and HMAC initData are off');
+}
+
 export function verifyInitData(initData: string, maxAgeSec = 86400): { id: number; name: string } | null {
-  if (!initData || !BOT_ID) return null;
-  const params = new URLSearchParams(initData);
-  const hash = params.get('hash');
-  const signature = params.get('signature');
-  let valid = false;
-  if (TOKEN && hash) {
-    const p2 = new URLSearchParams(params); p2.delete('hash');
-    const dc = [...p2.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
-    const secret = createHmac('sha256', 'WebAppData').update(TOKEN).digest();
-    const calc = Buffer.from(createHmac('sha256', secret).update(dc).digest('hex'));
-    const given = Buffer.from(hash);
-    if (calc.length === given.length) valid = timingSafeEqual(calc, given);
-  }
-  if (!valid && signature) {
-    const p2 = new URLSearchParams(params); p2.delete('hash'); p2.delete('signature');
-    const dc = `${BOT_ID}:WebAppData\n` + [...p2.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
-    try { valid = verify(null, Buffer.from(dc), TG_PUBKEY, Buffer.from(signature, 'base64url')); } catch { valid = false; }
-  }
-  if (!valid) return null;
-  const authDate = Number(params.get('auth_date') || 0);
-  const nowSec = Date.now() / 1000;
-  // Reject missing, expired, and future dates (30s skew so a slightly fast client clock still works).
-  if (!Number.isFinite(authDate) || authDate <= 0 || authDate > nowSec + 30 || nowSec - authDate > maxAgeSec) return null;
   try {
+    if (!initData || initData.length > 16_384 || !BOT_ID) return null;
+    const params = new URLSearchParams(initData);
+    const hash = params.get('hash');
+    const signature = params.get('signature');
+    let valid = false;
+    if (TOKEN && hash) {
+      const p2 = new URLSearchParams(params); p2.delete('hash');
+      const dc = [...p2.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+      const secret = createHmac('sha256', 'WebAppData').update(TOKEN).digest();
+      const calc = createHmac('sha256', secret).update(dc).digest('hex');
+      valid = safeHmacEqual(calc, hash);
+    }
+    if (!valid && signature) {
+      const p2 = new URLSearchParams(params); p2.delete('hash'); p2.delete('signature');
+      const dc = `${BOT_ID}:WebAppData\n` + [...p2.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+      try { valid = verify(null, Buffer.from(dc), TG_PUBKEY, Buffer.from(signature, 'base64url')); } catch { valid = false; }
+    }
+    if (!valid) return null;
+    const authDate = Number(params.get('auth_date') || 0);
+    const now = Date.now() / 1000;
+    if (!Number.isFinite(authDate) || authDate <= 0 || authDate > now + 30 || now - authDate > maxAgeSec) return null;
     const u = JSON.parse(params.get('user') || 'null');
-    if (!u?.id) return null;
-    return { id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || String(u.id) };
+    const id = typeof u?.id === 'number' ? u.id : typeof u?.id === 'string' && /^\d+$/.test(u.id) ? Number(u.id) : NaN;
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || String(id);
+    return { id, name: String(name).slice(0, 120) };
   } catch { return null; }
 }
 
@@ -160,7 +172,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
-        method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty-px.png`, caption, parse_mode: 'HTML',
+        method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty-bot.png`, caption, parse_mode: 'HTML',
         ...(isPrivate ? { message_effect_id: EFFECT_CONFETTI } : {}),
         reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote', style: 'success' }]] },
       }, react('❤')];
@@ -221,6 +233,50 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
   return [];
 }
 
+const TOO_FAST = 'Слишком часто. Подожди немного.';
+
+function botSubject(u: any): { userId: string; chatId: string; fingerprint: string } | null {
+  if (u?.callback_query) {
+    const q = u.callback_query;
+    const userId = String(q.from?.id ?? '');
+    if (!userId) return null;
+    return { userId, chatId: String(q.message?.chat?.id ?? userId), fingerprint: String(q.data || 'cb') };
+  }
+  const m = u?.message;
+  if (!m) return null;
+  const userId = String(m.from?.id ?? '');
+  if (!userId) return null;
+  const chatId = String(m.chat?.id ?? userId);
+  const text = typeof m.text === 'string' ? m.text.trim() : '';
+  if (text.startsWith('/')) {
+    const head = text.split(/\s+/)[0];
+    const cmd = head.split('@')[0].toLowerCase();
+    const rest = text.slice(head.length).trim().slice(0, 160);
+    return { userId, chatId, fingerprint: rest ? `${cmd} ${rest}` : cmd };
+  }
+  if (m.chat?.type === 'private' && (text || m.photo)) {
+    if (m.photo) return { userId, chatId, fingerprint: `photo:${m.message_id}` };
+    return { userId, chatId, fingerprint: text.replace(/\s+/g, ' ').slice(0, 200) };
+  }
+  return null;
+}
+
+async function limitedReply(u: any, notify: boolean): Promise<Call | null> {
+  if (u?.callback_query) {
+    const body: Record<string, unknown> = { callback_query_id: u.callback_query.id };
+    if (notify) body.text = TOO_FAST;
+    if (!TOKEN) return { method: 'answerCallbackQuery', ...body };
+    await tg('answerCallbackQuery', body);
+    return null;
+  }
+  if (!notify) return null;
+  const chat_id = u?.message?.chat?.id;
+  if (chat_id == null) return null;
+  if (!TOKEN) return { method: 'sendMessage', chat_id, text: TOO_FAST };
+  await tg('sendMessage', { chat_id, text: TOO_FAST });
+  return null;
+}
+
 /** Private note to the owner. Never posts to the channel. */
 export function notifyOwnerHtml(html: string) {
   const owner = ownerTelegramId();
@@ -234,10 +290,16 @@ export function deliverClose(e: CloseEffect) {
 
 /** Handle an update; returns the body for the webhook HTTP response (a Bot API call when the token is not configured). */
 export async function handleUpdate(u: any, publicUrl: string): Promise<Call | null> {
+  if (u?.update_id != null && duplicateUpdate(`tg:${u.update_id}`)) return null;
   if (u.poll) {
     const e = applyTelegramPoll(u.poll);
     if (e) deliverClose(e);
     return null;
+  }
+  const subject = botSubject(u);
+  if (subject) {
+    const decision = checkBot('tg', subject.userId, subject.chatId, subject.fingerprint);
+    if (!decision.ok) return limitedReply(u, decision.notify);
   }
   if (TOKEN && await handleChannelUpdate(u)) return null;
   const calls = buildReplies(u, publicUrl);
@@ -266,7 +328,7 @@ export async function preparePollShare(userId: number, publicUrl: string): Promi
     user_id: userId,
     result: {
       type: 'article', id: 'quanty-poll-' + Date.now(), title: 'Голосование за следующий арт Кванти', description: 'Выбери, какой арт будет следующим 🦊',
-      thumbnail_url: `${publicUrl}/static/quanty-px-sm.png`,
+      thumbnail_url: `${publicUrl}/static/quanty-bot-sm.png`,
       input_message_content: { message_text: pollHtml(), parse_mode: 'HTML', link_preview_options: { is_disabled: true } },
       reply_markup: { inline_keyboard: [[{ text: '🗳 Проголосовать', url: `https://t.me/${BOT_USERNAME}?start=vote`, style: 'primary' }]] },
     },
@@ -302,7 +364,7 @@ export async function setupTelegram(publicUrl: string, webhookSecret: string) {
   } else {
     console.warn('[tg] OWNER_TELEGRAM_ID not set: /status and /tasks hidden for everyone');
   }
-  await setupProfile().catch(e => console.error('[tg] profile setup error', e));
+  await setupProfile().catch(e => logError('tg', e));
   await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Кванти', web_app: { url: `${publicUrl}/app` } } });
   console.log('[tg] webhook, commands and menu button configured');
 }

@@ -83,7 +83,7 @@ curl -s 'https://HOST/api/gallery?page=1&sort=top&tag=winter'
 
 Тело — байты файла. Заголовки: `Content-Type`, `Cache-Control: public, max-age=86400`, `X-Content-Type-Options: nosniff`. Файл забирается через Bot API `getFile` на сервере; `file_path` кэшируется по file_id на 30 минут. Скачивание без редиректов (`redirect: 'error'`), не больше 10 МБ (проверка `Content-Length` и обрыв потока), байты должны быть JPEG/PNG/WEBP — `Content-Type` берётся из сигнатуры (`sniffImage`), а не из имени файла. `thumb` использует меньший file_id, а если его нет — тот же, что и `image`.
 
-Лимит на клиента (IP; правый адрес `X-Forwarded-For` от прокси): в среднем 120 запросов в минуту, сразу до 90 — страница из 20 миниатюр и несколько прокруток проходят. Сверх — `429` с `Retry-After`.
+Лимит на клиента: IP из `X-Real-IP` (общий хелпер `clientIp` из `src/net.ts`, как у общего лимитера `/api/*`; `X-Forwarded-For` не используется). Счётчики — общий `hit()` из `src/ratelimit.ts`: 120 запросов в минуту и 90 за 10 секунд, поэтому страница из 20 миниатюр и несколько прокруток проходят. Сверх — `429` с `Retry-After`. Эти два маршрута исключены из общего лимитера `/api/*` (его бурст 40 за 10 с срабатывал бы на одной странице миниатюр). Настройка: `GALLERY_IMAGE_PER_MIN`, `GALLERY_IMAGE_BURST`.
 
 `404` если арта нет, он скрыт или без картинки. `502` если Telegram не отдал файл, он больше 10 МБ или не картинка. `503` без токена бота.
 
@@ -114,7 +114,11 @@ initData обязателен. `savePreparedInlineMessage`: фото по file_i
 
 ## Миграция
 
-`src/migrate.ts`, версия 3 `gallery_arts_and_likes` (после v1/v2 публикаций): `CREATE TABLE IF NOT EXISTS` для `gallery_arts` / `gallery_likes`, недостающие колонки через `ADD COLUMN`, индексы. Колонку `published_arts.x_url` не трогает (её добавляет v1). Если у старой `gallery_arts` была своя `x_url`, непустые значения переносятся в пустые `published_arts.x_url`. Строки не удаляются. После `migrate()` `publish.ts` копирует старые `published_arts` в галерею (идемпотентно). На импорте `gallery.ts` DDL не выполняет и планировщик не запускает — он стартует в `server.listen`.
+`src/migrate.ts`, версия 3 `gallery_arts_and_likes` (после v1/v2 публикаций): `CREATE TABLE IF NOT EXISTS` для `gallery_arts` / `gallery_likes`, недостающие колонки через `ADD COLUMN`, индексы. Колонку `published_arts.x_url` не трогает (её добавляет v1). Если у старой `gallery_arts` была своя `x_url`, непустые значения переносятся в пустые `published_arts.x_url`. Строки не удаляются. После `migrate()` `publish.ts` копирует старые `published_arts` в галерею (идемпотентно). На импорте `gallery.ts` DDL не выполняет и планировщик не запускает — он стартует в `start()` сервера.
+
+## Остановка
+
+Единственный таймер галереи (планировщик арта дня) снимается хуком `onShutdown` (`src/shutdown.ts`, имя `gallery`) в начале дренажа по SIGTERM; после этого он не перезапускается и ничего не постит. Лимитер и кэш `file_path` таймеров не имеют: записи вытесняются при обращении.
 
 ## Env
 
