@@ -44,16 +44,18 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
 })();</script>
 <div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="stars"></div></div>
 <div class="app" id="app">
-  <header class="top">
-    <div class="avatar"><img src="/static/quanty-px.png" alt="Кванти"></div>
-    <div class="grow"><h1>Кванти</h1><small id="hello">Mini App</small></div>
+  <header class="top stack">
+    <div class="top-row">
+      <div class="avatar"><img src="/static/quanty-px.png" alt="Кванти"></div>
+      <div class="grow"><h1>Кванти</h1><small id="hello">Mini App</small></div>
+    </div>
     <div class="toplinks">
       <button type="button" class="ico-btn" id="btnX" data-href="https://x.com/Quanty_101_ion" data-i18n-aria="link.x" aria-label="X"></button>
       <button type="button" class="ico-btn hidden" id="btnDc" data-i18n-aria="link.discord" aria-label="Discord"></button>
       <button type="button" class="lang" id="langBtn" data-i18n-aria="lang" aria-label="Язык"><span class="on">RU</span><span>EN</span></button>
+      <button class="snd" id="sndBtn" data-i18n-aria="sound" aria-label="Звук" type="button"></button>
+      <span class="badge hidden" id="ownerBadge"><i data-px="crown"></i><span data-i18n="owner">владелец</span></span>
     </div>
-    <button class="snd" id="sndBtn" data-i18n-aria="sound" aria-label="Звук" type="button"></button>
-    <span class="badge hidden" id="ownerBadge"><i data-px="crown"></i><span data-i18n="owner">владелец</span></span>
   </header>
 
   <section class="tab active" id="tab-vote">
