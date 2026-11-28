@@ -23,16 +23,16 @@ test('isDiscordOwner is false when OWNER_DISCORD_ID is unset', () => {
 test('non-owner /status and /tasks look like unknown commands', () => {
   const unknown = '🤔 Не знаю такую команду. Есть: /start, /vote';
   for (const cmd of ['/status', '/tasks', '/secret']) {
-    const r = buildReplies({ message: { text: cmd, chat: { id: 99 }, from: { id: 99 } } }, 'https://ex.test');
+    const r = buildReplies({ message: { text: cmd, chat: { id: 99 }, from: { id: 99 } } }, 'https://ex.test').filter(c => !c.optional);
     assert.strictEqual(r[0].text, unknown, cmd);
   }
 });
 
 test('owner /status and /tasks are answered', () => {
-  const status = buildReplies({ message: { text: '/status', chat: { id: 6346641244 }, from: { id: 6346641244 } } }, 'https://ex.test');
+  const status = buildReplies({ message: { text: '/status', chat: { id: 6346641244 }, from: { id: 6346641244 } } }, 'https://ex.test').filter(c => !c.optional);
   assert.match(String(status[0].text), /Ноутбук/);
   assert.strictEqual(status[0].parse_mode, 'HTML');
-  const tasks = buildReplies({ message: { text: '/tasks', chat: { id: 6346641244 }, from: { id: 6346641244 } } }, 'https://ex.test');
+  const tasks = buildReplies({ message: { text: '/tasks', chat: { id: 6346641244 }, from: { id: 6346641244 } } }, 'https://ex.test').filter(c => !c.optional);
   assert.match(String(tasks[0].text), /Задач/);
 });
 
@@ -55,7 +55,7 @@ test('initData of a stranger is valid but not owner', async () => {
 test('/vote message is HTML with progress bars and escaped titles', async () => {
   const { addOption } = await import('../src/db.ts');
   addOption('<b>X</b> & co', 'd');
-  const r = buildReplies({ message: { text: '/vote', chat: { id: 5 }, from: { id: 5 } } }, 'https://ex.test');
+  const r = buildReplies({ message: { text: '/vote', chat: { id: 5 }, from: { id: 5 } } }, 'https://ex.test').filter(c => !c.optional);
   assert.strictEqual(r[0].parse_mode, 'HTML');
   assert.match(String(r[0].text), /▱/);
   assert.match(String(r[0].text), /&lt;b&gt;X&lt;\/b&gt; &amp; co/);
@@ -63,9 +63,32 @@ test('/vote message is HTML with progress bars and escaped titles', async () => 
   assert.ok(kb.length >= 3 && kb[0][0].callback_data.startsWith('vote:'));
 });
 
-test('/start sends a photo with caption and web_app button', () => {
-  const r = buildReplies({ message: { text: '/start', chat: { id: 5 }, from: { id: 5, first_name: 'A<' } } }, 'https://ex.test');
+test('/start: photo with expandable quote, spoiler, effect (private), style buttons, reaction', () => {
+  const all = buildReplies({ message: { message_id: 7, text: '/start', chat: { id: 5, type: 'private' }, from: { id: 5, first_name: 'A<' } } }, 'https://ex.test');
+  const r = all.filter(c => !c.optional);
   assert.strictEqual(r[0].method, 'sendPhoto');
   assert.match(String(r[0].caption), /A&lt;/);
-  assert.strictEqual((r[0].reply_markup as any).inline_keyboard[0][0].web_app.url, 'https://ex.test/app');
+  assert.match(String(r[0].caption), /<blockquote expandable>/);
+  assert.match(String(r[0].caption), /<tg-spoiler>/);
+  assert.ok(r[0].message_effect_id);
+  const kb = (r[0].reply_markup as any).inline_keyboard;
+  assert.strictEqual(kb[0][0].web_app.url, 'https://ex.test/app');
+  assert.strictEqual(kb[0][0].style, 'primary');
+  assert.ok(all.some(c => c.method === 'setMessageReaction'));
+  assert.ok(all.some(c => c.method === 'sendChatAction'));
+});
+
+test('no message effect in groups; /start vote payload shows the poll', () => {
+  const g = buildReplies({ message: { message_id: 1, text: '/start', chat: { id: -5, type: 'supergroup' }, from: { id: 5, first_name: 'A' } } }, 'https://ex.test').filter(c => !c.optional);
+  assert.strictEqual(g[0].message_effect_id, undefined);
+  const v = buildReplies({ message: { message_id: 1, text: '/start vote', chat: { id: 5, type: 'private' }, from: { id: 5 } } }, 'https://ex.test').filter(c => !c.optional);
+  assert.strictEqual(v[0].method, 'sendMessage');
+  assert.match(String(v[0].text), /▱/);
+});
+
+test('webhook-reply mode skips optional calls (chat action, reaction)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const code = `const { handleUpdate } = await import('./src/telegram.ts'); const r = await handleUpdate({ message: { message_id: 1, text: '/start', chat: { id: 5, type: 'private' }, from: { id: 5 } } }, 'https://ex.test'); console.log(r.method);`;
+  const out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code], { env: { PATH: process.env.PATH, TELEGRAM_BOT_ID: '9', DATA_DIR: '/tmp/quanty-test-wr' }, encoding: 'utf8' });
+  assert.strictEqual(out.trim().split('\n').pop(), 'sendPhoto');
 });

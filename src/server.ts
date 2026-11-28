@@ -4,7 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.ts';
-import { tgMode, verifyInitData, handleUpdate, setupTelegram } from './telegram.ts';
+import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare } from './telegram.ts';
 import { startDiscord } from './discord.ts';
 import { isTelegramOwner } from './auth.ts';
 
@@ -81,6 +81,12 @@ const server = createServer(async (req, res) => {
       const { optionId } = await readBody(req);
       if (!store.castVote(`tg:${user.id}`, Number(optionId), user.name)) return json(res, 404, { error: 'Вариант не найден' });
       return json(res, 200, { ...store.pollResults(), myVote: Number(optionId), isOwner: isTelegramOwner(user.id) });
+    }
+    if (m === 'POST' && p === '/api/share') {
+      const user = telegramUser(req);
+      if (!user) return json(res, 401, { error: 'Только из Telegram Mini App' });
+      const id = await preparePollShare(user.id, PUBLIC_URL);
+      return id ? json(res, 200, { id }) : json(res, 503, { error: 'Не получилось подготовить сообщение' });
     }
     if (m === 'GET' && p === '/api/status') {
       if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });

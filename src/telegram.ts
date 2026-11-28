@@ -2,6 +2,7 @@ import { createHmac, createPublicKey, timingSafeEqual, verify } from 'node:crypt
 import { pollResults, castVote } from './db.ts';
 import { pollHtml, statusHtml, tasksHtml, OPT_ICONS, h } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
+import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
@@ -58,12 +59,13 @@ function voteKeyboard(myVote: number | null = null) {
   const { options, total } = pollResults();
   return { inline_keyboard: options.map((o, i) => {
     const pct = total ? Math.round((o.votes / total) * 100) : 0;
-    return [{ text: `${myVote === o.id ? '✅' : OPT_ICONS[i % OPT_ICONS.length]} ${o.title} · ${pct}% (${o.votes})`, callback_data: `vote:${o.id}` }];
+    const mine = myVote === o.id;
+    return [{ text: `${mine ? '✅' : OPT_ICONS[i % OPT_ICONS.length]} ${o.title} · ${pct}% (${o.votes})`, callback_data: `vote:${o.id}`, ...(mine ? { style: 'success' } : {}) }];
   }) };
 }
-const miniAppButton = (publicUrl: string, text = '🚀 Открыть Mini App') => [{ text, web_app: { url: `${publicUrl}/app` } }];
+const miniAppButton = (publicUrl: string, text = '🚀 Открыть Mini App') => [{ text, web_app: { url: `${publicUrl}/app` }, style: 'primary' }];
 
-type Call = { method: string } & Record<string, unknown>;
+type Call = { method: string; optional?: boolean } & Record<string, unknown>;
 
 /** Build the bot's answers for an update. The first call can be returned in the webhook HTTP response. */
 export const PUBLIC_COMMANDS = [
@@ -81,22 +83,38 @@ const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start
 export function buildReplies(u: any, publicUrl: string): Call[] {
   if (u.message?.text) {
     const chat_id = u.message.chat.id;
+    const message_id = u.message.message_id;
+    const isPrivate = u.message.chat.type === 'private';
     const fromId = u.message.from?.id ?? chat_id;
     const owner = isTelegramOwner(fromId);
-    const cmd = u.message.text.split(/[\s@]/)[0].toLowerCase();
-    console.log(`[tg] command ${cmd} from user ${fromId} chat ${chat_id}${owner ? ' (owner)' : ''}`);
+    const parts = u.message.text.trim().split(/\s+/);
+    const cmd = parts[0].split('@')[0].toLowerCase();
+    const payload = (parts[1] || '').toLowerCase();
+    console.log(`[tg] command ${cmd}${payload ? ' ' + payload : ''} from user ${fromId} chat ${chat_id}${owner ? ' (owner)' : ''}`);
     const html = (text: string, reply_markup?: unknown): Call => ({ method: 'sendMessage', chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...(reply_markup ? { reply_markup } : {}) });
+    const typing = (action = 'typing'): Call => ({ method: 'sendChatAction', chat_id, action, optional: true });
+    const react = (emoji: string): Call => ({ method: 'setMessageReaction', chat_id, message_id, reaction: [{ type: 'emoji', emoji }], optional: true });
+    const voteReply = (): Call[] => [typing(), html(pollHtml() + '\n\n👇 <b>Нажми на вариант</b>', voteKeyboard(null))];
+
+    if (cmd === '/start' && payload === 'vote') return voteReply();
     if (cmd === '/start') {
       const name = h(u.message.from?.first_name || 'друг');
-      const caption = owner
-        ? `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n\n<i>Всё это есть и в Mini App 👇</i>`
-        : `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n🗳 /vote — выбрать, какой арт Кванти будет следующим\n\n<i>Или открой Mini App 👇</i>`;
-      return [{ method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty.jpg`, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote' }]] } }];
+      const caption =
+        `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n` +
+        (owner
+          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📱 Всё это есть и в Mini App</blockquote>`
+          : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
+        `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
+      return [typing('upload_photo'), {
+        method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/blackhole.jpg`, caption, parse_mode: 'HTML',
+        ...(isPrivate ? { message_effect_id: EFFECT_CONFETTI } : {}),
+        reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote', style: 'success' }]] },
+      }, react('❤')];
     }
-    if (cmd === '/vote') return [html(pollHtml() + '\n\n👇 <b>Нажми на вариант</b>', voteKeyboard(null))];
-    if (cmd === '/status') return owner ? [html(statusHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:status' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
-    if (cmd === '/tasks') return owner ? [html(tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:tasks' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
-    if (cmd.startsWith('/')) return [html(`🤔 ${owner ? UNKNOWN_OWNER : UNKNOWN_PUBLIC}`)];
+    if (cmd === '/vote') return voteReply();
+    if (cmd === '/status') return owner ? [typing(), html(statusHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:status' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
+    if (cmd === '/tasks') return owner ? [typing(), html(tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:tasks' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
+    if (cmd.startsWith('/')) return [html(`🤔 ${owner ? UNKNOWN_OWNER : UNKNOWN_PUBLIC}`), react('🤔')];
   } else if (u.callback_query) {
     const q = u.callback_query;
     const chat_id = q.message?.chat?.id; const message_id = q.message?.message_id;
@@ -127,9 +145,50 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
 export async function handleUpdate(u: any, publicUrl: string): Promise<Call | null> {
   const calls = buildReplies(u, publicUrl);
   if (!calls.length) return null;
-  if (!TOKEN) return calls[0];
-  for (const { method, ...body } of calls) await tg(method, body);
+  if (!TOKEN) { const first = calls.find(c => !c.optional); if (!first) return null; const { optional, ...rest } = first; return rest; }
+  for (const { method, optional, ...body } of calls) {
+    const r = await tg(method, body);
+    if (r.ok || optional) continue;
+    // Graceful degradation: drop the effect, or fall back from a photo to plain text
+    if (body.message_effect_id) {
+      const { message_effect_id, ...plain } = body;
+      const r2 = await tg(method, plain);
+      if (r2.ok) continue;
+    }
+    if (method === 'sendPhoto') {
+      await tg('sendMessage', { chat_id: body.chat_id, text: String(body.caption || ''), parse_mode: 'HTML', reply_markup: body.reply_markup });
+    }
+  }
   return null;
+}
+
+/** Store a shareable poll message for a Mini App user (WebApp.shareMessage). */
+export async function preparePollShare(userId: number, publicUrl: string): Promise<string | null> {
+  if (!TOKEN) return null;
+  const r = await tg('savePreparedInlineMessage', {
+    user_id: userId,
+    result: {
+      type: 'article', id: 'quanty-poll-' + Date.now(), title: 'Голосование за следующий арт Кванти', description: 'Выбери, какой арт будет следующим 🦊',
+      thumbnail_url: `${publicUrl}/static/quanty-sm.jpg`,
+      input_message_content: { message_text: pollHtml(), parse_mode: 'HTML', link_preview_options: { is_disabled: true } },
+      reply_markup: { inline_keyboard: [[{ text: '🗳 Проголосовать', url: `https://t.me/${BOT_USERNAME}?start=vote`, style: 'primary' }]] },
+    },
+    allow_user_chats: true, allow_bot_chats: true, allow_group_chats: true, allow_channel_chats: false,
+  });
+  return r.ok ? String(r.result?.id ?? '') || null : null;
+}
+
+async function setupProfile() {
+  // Name: only when it differs (Telegram rate-limits name changes)
+  for (const lang of [undefined, 'ru']) {
+    const cur: any = await tg('getMyName', lang ? { language_code: lang } : {});
+    if (cur.ok && cur.result?.name !== BOT_NAME) await tg('setMyName', { name: BOT_NAME, ...(lang ? { language_code: lang } : {}) });
+  }
+  await tg('setMyDescription', { description: DESCRIPTION_DEFAULT });
+  await tg('setMyDescription', { description: DESCRIPTION_RU, language_code: 'ru' });
+  await tg('setMyShortDescription', { short_description: SHORT_DEFAULT });
+  await tg('setMyShortDescription', { short_description: SHORT_RU, language_code: 'ru' });
+  // NOTE: setMyProfilePhoto exists in Bot API, but the avatar is managed by the owner - never touched here.
 }
 
 export async function setupTelegram(publicUrl: string, webhookSecret: string) {
@@ -146,6 +205,7 @@ export async function setupTelegram(publicUrl: string, webhookSecret: string) {
   } else {
     console.warn('[tg] OWNER_TELEGRAM_ID not set: /status and /tasks hidden for everyone');
   }
+  await setupProfile().catch(e => console.error('[tg] profile setup error', e));
   await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Кванти', web_app: { url: `${publicUrl}/app` } } });
   console.log('[tg] webhook, commands and menu button configured');
 }

@@ -46,7 +46,7 @@ export function statusHtml() {
   const s = laptopStatus();
   if (!s.lastHeartbeat) return '💻 <b>Ноутбук</b>\n\n💤 Данных ещё не было — heartbeat не приходил.';
   const st: any = s.status || {};
-  const out = [`💻 <b>Ноутбук${st.hostname ? ` ${h(st.hostname)}` : ''}</b>`, `${s.online ? '🟢 <b>онлайн</b>' : '🔴 <b>офлайн</b>'} · heartbeat ${ago(s.lastHeartbeat)}`, ''];
+  const out = [`💻 <b>Ноутбук${st.hostname ? ` ${h(st.hostname)}` : ''}</b>`, `${s.online ? '🟢 <b>онлайн</b>' : '🔴 <b>офлайн</b>'} · heartbeat <tg-time unix="${Math.floor(Date.parse(s.lastHeartbeat) / 1000)}" format="r">${ago(s.lastHeartbeat)}</tg-time>`, ''];
   if (st.cpu?.loadPercent != null) out.push(`🧠 <b>CPU</b> ${level(st.cpu.loadPercent)}\n<code>${bar(st.cpu.loadPercent)}</code> ${st.cpu.loadPercent}%`);
   if (st.ram?.totalGB) { const p = Math.round(st.ram.usedGB / st.ram.totalGB * 100); out.push(`🧮 <b>RAM</b> ${level(p)}\n<code>${bar(p)}</code> ${p}% · ${st.ram.usedGB}/${st.ram.totalGB} ГБ`); }
   if (Array.isArray(st.gpu)) for (const g of st.gpu) {
