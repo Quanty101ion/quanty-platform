@@ -15,11 +15,15 @@ const call = async (method, body = {}) => {
 const publicCommands = [
   { command: 'start', description: 'Открыть Mini App' },
   { command: 'vote', description: 'Голосовать за следующий арт' },
+  { command: 'idea', description: 'Предложить идею арта' },
+  { command: 'subscribe', description: 'Уведомлять о новых артах' },
+  { command: 'unsubscribe', description: 'Отключить уведомления' },
 ];
 const ownerCommands = [
   ...publicCommands,
   { command: 'status', description: 'Статус ноутбука' },
   { command: 'tasks', description: 'Список задач' },
+  { command: 'stats', description: 'Статистика голосов за неделю' },
   { command: 'channel', description: 'Канал: статус подключения' },
   { command: 'postvote', description: 'Опубликовать голосование в канале' },
   { command: 'pin', description: 'Закрепить пост «Открыть Quanty»' },

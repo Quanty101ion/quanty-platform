@@ -13,3 +13,4 @@ export const SHORT_RU = 'Кванти 🦊 Голосуй за следующи�
 export const SHORT_DEFAULT = 'Quanty 🦊 Vote for the next art in the Mini App 💜';
 /** Telegram message effect ids (client-side catalogue, private chats only). */
 export const EFFECT_CONFETTI = '5046509860389126442';
+export const publicUrl = () => (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');

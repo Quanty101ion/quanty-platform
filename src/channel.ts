@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { db, pollResults, castVote } from './db.ts';
 import { tg, TOKEN } from './tgapi.ts';
 import * as sched from './schedule.ts';
+import { emitArtPublished, type ArtInfo } from './features.ts';
+import './notify.ts';
 import { pollHtml, h, OPT_ICONS } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { BOT_USERNAME } from './brand.ts';
@@ -61,6 +63,7 @@ const BOT_ID = process.env.TELEGRAM_BOT_ID || TOKEN.split(':')[0] || '';
 export const scheduleCtx = (): sched.Ctx => ({
   api: (m, b) => api(m, b), getChannel, miniAppLink, postUrl,
   savePost: (c, m, k) => { savePost(c, m, k); }, ownerId: ownerTelegramId,
+  onPublished: info => emitArtPublished(info),
 });
 export const startChannelScheduler = () => sched.startScheduler(scheduleCtx());
 export const runScheduleNow = () => sched.runDue(scheduleCtx());
@@ -110,6 +113,7 @@ export async function publishVotePost(): Promise<PublishResult> {
   if (!r.ok) return { ok: false, error: r.description || 'sendMessage failed' };
   const id = Number(r.result.message_id);
   savePost(ch.id, id, 'poll', hashOf(text, markup));
+  emitArtPublished({ kind: 'vote', caption: '', url: postUrl(ch, id) });
   return { ok: true, messageId: id, url: postUrl(ch, id) };
 }
 

@@ -161,3 +161,24 @@ function mountSchedule(root, getHeaders) {
   load();
   return { reload: load };
 }
+
+
+/* ---------- Weekly stats ---------- */
+function renderStats(el, s) {
+  const max = Math.max(1, ...s.days.map(d => d.votes));
+  el.innerHTML = `
+    <div class="stats">
+      <div class="stat"><b>${s.total}</b><small>голосов</small></div>
+      <div class="stat"><b>${s.unique}</b><small>участников</small></div>
+      <div class="stat"><b>${s.leader ? s.leader.pct + '%' : '—'}</b><small>у лидера</small></div>
+    </div>
+    <div class="chart">${s.days.map((d, i) => `<div class="col"><b>${d.votes || ''}</b><i style="height:${Math.round(d.votes / max * 78)}px;animation-delay:${i * 60}ms"></i><span>${d.label}</span></div>`).join('')}</div>
+    <div class="leader">${s.leader ? `👑 <span>Лидер: <b>${esc(s.leader.title)}</b> · ${s.leader.votes} ${plural(s.leader.votes, 'голос', 'голоса', 'голосов')}</span>` : '👑 <span class="muted">Лидера пока нет</span>'}</div>`;
+}
+
+/* ---------- Ideas (admin list) ---------- */
+function renderIdeas(el, ideas) {
+  if (!ideas.length) { el.innerHTML = '<p class="muted">Идей пока нет.</p>'; return; }
+  const st = { new: '🆕', accepted: '✅', rejected: '🗑' };
+  el.innerHTML = ideas.map(i => `<div class="admin-row"><span>${st[i.status] || ''} <b>#${i.id}</b> ${esc(i.text)}<br><small class="muted">${esc(i.user_name || 'аноним')} · ${i.source === 'dc' ? 'Discord' : 'Telegram'}</small></span>${i.status === 'new' ? `<button class="small" data-idea="${i.id}" data-act="accept">В голосование</button><button class="danger small" data-idea="${i.id}" data-act="reject">Отклонить</button>` : ''}</div>`).join('');
+}

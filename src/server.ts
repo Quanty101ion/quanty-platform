@@ -4,7 +4,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.ts';
-import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare } from './telegram.ts';
+import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, resolveIdea, tg } from './telegram.ts';
+import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addIdea, getIdea, listIdeas } from './features.ts';
+import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
 import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
 import { startDiscord } from './discord.ts';
@@ -59,7 +61,7 @@ const server = createServer(async (req, res) => {
     if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
-    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'quanty-sm.jpg');
+    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'blackhole-sm.jpg');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
     if (m === 'POST' && p === '/tg/webhook') {
@@ -84,6 +86,30 @@ const server = createServer(async (req, res) => {
       if (!store.castVote(`tg:${user.id}`, Number(optionId), user.name)) return json(res, 404, { error: 'Вариант не найден' });
       scheduleChannelRefresh();
       return json(res, 200, { ...store.pollResults(), myVote: Number(optionId), isOwner: isTelegramOwner(user.id) });
+    }
+    if (m === 'GET' && p === '/api/stats') return json(res, 200, weekStats());
+    if (p === '/api/subscription') {
+      const user = telegramUser(req);
+      if (!user) return json(res, 401, { error: 'Только из Telegram Mini App' });
+      if (m === 'GET') return json(res, 200, { subscribed: isSubscribed(user.id) });
+      if (m === 'POST') {
+        const { on } = await readBody(req);
+        if (tgMode !== 'full') return json(res, 503, { error: 'Уведомления пока недоступны' });
+        if (!on) { unsubscribe(user.id); return json(res, 200, { subscribed: false }); }
+        subscribe(user.id);
+        const r = await tg('sendMessage', { chat_id: user.id, parse_mode: 'HTML', text: '🔔 <b>Уведомления включены.</b> Напишу, когда выйдет новый арт или откроется голосование.\nОтключить: /unsubscribe' });
+        if (!r.ok) { unsubscribe(user.id); return json(res, 409, { error: 'Сначала нажми «Start» в чате с ботом, потом включи уведомления' }); }
+        return json(res, 200, { subscribed: true });
+      }
+    }
+    if (m === 'POST' && p === '/api/idea') {
+      const user = telegramUser(req);
+      if (!user) return json(res, 401, { error: 'Идею можно отправить только из Telegram Mini App' });
+      const { text } = await readBody(req);
+      const r = addIdea('tg', `tg:${user.id}`, user.name, String(text || ''));
+      if (!r.ok) return json(res, 429, { error: r.error });
+      notifyOwnerIdea(getIdea(r.id)).catch(e => console.error('[idea] notify error', e));
+      return json(res, 200, { ok: true });
     }
     if (m === 'POST' && p === '/api/share') {
       const user = telegramUser(req);
@@ -122,6 +148,15 @@ const server = createServer(async (req, res) => {
       let mm = /^\/api\/admin\/options\/(\d+)$/.exec(p);
       if (m === 'DELETE' && mm) { store.removeOption(Number(mm[1])); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
       if (m === 'POST' && p === '/api/admin/votes/reset') { store.resetVotes(); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
+      if (m === 'GET' && p === '/api/admin/ideas') return json(res, 200, { ideas: listIdeas(), subscribers: subscriberCount() });
+      let im = /^\/api\/admin\/ideas\/(\d+)\/(accept|reject)$/.exec(p);
+      if (m === 'POST' && im) {
+        const r = resolveIdea(Number(im[1]), im[2] === 'accept');
+        if (!r) return json(res, 404, { error: 'Идея не найдена или уже обработана' });
+        if (r.notify && tgMode === 'full') { const { method, optional, ...body } = r.notify; tg(method, body).catch(() => {}); }
+        return json(res, 200, { ok: true });
+      }
+      if (m === 'GET' && p === '/api/admin/discord') return json(res, 200, { enabled: !!process.env.DISCORD_BOT_TOKEN, invite: getInviteUrl(), crosspostChannelSet: !!crosspostChannelId() });
       if (m === 'GET' && p === '/api/admin/channel') {
         const ch = getChannel();
         return json(res, 200, { telegram: tgMode, connected: !!ch, title: ch?.title || '', username: ch?.username || '', canPost: !!ch?.canPost, canEdit: !!ch?.canEdit, discussion: !!ch?.discussionId });

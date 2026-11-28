@@ -28,7 +28,19 @@ CREATE TABLE IF NOT EXISTS tasks (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vote_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  user_key TEXT NOT NULL,
+  option_id INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vote_log_ts ON vote_log (ts);
 `);
+
+// every vote event is kept with a timestamp (the `votes` row only holds each user's current choice); backfill once
+if ((db.prepare('SELECT COUNT(*) AS c FROM vote_log').get() as any).c === 0) {
+  db.exec(`INSERT INTO vote_log (ts, user_key, option_id) SELECT CAST(strftime('%s', created_at) AS INTEGER) * 1000, user_key, option_id FROM votes`);
+}
 
 if ((db.prepare('SELECT COUNT(*) AS c FROM options').get() as any).c === 0) {
   const ins = db.prepare('INSERT INTO options (title, description) VALUES (?, ?)');
@@ -59,6 +71,7 @@ export function castVote(userKey: string, optionId: number, userName = ''): bool
   db.prepare(`INSERT INTO votes (user_key, option_id, user_name) VALUES (?, ?, ?)
     ON CONFLICT(user_key) DO UPDATE SET option_id = excluded.option_id, user_name = excluded.user_name, created_at = datetime('now')`)
     .run(userKey, optionId, userName);
+  db.prepare('INSERT INTO vote_log (ts, user_key, option_id) VALUES (?, ?, ?)').run(Date.now(), userKey, optionId);
   return true;
 }
 

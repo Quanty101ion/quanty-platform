@@ -3,17 +3,18 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0716">
 <title>Кванти — Mini App</title>
-<link rel="icon" href="/static/quanty-sm.jpg">
+<link rel="icon" href="/static/blackhole-sm.jpg">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
 <div class="splash" id="splash" aria-hidden="true"><div class="core">
-  <div class="head"><div class="ava"><img src="/static/quanty.jpg" alt=""></div><div><div class="word">Кванти</div><div class="sptag">quantum art ✦ v1</div></div></div>
+  <div class="head"><div class="ava"><img src="/static/blackhole.jpg" alt=""></div><div><div class="word">Кванти</div><div class="sptag">quantum art ✦ v1</div></div></div>
   <div class="pct"><span id="spPct">0</span><small>%</small></div>
   <div class="bar"><i id="spBar"></i></div>
   <div class="log" id="spLog"></div>
 </div></div>
 <script>(function(){
+if(/[?&]nosplash/.test(location.search)){document.getElementById('splash').remove();return;}
 var reduce=matchMedia('(prefers-reduced-motion:reduce)').matches, DUR=reduce?450:1900, HARD=3500;
 var steps=[[0,'init quanty.core'],[18,'verifying initData'],[38,'connecting laptop'],[58,'loading votes'],[78,'rendering art'],[96,'handshake']];
 var pctEl=document.getElementById('spPct'),bar=document.getElementById('spBar'),log=document.getElementById('spLog'),sp=document.getElementById('splash');
@@ -39,7 +40,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
 <div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="stars"></div></div>
 <div class="app nonav" id="app">
   <header class="top">
-    <div class="avatar"><img src="/static/quanty.jpg" alt="Кванти"></div>
+    <div class="avatar"><img src="/static/blackhole.jpg" alt="Кванти"></div>
     <div class="grow"><h1>Кванти</h1><small id="hello">Mini App</small></div>
     <span class="badge hidden" id="ownerBadge">👑 владелец</span>
   </header>
@@ -51,6 +52,14 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <span class="pill" id="totalPill">Всего голосов: —</span>
     </div>
     <div class="card"><div class="poll" id="poll"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><p class="err" id="voteErr"></p></div>
+    <div class="card"><h2>📊 Неделя в цифрах</h2><div id="stats"><div class="skel"></div></div></div>
+    <div class="card idea"><h2>💡 Предложить идею арта</h2>
+      <p class="lead">Придумал, каким должен быть следующий арт? Напиши — владелец увидит.</p>
+      <textarea id="ideaText" maxlength="200" placeholder="Например: Кванти в космосе"></textarea>
+      <div class="cnt"><span id="ideaCnt">0</span>/200</div>
+      <div class="form"><button id="ideaSend">Отправить идею</button></div>
+    </div>
+    <div class="card"><div class="switch"><div><h2>🔔 Уведомления</h2><p class="lead" style="margin:4px 0 0">О новых артах и голосованиях</p></div><div class="tg" id="subTg" role="switch" aria-checked="false" tabindex="0"></div></div></div>
   </section>
 
   <section class="tab" id="tab-status"><div class="card"><h2>💻 Ноутбук</h2><div id="status" style="margin-top:10px"></div></div></section>
@@ -61,6 +70,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <div id="optList"></div>
       <div style="margin-top:12px"><button class="danger small" id="resetVotes">Сбросить все голоса</button></div>
     </div>
+    <div class="card"><h2>💡 Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
     <div class="card"><h2>📣 Канал</h2>
       <p class="lead" id="chInfo">Загрузка…</p>
       <div class="form"><button id="chVote">🗳 Опубликовать голосование</button><button id="chPin" class="ghost">📌 Закрепить «Открыть Quanty»</button></div>
@@ -124,6 +134,14 @@ const A = (method, url, body) => fetch(url, { method, headers: { ...H, 'content-
   .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); toast('⚠️ ' + (j.error || 'Ошибка ' + r.status)); hap('error'); } else { toast('Готово ✅'); hap('success'); } return load(); });
 document.getElementById('addOpt').onclick = () => { const t = optTitle.value.trim(); if (t) A('POST', '/api/admin/options', { title: t, description: optDesc.value.trim() }); optTitle.value = optDesc.value = ''; };
 document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
+async function loadIdeas() {
+  try { const r = await fetch('/api/admin/ideas', { headers: H }).then(x => x.json()); renderIdeas(document.getElementById('ideas'), r.ideas || []); document.getElementById('subCount').textContent = '🔔 ' + (r.subscribers || 0); } catch {}
+}
+document.getElementById('ideas').addEventListener('click', async e => {
+  const b = e.target.closest('[data-idea]'); if (!b) return; hap('sel');
+  const r = await fetch('/api/admin/ideas/' + b.dataset.idea + '/' + b.dataset.act, { method: 'POST', headers: H });
+  toast(r.ok ? (b.dataset.act === 'accept' ? 'Добавлено в голосование ✅' : 'Отклонено') : '⚠️ Не вышло'); hap(r.ok ? 'success' : 'error'); load();
+});
 async function loadChannel() {
   try {
     const c = await fetch('/api/admin/channel', { headers: H }).then(r => r.json());
@@ -163,7 +181,7 @@ async function load() {
     const p = await fetch('/api/poll', { headers: H }).then(r => r.json());
     setOwner(p.isOwner); drawPoll(p);
     if (!isOwner) return;
-    loadChannel();
+    loadChannel(); loadIdeas();
     if (!window.__sc) window.__sc = mountSchedule(document.getElementById('sched'), () => H); else window.__sc.reload();
     const [s, t] = await Promise.all([fetch('/api/status', { headers: H }).then(r => r.json()), fetch('/api/tasks', { headers: H }).then(r => r.json())]);
     renderStatus(document.getElementById('status'), s);
@@ -200,6 +218,26 @@ function setupButtons() {
     }
   } catch (e) { console.warn('buttons', e); }
 }
+async function loadStats() { try { renderStats(document.getElementById('stats'), await fetch('/api/stats').then(r => r.json())); } catch {} }
+const ideaTa = document.getElementById('ideaText');
+ideaTa.addEventListener('input', () => document.getElementById('ideaCnt').textContent = ideaTa.value.length);
+if (!initData) { ideaTa.disabled = true; ideaTa.placeholder = 'Открой Mini App из бота @Quanty101bot'; document.getElementById('ideaSend').disabled = true; }
+document.getElementById('ideaSend').onclick = async () => {
+  const text = ideaTa.value.trim(); if (text.length < 5) return toast('Опиши идею чуть подробнее');
+  const r = await fetch('/api/idea', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ text }) }); const j = await r.json().catch(() => ({}));
+  if (r.ok) { ideaTa.value = ''; document.getElementById('ideaCnt').textContent = 0; toast('Идея отправлена 💡'); hap('success'); } else { toast('⚠️ ' + (j.error || 'Ошибка')); hap('error'); }
+};
+const subTg = document.getElementById('subTg');
+const paintSub = on => { subTg.classList.toggle('on', on); subTg.setAttribute('aria-checked', on); };
+async function loadSub() { if (!initData) return; try { const r = await fetch('/api/subscription', { headers: H }).then(x => x.json()); paintSub(!!r.subscribed); } catch {} }
+async function toggleSub() {
+  if (!initData) return toast('Открой Mini App из бота');
+  const want = !subTg.classList.contains('on'); hap('sel'); paintSub(want);
+  const r = await fetch('/api/subscription', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ on: want }) }); const j = await r.json().catch(() => ({}));
+  if (!r.ok) { paintSub(!want); toast('⚠️ ' + (j.error || 'Ошибка')); hap('error'); } else toast(want ? 'Уведомления включены 🔔' : 'Уведомления отключены 🔕');
+}
+subTg.onclick = toggleSub; subTg.onkeydown = e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleSub());
+loadStats(); loadSub(); setInterval(loadStats, 60000);
 setupButtons();
 CS?.getItem('tab', (err, v) => { if (!err && v && v !== 'vote') { const t = document.querySelector('#nav button[data-tab="' + v + '"]'); window.__wantTab = v; } });
 let firstLoad = true;

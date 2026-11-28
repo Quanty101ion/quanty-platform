@@ -4,7 +4,8 @@ import { pollHtml, statusHtml, tasksHtml, OPT_ICONS, h } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { TOKEN, tg } from './tgapi.ts';
 export { tg };
-import { handleChannelUpdate } from './channel.ts';
+import { handleChannelUpdate, scheduleChannelRefresh } from './channel.ts';
+import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
 
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
@@ -64,12 +65,16 @@ type Call = { method: string; optional?: boolean } & Record<string, unknown>;
 export const PUBLIC_COMMANDS = [
   { command: 'start', description: 'Открыть Mini App' },
   { command: 'vote', description: 'Голосовать за следующий арт' },
+  { command: 'idea', description: 'Предложить идею арта' },
+  { command: 'subscribe', description: 'Уведомлять о новых артах' },
+  { command: 'unsubscribe', description: 'Отключить уведомления' },
 ];
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'message_reaction', 'message_reaction_count'];
 export const OWNER_COMMANDS = [
   ...PUBLIC_COMMANDS,
   { command: 'status', description: 'Статус ноутбука' },
   { command: 'tasks', description: 'Список задач' },
+  { command: 'stats', description: 'Статистика голосов за неделю' },
   { command: 'channel', description: 'Канал: статус подключения' },
   { command: 'postvote', description: 'Опубликовать голосование в канале' },
   { command: 'pin', description: 'Закрепить пост «Открыть Quanty»' },
@@ -77,8 +82,30 @@ export const OWNER_COMMANDS = [
   { command: 'cancel', description: 'Отменить пост из очереди: /cancel номер' },
   { command: 'linkchannel', description: 'Привязать канал: /linkchannel @username' },
 ];
-const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks, /channel, /postvote, /pin, /queue, /cancel, /linkchannel';
+const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /status, /tasks, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel';
+
+const IDEA_PROMPT = '💡 Напиши идею арта';
+const ideaOwnerKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ В голосование', callback_data: `idea:${id}:ok`, style: 'success' }, { text: '🗑 Отклонить', callback_data: `idea:${id}:no`, style: 'danger' }]] });
+/** Message to the owner about a new idea (also used by the Mini App and Discord paths). */
+export function ideaOwnerCall(idea: any): Call | null {
+  const owner = ownerTelegramId();
+  return owner ? { method: 'sendMessage', chat_id: owner, text: ideaOwnerHtml(idea), parse_mode: 'HTML', reply_markup: ideaOwnerKeyboard(idea.id) } : null;
+}
+export async function notifyOwnerIdea(idea: any) {
+  const c = ideaOwnerCall(idea);
+  if (c && TOKEN) { const { method, ...body } = c; await tg(method, body); }
+}
+/** Owner decision on an idea: creates the poll option when accepted, refreshes channel posts, builds a note for the author. */
+export function resolveIdea(id: number, accept: boolean): { idea: any; optionId: number | null; notify: Call | null } | null {
+  const r = decideIdea(id, accept);
+  if (!r) return null;
+  if (accept) scheduleChannelRefresh();
+  const authorId = r.idea.source === 'tg' ? Number(String(r.idea.user_key).replace('tg:', '')) : 0;
+  const notify: Call | null = authorId ? { method: 'sendMessage', chat_id: authorId, parse_mode: 'HTML', optional: true,
+    text: accept ? `✅ Твою идею «${h(r.idea.text)}» добавили в голосование! Заходи голосовать 💜` : `🙏 Спасибо за идею «${h(r.idea.text)}» — в этот раз не взяли, но присылай ещё!` } : null;
+  return { ...r, notify };
+}
 
 export function buildReplies(u: any, publicUrl: string): Call[] {
   if (u.message?.text) {
@@ -96,14 +123,32 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     const react = (emoji: string): Call => ({ method: 'setMessageReaction', chat_id, message_id, reaction: [{ type: 'emoji', emoji }], optional: true });
     const voteReply = (): Call[] => [typing(), html(pollHtml() + '\n\n👇 <b>Нажми на вариант</b>', voteKeyboard(null))];
 
+    const ideaFrom = (text: string): Call[] => {
+      const r = addIdea('tg', `tg:${fromId}`, [u.message.from?.first_name, u.message.from?.last_name].filter(Boolean).join(' ') || u.message.from?.username || String(fromId), text);
+      if (!r.ok) return [html(`⚠️ ${h(r.error)}`)];
+      const note = ideaOwnerCall(getIdea(r.id));
+      return [html('💡 <b>Спасибо за идею!</b> Я передал её Кванти 💜'), ...(note ? [note] : [])];
+    };
+    if (!u.message.text.startsWith('/') && u.message.reply_to_message?.text?.startsWith(IDEA_PROMPT)) return ideaFrom(u.message.text);
+    if (cmd === '/idea') {
+      const rest = u.message.text.trim().replace(/^\S+\s*/, '');
+      if (rest) return ideaFrom(rest);
+      return [{ method: 'sendMessage', chat_id, text: `${IDEA_PROMPT} — ответом на это сообщение (до ${IDEA.max} символов).`, reply_markup: { force_reply: true, input_field_placeholder: 'Например: Кванти в космосе' } }];
+    }
+    if (cmd === '/subscribe' || cmd === '/unsubscribe') {
+      if (!isPrivate) return [html('Напиши мне в личку — там и подпишу 💜')];
+      if (cmd === '/subscribe') { const fresh = subscribe(fromId); return [html(fresh ? '🔔 <b>Готово!</b> Напишу, когда выйдет новый арт или откроется новое голосование.\nОтключить: /unsubscribe' : '🔔 Ты уже подписан. Отключить: /unsubscribe')]; }
+      const was = unsubscribe(fromId); return [html(was ? '🔕 Уведомления отключены. Вернуть: /subscribe' : '🔕 Ты и не был подписан. Включить: /subscribe')];
+    }
+    if (cmd === '/stats') return owner ? [typing(), html(statsHtml())] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/start' && payload === 'vote') return voteReply();
     if (cmd === '/start') {
       const name = h(u.message.from?.first_name || 'друг');
       const caption =
         `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n` +
         (owner
-          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n📱 Всё это есть и в Mini App</blockquote>`
-          : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
+          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n📱 Всё это есть и в Mini App</blockquote>`
+          : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
         method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/blackhole.jpg`, caption, parse_mode: 'HTML',
@@ -120,6 +165,15 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     const chat_id = q.message?.chat?.id; const message_id = q.message?.message_id;
     const owner = isTelegramOwner(q.from?.id);
     const edit = (text: string, reply_markup: unknown): Call => ({ method: 'editMessageText', chat_id, message_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup });
+    const im = /^idea:(\d+):(ok|no)$/.exec(q.data || '');
+    if (im) {
+      if (!owner) return [{ method: 'answerCallbackQuery', callback_query_id: q.id }];
+      const r = resolveIdea(Number(im[1]), im[2] === 'ok');
+      if (!r) return [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: 'Уже обработано' }];
+      const done = im[2] === 'ok' ? '\n\n✅ <b>Добавлено в голосование</b>' : '\n\n🗑 <b>Отклонено</b>';
+      return [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: im[2] === 'ok' ? 'Добавлено ✅' : 'Отклонено' },
+        { method: 'editMessageText', chat_id, message_id, text: ideaOwnerHtml(r.idea) + done, parse_mode: 'HTML', reply_markup: { inline_keyboard: [] } }, ...(r.notify ? [r.notify] : [])];
+    }
     const m = /^vote:(\d+)$/.exec(q.data || '');
     if (m) {
       const name = [q.from.first_name, q.from.last_name].filter(Boolean).join(' ');
@@ -170,7 +224,7 @@ export async function preparePollShare(userId: number, publicUrl: string): Promi
     user_id: userId,
     result: {
       type: 'article', id: 'quanty-poll-' + Date.now(), title: 'Голосование за следующий арт Кванти', description: 'Выбери, какой арт будет следующим 🦊',
-      thumbnail_url: `${publicUrl}/static/quanty-sm.jpg`,
+      thumbnail_url: `${publicUrl}/static/blackhole-sm.jpg`,
       input_message_content: { message_text: pollHtml(), parse_mode: 'HTML', link_preview_options: { is_disabled: true } },
       reply_markup: { inline_keyboard: [[{ text: '🗳 Проголосовать', url: `https://t.me/${BOT_USERNAME}?start=vote`, style: 'primary' }]] },
     },

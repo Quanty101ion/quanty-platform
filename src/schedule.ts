@@ -35,6 +35,7 @@ export type Ctx = {
   postUrl: (ch: any, messageId: number) => string;
   savePost: (chat_id: number, message_id: number, kind: string) => void;
   ownerId: () => number | null;
+  onPublished?: (info: { kind: 'art'; caption: string; fileId?: string; bytes?: Uint8Array; url: string }) => void;
 };
 
 // ---------- time ----------
@@ -162,7 +163,10 @@ export async function runDue(ctx: Ctx, now = Date.now()): Promise<number> {
         db.prepare(`UPDATE scheduled_posts SET status = 'sent', sent_message_id = ?, photo_blob = NULL, error = '' WHERE id = ?`).run(mid, row.id);
         ctx.savePost(ch.id, mid, 'art');
         sent++;
-        await notify(`✅ Опубликован пост #${row.id}: ${ctx.postUrl(ch, mid)}`);
+        const url = ctx.postUrl(ch, mid);
+        await notify(`✅ Опубликован пост #${row.id}: ${url}`);
+        try { ctx.onPublished?.({ kind: 'art', caption: row.caption, fileId: res.result.photo?.at(-1)?.file_id ?? (row.photo_blob ? undefined : row.photo_file_id), bytes: row.photo_blob ? new Uint8Array(row.photo_blob) : undefined, url }); }
+        catch (e) { console.error('[schedule] onPublished error', e); }
       } else {
         const attempts = row.attempts + 1;
         const err = String(res.description || 'sendPhoto failed').slice(0, 300);

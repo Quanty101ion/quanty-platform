@@ -184,3 +184,30 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
   .splash .log div{animation:none}
   .splash{transition-duration:.25s}
 }
+
+/* splash: slowly rotating black hole */
+.splash .ava img{animation:spl-spin 26s linear infinite;transform-origin:50% 50%}
+@keyframes spl-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.splash .ava img{animation:none}}
+.avatar img{animation:spl-spin 60s linear infinite}
+@media (prefers-reduced-motion:reduce){.avatar img{animation:none}}
+
+/* stats chart */
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:10px 8px;text-align:center}
+.stat b{display:block;font-size:22px;background:linear-gradient(90deg,#c084fc,#f0abfc);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat small{color:var(--muted);font-size:11px}
+.chart{display:flex;align-items:flex-end;gap:6px;height:110px;margin-top:6px}
+.chart .col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px;font-size:11px;color:var(--muted)}
+.chart .col i{display:block;width:100%;min-height:3px;border-radius:7px 7px 3px 3px;background:linear-gradient(180deg,#c084fc,#7c3aed);box-shadow:0 0 12px rgba(168,85,247,.45);transform-origin:bottom;animation:grow .7s ease both}
+.chart .col b{font-size:11px;color:var(--text,inherit)}
+@keyframes grow{from{transform:scaleY(0)}}
+.leader{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px}
+/* switch + idea */
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.switch .tg{position:relative;width:52px;height:30px;border-radius:99px;background:var(--card2);border:1px solid var(--line);cursor:pointer;flex:none;transition:.25s}
+.switch .tg::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.25s;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.switch .tg.on{background:linear-gradient(90deg,#7c3aed,#c084fc);box-shadow:0 0 14px rgba(168,85,247,.6)}
+.switch .tg.on::after{left:25px}
+.idea textarea{width:100%;min-height:70px;resize:vertical;font:inherit;color:inherit;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px}
+.idea .cnt{font-size:11px;color:var(--muted);text-align:right}
