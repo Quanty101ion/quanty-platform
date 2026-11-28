@@ -67,6 +67,7 @@ test('/start: photo with expandable quote, spoiler, effect (private), style butt
   const all = buildReplies({ message: { message_id: 7, text: '/start', chat: { id: 5, type: 'private' }, from: { id: 5, first_name: 'A<' } } }, 'https://ex.test');
   const r = all.filter(c => !c.optional);
   assert.strictEqual(r[0].method, 'sendPhoto');
+  assert.match(String(r[0].photo), /quanty-bot\.png$/);
   assert.match(String(r[0].caption), /A&lt;/);
   assert.match(String(r[0].caption), /<blockquote expandable>/);
   assert.match(String(r[0].caption), /<tg-spoiler>/);
