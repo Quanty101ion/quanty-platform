@@ -152,7 +152,7 @@ export async function startDiscord() {
         const name = i.user.globalName || i.user.username;
         const payload = i.isButton() ? handleButton(i.customId, i.user.id, name) : handleSelect(i.customId, i.values || [], i.user.id, name);
         if (!payload) return;
-        if (payload.ephemeral) await i.reply({ content: payload.content, flags: 64 });
+        if ('ephemeral' in payload && payload.ephemeral) await i.reply({ content: payload.content, flags: 64 });
         else await i.update(payload);
       }
     } catch (e) { logError('discord', e); }
