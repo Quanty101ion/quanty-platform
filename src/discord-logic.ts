@@ -1,6 +1,7 @@
 /** Discord command logic as plain data (raw API payloads) - no discord.js import, so it is unit-testable. */
 import { db, pollResults, castVote } from './db.ts';
 import { pollText, statusText, tasksText, bar, OPT_ICONS } from './format.ts';
+import { bilingual } from './i18n.ts';
 import { weekStats, addIdea, getIdea, IDEA, type ArtInfo } from './features.ts';
 import { isDiscordOwner } from './auth.ts';
 import { getProfile, weeklyTop, allTimeTop, linkDiscord, setXpOptOut, isXpOptedOut, bar10, discordKeyFor, type LevelUpEvent } from './community.ts';
@@ -46,7 +47,11 @@ export function votePayload(note = '') {
       return { type: 2, style: 1, custom_id: `vote:${o.id}`, label: `${OPT_ICONS[(i + k) % OPT_ICONS.length]} ${o.title} · ${pct}%`.slice(0, 80) };
     }) });
   }
-  return { content: note, embeds: [{ title: '🗳 Какой арт Кванти будет следующим?', description: desc, color: COLOR, footer: { text: `Всего голосов: ${total}` } }], components: rows };
+  return { content: note, embeds: [{
+    title: bilingual('🗳 Какой арт Кванти будет следующим?', '🗳 Which Quanty art should be next?'),
+    description: desc, color: COLOR,
+    footer: { text: bilingual(`Всего голосов: ${total}`, `Total votes: ${total}`) },
+  }], components: rows };
 }
 
 export function statsPayload() {
@@ -54,8 +59,11 @@ export function statsPayload() {
   const max = Math.max(1, ...s.days.map(d => d.votes));
   const chart = s.days.map(d => `${d.label} ${d.date} ${bar(Math.round(d.votes / max * 100))} ${d.votes}`).join('\n');
   return { embeds: [{
-    title: '📊 Голоса за неделю', color: COLOR,
-    description: `🗳 Всего: **${s.total}**\n👥 Участников: **${s.unique}**\n👑 Лидер: ${s.leader ? `**${s.leader.title}** — ${s.leader.votes} (${s.leader.pct}%)` : 'пока нет'}\n\n\`\`\`\n${chart}\n\`\`\``,
+    title: bilingual('📊 Голоса за неделю', '📊 Votes this week'), color: COLOR,
+    description: bilingual(
+      `🗳 Всего: **${s.total}**\n👥 Участников: **${s.unique}**\n👑 Лидер: ${s.leader ? `**${s.leader.title}** — ${s.leader.votes} (${s.leader.pct}%)` : 'пока нет'}`,
+      `🗳 Total: **${s.total}**\n👥 Voters: **${s.unique}**\n👑 Leader: ${s.leader ? `**${s.leader.title}** — ${s.leader.votes} (${s.leader.pct}%)` : 'none yet'}`,
+    ) + `\n\n\`\`\`\n${chart}\n\`\`\``,
   }] };
 }
 

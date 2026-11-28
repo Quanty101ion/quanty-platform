@@ -233,3 +233,12 @@ h2 .px,h3 .px,.badge .px,.pill .px,.tag .px,button .px{margin-right:2px}
 button .px{--px-a:#f3e8ff;--px-b:#4c1d95;--px-c:#ffffff}
 .nav button.active .px{--px-a:#ffffff;--px-b:#3b0764;--px-c:#f5d0fe}
 .badge .px{--px-a:#fbbf24;--px-b:#b45309;--px-c:#fff7d6}
+
+/* header social + language */
+.toplinks{display:flex;align-items:center;gap:6px;flex:none}
+.ico-btn,.lang{flex:none;height:36px;border-radius:12px;padding:0;display:inline-grid;place-items:center;cursor:pointer;background:var(--card2);border:1px solid var(--line);color:inherit;box-shadow:none}
+.ico-btn{width:36px}
+.ico-btn .px{width:18px;height:18px;margin:0;vertical-align:0}
+.lang{min-width:52px;padding:0 7px;font:700 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;gap:3px;grid-auto-flow:column;color:var(--muted)}
+.lang span.on{color:var(--text);text-shadow:0 0 8px rgba(168,85,247,.7)}
+@media (max-width:360px){.grow h1{font-size:18px}.toplinks{gap:4px}.lang{min-width:46px;padding:0 5px}}

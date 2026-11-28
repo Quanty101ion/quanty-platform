@@ -6,6 +6,7 @@
 <link rel="icon" href="/static/quanty-px-sm.png">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="/static/icons.js"></script>
+<script src="/static/i18n.js"></script>
 <script src="/static/sound.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
@@ -14,7 +15,7 @@
   <div class="pct"><span id="spPct">0</span><small>%</small></div>
   <div class="bar"><i id="spBar"></i></div>
   <div class="log" id="spLog"></div>
-  <div class="sndrow"><button class="snd" id="spSnd" aria-label="Звук" type="button"></button><small id="spHint">коснись — включить звук 8-bit</small></div>
+  <div class="sndrow"><button class="snd" id="spSnd" aria-label="Звук" type="button"></button><small id="spHint" data-i18n="splash.hint">коснись — включить звук 8-bit</small></div>
 </div></div>
 <script>(function(){
 if(/[?&]nosplash/.test(location.search)){document.getElementById('splash').remove();return;}
@@ -46,48 +47,53 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   <header class="top">
     <div class="avatar"><img src="/static/quanty-px.png" alt="Кванти"></div>
     <div class="grow"><h1>Кванти</h1><small id="hello">Mini App</small></div>
-    <button class="snd" id="sndBtn" aria-label="Звук" type="button"></button>
-    <span class="badge hidden" id="ownerBadge"><i data-px="crown"></i> владелец</span>
+    <div class="toplinks">
+      <button type="button" class="ico-btn" id="btnX" data-href="https://x.com/Quanty_101_ion" data-i18n-aria="link.x" aria-label="X"></button>
+      <button type="button" class="ico-btn hidden" id="btnDc" data-i18n-aria="link.discord" aria-label="Discord"></button>
+      <button type="button" class="lang" id="langBtn" data-i18n-aria="lang" aria-label="Язык"><span class="on">RU</span><span>EN</span></button>
+    </div>
+    <button class="snd" id="sndBtn" data-i18n-aria="sound" aria-label="Звук" type="button"></button>
+    <span class="badge hidden" id="ownerBadge"><i data-px="crown"></i><span data-i18n="owner">владелец</span></span>
   </header>
 
   <section class="tab active" id="tab-vote">
     <div class="card hero">
-      <h2><i data-px="vote"></i> Следующий арт Кванти</h2>
-      <p class="lead" id="voteHint">Выбери вариант, один голос на человека. Передумал — просто нажми на другой.</p>
+      <h2><i data-px="vote"></i> <span data-i18n="vote.title">Следующий арт Кванти</span></h2>
+      <p class="lead" id="voteHint" data-i18n="vote.hint">Выбери вариант, один голос на человека. Передумал — просто нажми на другой.</p>
       <span class="pill" id="totalPill">Всего голосов: —</span>
     </div>
     <div class="card"><div class="poll" id="poll"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><p class="err" id="voteErr"></p></div>
-    <div class="card" id="profCard"><h2><i data-px="crown"></i> Мой профиль</h2><div id="prof"><div class="skel"></div></div>
-      <div class="switch" style="margin-top:12px"><div><b>Участвовать в XP</b><p class="lead" style="margin:2px 0 0">Уровни, достижения и топы</p></div><div class="tg on" id="xpTg" role="switch" aria-checked="true" tabindex="0"></div></div>
-      <div class="form" style="margin-top:10px"><button class="ghost small" id="linkBtn" type="button">Связать с Discord</button></div><p class="lead" id="linkOut" style="margin:6px 0 0"></p>
+    <div class="card" id="profCard"><h2><i data-px="crown"></i> <span data-i18n="prof.title">Мой профиль</span></h2><div id="prof"><div class="skel"></div></div>
+      <div class="switch" style="margin-top:12px"><div><b data-i18n="prof.xp">Участвовать в XP</b><p class="lead" style="margin:2px 0 0" data-i18n="prof.xpLead">Уровни, достижения и топы</p></div><div class="tg on" id="xpTg" role="switch" aria-checked="true" tabindex="0"></div></div>
+      <div class="form" style="margin-top:10px"><button class="ghost small" id="linkBtn" type="button" data-i18n="prof.link">Связать с Discord</button></div><p class="lead" id="linkOut" style="margin:6px 0 0"></p>
     </div>
-    <div class="card"><h2><i data-px="fire"></i> Топ <span class="pill" id="topToggle" role="button" tabindex="0" style="cursor:pointer">недели</span></h2><div id="top"><div class="skel"></div></div></div>
-    <div class="card"><h2><i data-px="stats"></i> Неделя в цифрах</h2><div id="stats"><div class="skel"></div></div></div>
-    <div class="card idea"><h2><i data-px="idea"></i> Предложить идею арта</h2>
-      <p class="lead">Придумал, каким должен быть следующий арт? Напиши — владелец увидит.</p>
-      <textarea id="ideaText" maxlength="200" placeholder="Например: Кванти в космосе"></textarea>
+    <div class="card"><h2><i data-px="fire"></i> <span data-i18n="top.title">Топ</span> <span class="pill" id="topToggle" role="button" tabindex="0" style="cursor:pointer">недели</span></h2><div id="top"><div class="skel"></div></div></div>
+    <div class="card"><h2><i data-px="stats"></i> <span data-i18n="stats.title">Неделя в цифрах</span></h2><div id="stats"><div class="skel"></div></div></div>
+    <div class="card idea"><h2><i data-px="idea"></i> <span data-i18n="idea.title">Предложить идею арта</span></h2>
+      <p class="lead" data-i18n="idea.lead">Придумал, каким должен быть следующий арт? Напиши — владелец увидит.</p>
+      <textarea id="ideaText" maxlength="200" placeholder="Например: Кванти в космосе" data-i18n-placeholder="idea.placeholder"></textarea>
       <div class="cnt"><span id="ideaCnt">0</span>/200</div>
-      <div class="form"><button id="ideaSend">Отправить идею</button></div>
+      <div class="form"><button id="ideaSend" data-i18n="idea.send">Отправить идею</button></div>
     </div>
-    <div class="card"><div class="switch"><div><h2><i data-px="bell"></i> Уведомления</h2><p class="lead" style="margin:4px 0 0">О новых артах и голосованиях</p></div><div class="tg" id="subTg" role="switch" aria-checked="false" tabindex="0"></div></div></div>
+    <div class="card"><div class="switch"><div><h2><i data-px="bell"></i> <span data-i18n="sub.title">Уведомления</span></h2><p class="lead" style="margin:4px 0 0" data-i18n="sub.lead">О новых артах и голосованиях</p></div><div class="tg" id="subTg" role="switch" aria-checked="false" tabindex="0"></div></div></div>
   </section>
 
-  <section class="tab" id="tab-status"><div class="card"><h2><i data-px="laptop"></i> Ноутбук</h2><div id="status" style="margin-top:10px"></div></div></section>
-  <section class="tab" id="tab-tasks"><div class="card"><h2><i data-px="tasks"></i> Задачи</h2><div id="tasks" style="margin-top:6px"></div></div></section>
+  <section class="tab" id="tab-status"><div class="card"><h2><i data-px="laptop"></i> <span data-i18n="status.title">Ноутбук</span></h2><div id="status" style="margin-top:10px"></div></div></section>
+  <section class="tab" id="tab-tasks"><div class="card"><h2><i data-px="tasks"></i> <span data-i18n="tasks.title">Задачи</span></h2><div id="tasks" style="margin-top:6px"></div></div></section>
   <section class="tab" id="tab-admin">
-    <div class="card"><h2><i data-px="gear"></i> Голосование</h2>
-      <div class="form"><input id="optTitle" placeholder="Новый вариант" maxlength="120"><input id="optDesc" placeholder="Описание (необязательно)" maxlength="300"><button id="addOpt">Добавить</button></div>
+    <div class="card"><h2><i data-px="gear"></i> <span data-i18n="admin.vote">Голосование</span></h2>
+      <div class="form"><input id="optTitle" placeholder="Новый вариант" maxlength="120" data-i18n-placeholder="admin.optTitle"><input id="optDesc" placeholder="Описание (необязательно)" maxlength="300" data-i18n-placeholder="admin.optDesc"><button id="addOpt" data-i18n="admin.add">Добавить</button></div>
       <div id="optList"></div>
-      <div style="margin-top:12px"><button class="danger small" id="resetVotes">Сбросить все голоса</button></div>
+      <div style="margin-top:12px"><button class="danger small" id="resetVotes" data-i18n="admin.reset">Сбросить все голоса</button></div>
     </div>
-    <div class="card"><h2><i data-px="idea"></i> Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
-    <div class="card"><h2><i data-px="megaphone"></i> Канал</h2>
+    <div class="card"><h2><i data-px="idea"></i> <span data-i18n="admin.ideas">Идеи</span> <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
+    <div class="card"><h2><i data-px="megaphone"></i> <span data-i18n="admin.channel">Канал</span></h2>
       <p class="lead" id="chInfo">Загрузка…</p>
-      <div class="form"><button id="chVote"><i data-px="vote"></i> Опубликовать голосование</button><button id="chPin" class="ghost"><i data-px="pin"></i> Закрепить «Открыть Quanty»</button></div>
+      <div class="form"><button id="chVote"><i data-px="vote"></i> <span data-i18n="admin.postVote">Опубликовать голосование</span></button><button id="chPin" class="ghost"><i data-px="pin"></i> <span data-i18n="admin.pin">Закрепить «Открыть Quanty»</span></button></div>
     </div>
-    <div class="card"><h2><i data-px="calendar"></i> Очередь публикаций</h2><div id="sched"></div></div>
-    <div class="card"><h2><i data-px="note"></i> Задачи</h2>
-      <div class="form"><input id="taskTitle" placeholder="Новая задача" maxlength="200"><button id="addTask">Добавить</button></div>
+    <div class="card"><h2><i data-px="calendar"></i> <span data-i18n="admin.queue">Очередь публикаций</span></h2><div id="sched"></div></div>
+    <div class="card"><h2><i data-px="note"></i> <span data-i18n="admin.tasks">Задачи</span></h2>
+      <div class="form"><input id="taskTitle" placeholder="Новая задача" maxlength="200" data-i18n-placeholder="admin.taskPh"><button id="addTask" data-i18n="admin.add">Добавить</button></div>
       <div id="adminTasks"></div>
     </div>
   </section>
@@ -95,15 +101,39 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
 
 <!-- nav -->
 <nav class="nav hidden" id="nav"><div class="in">
-  <button data-tab="vote" class="active"><i data-px="vote"></i>Голосование</button>
-  <button data-tab="status" class="owner"><i data-px="laptop"></i>Ноутбук</button>
-  <button data-tab="tasks" class="owner"><i data-px="tasks"></i>Задачи</button>
-  <button data-tab="admin" class="owner"><i data-px="gear"></i>Управление</button>
+  <button data-tab="vote" class="active"><i data-px="vote"></i><span data-i18n="nav.vote">Голосование</span></button>
+  <button data-tab="status" class="owner"><i data-px="laptop"></i><span data-i18n="nav.status">Ноутбук</span></button>
+  <button data-tab="tasks" class="owner"><i data-px="tasks"></i><span data-i18n="nav.tasks">Задачи</span></button>
+  <button data-tab="admin" class="owner"><i data-px="gear"></i><span data-i18n="nav.admin">Управление</span></button>
 </div></nav>
 
 <script src="/static/common.js"></script>
 <script>
 const tw = window.Telegram?.WebApp; const initData = tw?.initData || '';
+function openOut(url) {
+  if (!url) return;
+  if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(url) && tw?.openTelegramLink) tw.openTelegramLink(url);
+  else if (tw?.openLink) tw.openLink(url);
+  else window.open(url, '_blank', 'noopener');
+}
+function paintLangBtn() {
+  const b = document.getElementById('langBtn'); if (!b || !window.QI) return;
+  b.innerHTML = '<span class="' + (QI.lang === 'ru' ? 'on' : '') + '">RU</span><span class="' + (QI.lang === 'en' ? 'on' : '') + '">EN</span>';
+}
+function paintHello() {
+  const user = tw?.initDataUnsafe?.user;
+  const el = document.getElementById('hello');
+  el.textContent = user ? t('hello', { name: user.first_name }) : t('helloGuest');
+  const hint = document.getElementById('voteHint');
+  if (!initData) hint.textContent = t('vote.hintGuest');
+  else hint.textContent = t('vote.hint');
+}
+if (window.QI) {
+  QI.init({ languageCode: tw?.initDataUnsafe?.user?.language_code });
+  const qlang = new URLSearchParams(location.search).get('lang');
+  if (qlang === 'ru' || qlang === 'en') QI.setLang(qlang);
+}
+paintLangBtn(); paintHello();
 const root = document.documentElement;
 function applyTheme() {
   const light = tw?.colorScheme === 'light';
@@ -128,9 +158,15 @@ if (tw) {
   tw.ready(); tw.expand(); applyTheme(); tw.onEvent?.('themeChanged', applyTheme);
   try { tw.disableVerticalSwipes?.(); } catch {}
 }
-const user = tw?.initDataUnsafe?.user;
-if (user) document.getElementById('hello').textContent = 'Привет, ' + user.first_name + '!';
-if (!initData) document.getElementById('voteHint').textContent = 'Открой приложение из бота @Quanty101bot, чтобы проголосовать. Здесь видны только результаты.';
+document.getElementById('btnX').innerHTML = px('x');
+document.getElementById('btnDc').innerHTML = px('discord');
+document.getElementById('btnX').onclick = () => openOut(document.getElementById('btnX').dataset.href);
+document.getElementById('btnDc').onclick = () => openOut(document.getElementById('btnDc').dataset.href);
+document.getElementById('langBtn').onclick = () => { if (window.QI) QI.setLang(QI.lang === 'ru' ? 'en' : 'ru'); paintLangBtn(); };
+fetch('/api/links').then(r => r.json()).then(l => {
+  if (l && l.x) document.getElementById('btnX').dataset.href = l.x;
+  if (l && l.discord) { const b = document.getElementById('btnDc'); b.dataset.href = l.discord; b.classList.remove('hidden'); }
+}).catch(() => {});
 const H = { 'x-telegram-init-data': initData };
 const hap = t => { try { tw?.HapticFeedback?.[t === 'sel' ? 'selectionChanged' : 'notificationOccurred'](t === 'sel' ? undefined : t); } catch {} };
 let isOwner = false, lastPoll = null, cur = 'vote';
@@ -148,42 +184,43 @@ try { if (ver('6.1')) tw.BackButton.onClick(() => { hap('sel'); show('vote'); })
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { hap('sel'); show(b.dataset.tab); });
 
 const A = (method, url, body) => fetch(url, { method, headers: { ...H, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-  .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); toast('⚠️ ' + (j.error || 'Ошибка ' + r.status)); hap('error'); } else { toast('Готово ✅'); hap('success'); } return load(); });
+  .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); toast('⚠️ ' + (j.error || t('error') + ' ' + r.status)); hap('error'); } else { toast(t('ok') + ' ✅'); hap('success'); } return load(); });
 document.getElementById('addOpt').onclick = () => { const t = optTitle.value.trim(); if (t) A('POST', '/api/admin/options', { title: t, description: optDesc.value.trim() }); optTitle.value = optDesc.value = ''; };
-document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
+document.getElementById('resetVotes').onclick = () => confirm(t('admin.resetQ')) && A('POST', '/api/admin/votes/reset');
 async function loadIdeas() {
   try { const r = await fetch('/api/admin/ideas', { headers: H }).then(x => x.json()); renderIdeas(document.getElementById('ideas'), r.ideas || []); document.getElementById('subCount').innerHTML = px('bell') + ' ' + (r.subscribers || 0); } catch {}
 }
 document.getElementById('ideas').addEventListener('click', async e => {
   const b = e.target.closest('[data-idea]'); if (!b) return; hap('sel');
   const r = await fetch('/api/admin/ideas/' + b.dataset.idea + '/' + b.dataset.act, { method: 'POST', headers: H });
-  toast(r.ok ? (b.dataset.act === 'accept' ? 'Добавлено в голосование ✅' : 'Отклонено') : '⚠️ Не вышло'); hap(r.ok ? 'success' : 'error'); load();
+  toast(r.ok ? (b.dataset.act === 'accept' ? t('admin.accepted') + ' ✅' : t('admin.rejected')) : '⚠️ ' + t('error')); hap(r.ok ? 'success' : 'error'); load();
 });
 async function loadChannel() {
   try {
     const c = await fetch('/api/admin/channel', { headers: H }).then(r => r.json());
-    document.getElementById('chInfo').textContent = c.connected ? `Канал: ${c.title}${c.username ? ' (@' + c.username + ')' : ''}. Публикация: ${c.canPost ? 'да' : 'нет'}, обсуждение: ${c.discussion ? 'подключено' : 'нет'}.` : 'Канал не подключён: добавь бота админом канала (публикация и редактирование сообщений).';
+    const title = (c.title || '') + (c.username ? ' (@' + c.username + ')' : '');
+    document.getElementById('chInfo').textContent = c.connected ? t('ch.connected', { title, post: c.canPost ? t('ch.yes') : t('ch.no'), disc: c.discussion ? t('ch.discOn') : t('ch.no') }) : t('ch.disconnected');
     ['chVote', 'chPin'].forEach(i => document.getElementById(i).disabled = !c.connected);
   } catch {}
 }
-const chAct = (url, ok) => async () => { if (!confirm(ok)) return; const r = await fetch(url, { method: 'POST', headers: H }); const j = await r.json().catch(() => ({})); toast(r.ok ? 'Опубликовано ✅' : '⚠️ ' + (j.error || r.status)); hap(r.ok ? 'success' : 'error'); };
-document.getElementById('chVote').onclick = chAct('/api/admin/channel/vote', 'Опубликовать голосование в канале?');
-document.getElementById('chPin').onclick = chAct('/api/admin/channel/pin', 'Опубликовать и закрепить пост в канале?');
+const chAct = (url, okKey) => async () => { if (!confirm(t(okKey))) return; const r = await fetch(url, { method: 'POST', headers: H }); const j = await r.json().catch(() => ({})); toast(r.ok ? t('admin.published') + ' ✅' : '⚠️ ' + (j.error || r.status)); hap(r.ok ? 'success' : 'error'); };
+document.getElementById('chVote').onclick = chAct('/api/admin/channel/vote', 'admin.postVoteQ');
+document.getElementById('chPin').onclick = chAct('/api/admin/channel/pin', 'admin.pinQ');
 document.getElementById('addTask').onclick = () => { const t = taskTitle.value.trim(); if (t) A('POST', '/api/admin/tasks', { title: t }); taskTitle.value = ''; };
-document.getElementById('adminTasks').addEventListener('click', e => { const b = e.target.closest('[data-act=del]'); if (b && confirm('Удалить задачу?')) A('DELETE', '/api/admin/tasks/' + b.dataset.id); });
+document.getElementById('adminTasks').addEventListener('click', e => { const b = e.target.closest('[data-act=del]'); if (b && confirm(t('admin.delTaskQ'))) A('DELETE', '/api/admin/tasks/' + b.dataset.id); });
 document.getElementById('adminTasks').addEventListener('change', e => { const s = e.target.closest('[data-act=status]'); if (s) A('PATCH', '/api/admin/tasks/' + s.dataset.id, { status: s.value }); });
-document.getElementById('optList').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (b && confirm('Удалить вариант?')) A('DELETE', '/api/admin/options/' + b.dataset.del); });
+document.getElementById('optList').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (b && confirm(t('admin.delOptQ'))) A('DELETE', '/api/admin/options/' + b.dataset.del); });
 
 function drawPoll(p) {
   lastPoll = p;
   renderPoll(document.getElementById('poll'), p, { onVote: initData ? vote : null });
-  document.getElementById('totalPill').textContent = 'Всего голосов: ' + p.total;
-  if (isOwner) document.getElementById('optList').innerHTML = p.options.map(o => `<div class="admin-row"><span>${esc(o.title)} <small class="muted">· ${o.votes}</small></span><button class="danger small" data-del="${o.id}">удалить</button></div>`).join('');
+  document.getElementById('totalPill').textContent = t('vote.total', { n: p.total });
+  if (isOwner) document.getElementById('optList').innerHTML = p.options.map(o => `<div class="admin-row"><span>${esc(o.title)} <small class="muted">· ${o.votes}</small></span><button class="danger small" data-del="${o.id}">${t('admin.del')}</button></div>`).join('');
 }
 async function vote(id) {
   const r = await fetch('/api/vote', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ optionId: id }) });
-  const j = await r.json(); document.getElementById('voteErr').textContent = r.ok ? '' : (j.error || 'Ошибка');
-  if (r.ok) { drawPoll(j); hap('success'); toast('Голос учтён ✅'); } else hap('error');
+  const j = await r.json(); document.getElementById('voteErr').textContent = r.ok ? '' : (j.error || t('error'));
+  if (r.ok) { drawPoll(j); hap('success'); toast(t('vote.ok') + ' ✅'); } else hap('error');
 }
 function setOwner(v) {
   isOwner = !!v;
@@ -204,7 +241,7 @@ async function load() {
     renderStatus(document.getElementById('status'), s);
     renderTasks(document.getElementById('tasks'), t.tasks);
     renderTasks(document.getElementById('adminTasks'), t.tasks, { manage: true });
-  } catch (e) { document.getElementById('voteErr').textContent = 'Нет связи, попробую ещё раз…'; }
+  } catch (e) { document.getElementById('voteErr').textContent = t('offline'); }
 }
 
 async function sharePoll() {
@@ -212,24 +249,24 @@ async function sharePoll() {
   try {
     if (ver('8.0') && tw.shareMessage) {
       const r = await fetch('/api/share', { method: 'POST', headers: H }); const j = await r.json();
-      if (r.ok && j.id) return tw.shareMessage(j.id, ok => toast(ok ? 'Отправлено 💜' : 'Не отправлено'));
+      if (r.ok && j.id) return tw.shareMessage(j.id, ok => toast(ok ? t('share.ok') + ' 💜' : t('share.fail')));
     }
   } catch {}
-  const url = 'https://t.me/Quanty101bot?start=vote'; const text = 'Помоги выбрать следующий арт Кванти 🦊';
+  const url = 'https://t.me/Quanty101bot?start=vote'; const text = t('share.text') + ' 🦊';
   tw?.openTelegramLink ? tw.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(text)) : window.open(url);
 }
 function setupButtons() {
   if (!tw || !initData) return;
   try {
-    tw.MainButton.setParams({ text: 'Позвать друзей голосовать', color: '#9333ea', text_color: '#ffffff', has_shine_effect: true, is_visible: true });
+    tw.MainButton.setParams({ text: t('share.btn'), color: '#9333ea', text_color: '#ffffff', has_shine_effect: true, is_visible: true });
     tw.MainButton.onClick(sharePoll);
     if (ver('7.10') && tw.SecondaryButton) {
       const fs = ver('8.0') && tw.requestFullscreen;
       const add = ver('8.0') && tw.addToHomeScreen;
       if (fs || add) {
-        tw.SecondaryButton.setParams({ text: add ? 'На экран «Домой»' : 'Во весь экран', position: 'top', is_visible: true });
+        tw.SecondaryButton.setParams({ text: add ? t('home.btn') : t('fs.btn'), position: 'top', is_visible: true });
         tw.SecondaryButton.onClick(() => { hap('sel'); if (add) { tw.addToHomeScreen(); } else tw.isFullscreen ? tw.exitFullscreen() : tw.requestFullscreen(); });
-        tw.onEvent('homeScreenAdded', () => { toast('Ярлык добавлен ✨'); hap('success'); tw.SecondaryButton.hide(); });
+        tw.onEvent('homeScreenAdded', () => { toast(t('home.ok') + ' ✨'); hap('success'); tw.SecondaryButton.hide(); });
         try { tw.checkHomeScreenStatus?.(st => { if (st === 'added') tw.SecondaryButton.hide(); }); } catch {}
       }
     }
@@ -238,20 +275,20 @@ function setupButtons() {
 async function loadStats() { try { renderStats(document.getElementById('stats'), await fetch('/api/stats').then(r => r.json())); } catch {} }
 const ideaTa = document.getElementById('ideaText');
 ideaTa.addEventListener('input', () => document.getElementById('ideaCnt').textContent = ideaTa.value.length);
-if (!initData) { ideaTa.disabled = true; ideaTa.placeholder = 'Открой Mini App из бота @Quanty101bot'; document.getElementById('ideaSend').disabled = true; }
+if (!initData) { ideaTa.disabled = true; ideaTa.placeholder = t('idea.placeholderGuest'); document.getElementById('ideaSend').disabled = true; }
 document.getElementById('ideaSend').onclick = async () => {
-  const text = ideaTa.value.trim(); if (text.length < 5) return toast('Опиши идею чуть подробнее');
+  const text = ideaTa.value.trim(); if (text.length < 5) return toast(t('idea.short'));
   const r = await fetch('/api/idea', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ text }) }); const j = await r.json().catch(() => ({}));
-  if (r.ok) { ideaTa.value = ''; document.getElementById('ideaCnt').textContent = 0; toast('Идея отправлена 💡'); hap('success'); } else { toast('⚠️ ' + (j.error || 'Ошибка')); hap('error'); }
+  if (r.ok) { ideaTa.value = ''; document.getElementById('ideaCnt').textContent = 0; toast(t('idea.ok') + ' 💡'); hap('success'); } else { toast('⚠️ ' + (j.error || t('error'))); hap('error'); }
 };
 const subTg = document.getElementById('subTg');
 const paintSub = on => { subTg.classList.toggle('on', on); subTg.setAttribute('aria-checked', on); };
 async function loadSub() { if (!initData) return; try { const r = await fetch('/api/subscription', { headers: H }).then(x => x.json()); paintSub(!!r.subscribed); } catch {} }
 async function toggleSub() {
-  if (!initData) return toast('Открой Mini App из бота');
+  if (!initData) return toast(t('sub.needBot'));
   const want = !subTg.classList.contains('on'); hap('sel'); paintSub(want);
   const r = await fetch('/api/subscription', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ on: want }) }); const j = await r.json().catch(() => ({}));
-  if (!r.ok) { paintSub(!want); toast('⚠️ ' + (j.error || 'Ошибка')); hap('error'); } else toast(want ? 'Уведомления включены 🔔' : 'Уведомления отключены 🔕');
+  if (!r.ok) { paintSub(!want); toast('⚠️ ' + (j.error || t('error'))); hap('error'); } else toast(want ? t('sub.on') + ' 🔔' : t('sub.off') + ' 🔕');
 }
 subTg.onclick = toggleSub; subTg.onkeydown = e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleSub());
 // ---------- community: profile, top ----------
@@ -263,36 +300,38 @@ async function loadProfile() {
     const p = await fetch('/api/profile', { headers: H }).then(r => r.json());
     const span = Math.max(1, p.levelTo - p.levelFrom), done = p.xp - p.levelFrom;
     const got = p.achievements.filter(a => a.unlocked);
-    profEl.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:6px"><b style="font-size:22px">Уровень ${p.level}</b><span class="muted">${p.xp} XP · неделя ${p.weekXp}</span></div>
+    profEl.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:6px"><b style="font-size:22px">${t('prof.level', { n: p.level })}</b><span class="muted">${p.xp} XP · ${t('prof.week', { n: p.weekXp })}</span></div>
       <div style="height:10px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden;margin:8px 0 4px"><div style="height:100%;width:${p.pct}%;background:linear-gradient(90deg,#a855f7,#ec4899)"></div></div>
-      <small class="muted">${done}/${span} XP до уровня ${p.level + 1}</small>
+      <small class="muted">${t('prof.until', { done, span, n: p.level + 1 })}</small>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">${p.achievements.map(a => `<span class="pill" title="${esc(a.desc)}" style="opacity:${a.unlocked ? 1 : .35}">${px(a.unlocked ? 'spark' : 'square')} ${esc(a.title)}</span>`).join('')}</div>
-      <small class="muted" style="display:block;margin-top:6px">Достижения: ${got.length}/${p.achievements.length}${p.linkedDiscord ? ' · Discord связан' : ''}</small>`;
+      <small class="muted" style="display:block;margin-top:6px">${t('prof.achievements', { got: got.length, total: p.achievements.length })}${p.linkedDiscord ? ' · ' + t('prof.linked') : ''}</small>`;
     paintXp(!p.optedOut);
     if (p.linkedDiscord) document.getElementById('linkBtn').style.display = 'none';
-  } catch { profEl.textContent = 'Не удалось загрузить профиль'; }
+  } catch { profEl.textContent = t('prof.fail'); }
 }
 let topPeriod = 'week';
 async function loadTop() {
   try {
     const r = await fetch('/api/top?period=' + topPeriod).then(x => x.json());
     const medal = n => n === 1 ? px('crown') : n + '.';
-    document.getElementById('top').innerHTML = r.top.length ? r.top.map(t => `<div class="admin-row"><span>${medal(t.place)} ${esc(t.name)} <small class="muted">· ур. ${t.level}</small></span><b>${topPeriod === 'all' ? t.xp : t.weekXp} XP</b></div>`).join('')
-      : '<p class="lead">Пока пусто — голосуй и предлагай идеи!</p>';
+    document.getElementById('top').innerHTML = r.top.length ? r.top.map(row => `<div class="admin-row"><span>${medal(row.place)} ${esc(row.name)} <small class="muted">· ${t('top.lvl', { n: row.level })}</small></span><b>${topPeriod === 'all' ? row.xp : row.weekXp} XP</b></div>`).join('')
+      : '<p class="lead">' + t('top.empty') + '</p>';
   } catch {}
 }
 const topToggle = document.getElementById('topToggle');
-topToggle.onclick = () => { topPeriod = topPeriod === 'week' ? 'all' : 'week'; topToggle.textContent = topPeriod === 'week' ? 'недели' : 'за всё время'; hap('sel'); loadTop(); };
+function paintTopToggle() { topToggle.textContent = t(topPeriod === 'week' ? 'top.week' : 'top.all'); }
+paintTopToggle();
+topToggle.onclick = () => { topPeriod = topPeriod === 'week' ? 'all' : 'week'; paintTopToggle(); hap('sel'); loadTop(); };
 async function toggleXp() {
   if (!initData) return;
   const want = !xpTg.classList.contains('on'); hap('sel'); paintXp(want);
   const r = await fetch('/api/xp-optout', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ off: !want }) });
-  if (!r.ok) { paintXp(!want); toast('⚠️ Ошибка'); hap('error'); } else { toast(want ? 'XP включён ✨' : 'XP выключен — ты не в топах'); loadTop(); }
+  if (!r.ok) { paintXp(!want); toast('⚠️ ' + t('error')); hap('error'); } else { toast(want ? t('prof.xpOn') : t('prof.xpOff')); loadTop(); }
 }
 xpTg.onclick = toggleXp; xpTg.onkeydown = e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleXp());
 document.getElementById('linkBtn').onclick = async () => {
   const r = await fetch('/api/link-code', { method: 'POST', headers: H }).then(x => x.json()).catch(() => ({}));
-  if (r.code) { document.getElementById('linkOut').innerHTML = `В Discord введи <b>/link code:${esc(r.code)}</b> — код действует 10 минут`; hap('success'); } else toast('⚠️ Не получилось');
+  if (r.code) { document.getElementById('linkOut').innerHTML = t('prof.linkOk', { code: esc(r.code) }); hap('success'); } else toast('⚠️ ' + t('error'));
 };
 loadProfile(); loadTop(); setInterval(() => { loadTop(); loadProfile(); }, 60000);
 loadStats(); loadSub(); setInterval(loadStats, 60000);
@@ -301,6 +340,13 @@ CS?.getItem('tab', (err, v) => { if (!err && v && v !== 'vote') { const t = docu
 let firstLoad = true;
 const _load = load;
 load = async function () { await _load(); if (firstLoad) { firstLoad = false; if (window.__wantTab && isOwner) show(window.__wantTab); hideSplash(); } };
+if (window.QI) QI.onChange(function () {
+  paintLangBtn(); paintHello(); paintTopToggle(); QI.apply();
+  if (lastPoll) drawPoll(lastPoll);
+  loadStats(); loadSub(); loadProfile(); loadTop();
+  if (isOwner) { loadChannel(); loadIdeas(); if (window.__sc) window.__sc.reload(); }
+  try { if (tw?.MainButton?.isVisible) tw.MainButton.setText(t('share.btn')); } catch (e) {}
+});
 load(); setInterval(load, 20000);
 </script>
 </body></html>

@@ -94,6 +94,7 @@ const server = createServer(async (req, res) => {
   const p = url.pathname; const m = req.method || 'GET';
   try {
     if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
+    if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim() });
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
     if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'quanty-px-sm.png');

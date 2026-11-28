@@ -43,7 +43,9 @@
   <p class="foot" id="updated"></p>
 </div>
 <script src="/static/icons.js"></script>
+<script src="/static/i18n.js"></script>
 <script src="/static/common.js"></script>
+<script>if (window.QI) QI.init();</script>
 <script>
 let token = localStorage.getItem('quantyAdmin') || '';
 const auth = () => ({ authorization: 'Bearer ' + token });
