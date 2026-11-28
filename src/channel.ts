@@ -11,6 +11,7 @@ import { emitArtPublished, type ArtInfo } from './features.ts';
 import './notify.ts';
 import { pollHtml, h, OPT_ICONS } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
+import { logError } from './net.ts';
 import { BOT_USERNAME } from './brand.ts';
 
 db.exec(`
@@ -67,6 +68,10 @@ export const scheduleCtx = (): sched.Ctx => ({
   onPublished: info => emitArtPublished(info),
 });
 export const startChannelScheduler = () => sched.startScheduler(scheduleCtx());
+export function stopChannelTasks() {
+  if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
+  sched.stopScheduler();
+}
 export const runScheduleNow = () => sched.runDue(scheduleCtx());
 export function logChannelStatus() {
   const ch = getChannel();
@@ -163,7 +168,7 @@ export async function refreshChannelPosts(): Promise<number> {
 export function scheduleChannelRefresh() {
   if (refreshTimer || !getChannel()) return;
   const wait = Math.max(0, MIN_REFRESH_GAP_MS - (Date.now() - lastRefresh));
-  refreshTimer = setTimeout(() => { refreshTimer = null; refreshChannelPosts().catch(e => console.error('[channel] refresh error', e)); }, wait);
+  refreshTimer = setTimeout(() => { refreshTimer = null; refreshChannelPosts().catch(e => logError('channel', e)); }, wait);
   refreshTimer.unref?.();
 }
 
@@ -373,6 +378,6 @@ export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boo
       return await sched.onOwnerText(m, scheduleCtx(), now);
     }
     if (m.chat.type === 'group' || m.chat.type === 'supergroup') return await onDiscussionMessage(m, now);
-  } catch (e) { console.error('[channel] error', e); return true; }
+  } catch (e) { logError('channel', e); return true; }
   return false;
 }

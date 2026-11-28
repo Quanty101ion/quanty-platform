@@ -3,6 +3,18 @@ import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
 import { tg, TOKEN as TG_TOKEN } from './tgapi.ts';
 import { setDiscordSender } from './publish.ts';
+import { checkBot } from './ratelimit.ts';
+import { fetchWithTimeout, logError, netAttempts, netTimeoutMs, retryConnect } from './net.ts';
+
+const TOO_FAST = 'Слишком часто. Подожди немного.';
+let discordClient: { destroy: () => Promise<void> | void } | null = null;
+
+export async function stopDiscord() {
+  const c = discordClient;
+  discordClient = null;
+  if (!c) return;
+  try { await c.destroy(); } catch (e) { logError('discord', e); }
+}
 
 export const discordEnabled = () => !!process.env.DISCORD_BOT_TOKEN;
 
@@ -12,13 +24,16 @@ export async function startDiscord() {
   if (!token) { console.log('[discord] disabled (no DISCORD_BOT_TOKEN)'); return; }
   const d = await import('discord.js');
   const { Client, GatewayIntentBits, REST, Routes } = d as any;
-  const client = new Client({ intents: [GatewayIntentBits.Guilds] });
-  const rest = new REST({ version: '10' }).setToken(token);
+  const timeout = netTimeoutMs();
+  const retries = Math.max(0, netAttempts() - 1);
+  const client = new Client({ intents: [GatewayIntentBits.Guilds], rest: { timeout, retries } });
+  discordClient = client;
+  const rest = new REST({ version: '10', timeout, retries }).setToken(token);
 
   const registerFor = async (guildId: string) => {
     console.log(`[discord] guild: "${client.guilds.cache.get(guildId)?.name}" (${guildId})`);
     try { await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: COMMANDS }); console.log(`[discord] commands registered in guild ${guildId}`); }
-    catch (e: any) { console.error(`[discord] command registration failed in ${guildId}: ${e?.message}`); }
+    catch (e) { logError('discord', e); }
   };
   client.once('clientReady', async () => {
     const link = inviteUrl(client.user.id);
@@ -29,9 +44,19 @@ export async function startDiscord() {
   });
   client.on('guildCreate', (g: any) => registerFor(g.id));
 
+  const limited = async (i: any, fingerprint: string) => {
+    const decision = checkBot('dc', String(i.user.id), String(i.channelId || i.user.id), fingerprint);
+    if (decision.ok) return false;
+    if (decision.notify) await i.reply({ content: TOO_FAST, flags: 64 });
+    else if (i.isButton()) await i.deferUpdate();
+    else await i.reply({ content: '⏳', flags: 64 });
+    return true;
+  };
   client.on('interactionCreate', async (i: any) => {
     try {
       if (i.isChatInputCommand()) {
+        const text = i.options.getString?.('text') ?? '';
+        if (await limited(i, `${i.commandName}:${text}`)) return;
         const payload = await handleCommand({
           name: i.commandName, userId: i.user.id, userName: i.user.globalName || i.user.username,
           text: i.options.getString?.('text') ?? undefined, channelId: i.options.getChannel?.('channel')?.id, currentChannelId: i.channelId,
@@ -39,10 +64,11 @@ export async function startDiscord() {
         const { ephemeral, ...rest2 } = payload;
         await i.reply({ ...rest2, ...(ephemeral ? { flags: 64 } : {}) });
       } else if (i.isButton()) {
+        if (await limited(i, String(i.customId || ''))) return;
         const payload = handleButton(i.customId, i.user.id, i.user.globalName || i.user.username);
         if (payload) await i.update(payload);
       }
-    } catch (e) { console.error('[discord] interaction error', e); }
+    } catch (e) { logError('discord', e); }
   });
 
   // cross-post published arts to the channel chosen with /setchannel
@@ -54,8 +80,11 @@ export async function startDiscord() {
     if (!bytes && info.fileId && TG_TOKEN) {
       try {
         const f = await tg('getFile', { file_id: info.fileId });
-        if (f.ok) { const r = await fetch(`https://api.telegram.org/file/bot${TG_TOKEN}/${f.result.file_path}`); if (r.ok) bytes = new Uint8Array(await r.arrayBuffer()); }
-      } catch (e) { console.error('[discord] image download failed'); }
+        if (f.ok) {
+          const r = await retryConnect(() => fetchWithTimeout(`https://api.telegram.org/file/bot${TG_TOKEN}/${f.result.file_path}`));
+          if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
+        }
+      } catch (e) { logError('discord', e); }
     }
     const ch = await client.channels.fetch(channelId);
     if (!ch?.isTextBased?.()) return;
