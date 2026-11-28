@@ -102,7 +102,6 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   const p = url.pathname; const m = req.method || 'GET';
   try {
-    if (p.startsWith('/api/') || p === '/tg/webhook') flushCloses();
     if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
@@ -420,5 +419,5 @@ server.listen(PORT, () => {
   logChannelStatus();
   if (tgMode === 'full') startChannelScheduler();
   startDiscord().catch(e => console.error('[discord] start error', e));
-  setInterval(flushCloses, 30_000).unref?.();
+  setInterval(flushCloses, 8_000).unref?.();
 });

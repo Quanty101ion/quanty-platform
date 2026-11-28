@@ -104,6 +104,10 @@ export async function startDiscord() {
         const { ephemeral, ...rest2 } = payload;
         await i.reply({ ...rest2, ...(ephemeral ? { flags: 64 } : {}) });
       } else if (i.isButton() || i.isStringSelectMenu?.()) {
+        if (!isCommunityGuild(i.guildId, client.guilds.cache.first()?.id)) {
+          await i.reply({ content: 'Голосование в Discord доступно на сервере Кванти.', flags: 64 }).catch(() => {});
+          return;
+        }
         const name = i.user.globalName || i.user.username;
         const payload = i.isButton() ? handleButton(i.customId, i.user.id, name) : handleSelect(i.customId, i.values || [], i.user.id, name);
         if (!payload) return;

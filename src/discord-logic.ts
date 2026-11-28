@@ -152,14 +152,14 @@ export function pollMessage(pollId: number, userKey?: string, note = '') {
   const view = pollView(pollId, { userKey });
   if (!view) return null;
   const counts = view.hidden
-    ? view.options.map(o => `${o.mine ? '✅ ' : ''}**${o.title}**`).join('\n')
-    : view.options.map(o => `**${o.title}** — ${o.votes}`).join('\n');
+    ? view.options.map(o => `${o.mine ? '✅ ' : ''}**${mdEscape(o.title)}**`).join('\n')
+    : view.options.map(o => `**${mdEscape(o.title)}** — ${o.votes}`).join('\n');
   const when = view.closesAt ? `\nЗакроется <t:${Math.floor(view.closesAt / 1000)}:R>` : '';
   const hidden = view.hidden ? '\nСчёт скрыт до закрытия.' : '';
   const state = view.status === 'closed' ? '\nОпрос закрыт. Итоги выше, в канал победитель не уходит.' : '';
   return {
     content: note,
-    embeds: [{ title: `🗳 ${view.title}`.slice(0, 250), description: `${view.description ? view.description + '\n\n' : ''}${counts || 'Вариантов нет'}${when}${hidden}${state}`.slice(0, 4000), color: COLOR, footer: { text: view.hidden ? `опрос #${view.id}` : `опрос #${view.id} · голосов ${view.total}` } }],
+    embeds: [{ title: `🗳 ${mdEscape(view.title)}`.slice(0, 250), description: `${view.description ? mdEscape(view.description) + '\n\n' : ''}${counts || 'Вариантов нет'}${when}${hidden}${state}`.slice(0, 4000), color: COLOR, footer: { text: view.hidden ? `опрос #${view.id}` : `опрос #${view.id} · голосов ${view.total}` } }],
     components: pollControls(view),
   };
 }
@@ -175,7 +175,7 @@ function ideasPayload(userKey: string) {
   const ideas = listPublicIdeas({ userKey }).filter(i => i.status === 'accepted').slice(0, 25);
   if (!ideas.length) return { content: 'Идей в голосовании пока нет.', ephemeral: true };
   return {
-    embeds: [{ title: '💡 Идеи', color: COLOR, description: ideas.slice(0, 10).map(i => `${i.mine ? '✅ ' : ''}**#${i.id}** ${i.text} — ${i.votes}`).join('\n').slice(0, 4000) }],
+    embeds: [{ title: '💡 Идеи', color: COLOR, description: ideas.slice(0, 10).map(i => `${i.mine ? '✅ ' : ''}**#${i.id}** ${mdEscape(i.text)} — ${i.votes}`).join('\n').slice(0, 4000) }],
     components: [{ type: 1, components: [{
       type: 3, custom_id: 'i:sel', placeholder: 'Проголосовать за идею', min_values: 1, max_values: 1,
       options: ideas.map(i => ({ label: i.text.slice(0, 100), value: String(i.id), description: i.own ? 'твоя идея' : `${i.votes} голосов` })),
@@ -194,13 +194,13 @@ function contestsPayload(userKey: string) {
 function contestMessage(id: number, userKey: string) {
   const c = contestView(id, { userKey }) as any;
   if (!c) return { content: 'Конкурс не найден.', ephemeral: true };
-  const lines = c.entries.filter((e: any) => e.status === 'in').slice(0, 25).map((e: any) => `**#${e.id}** ${e.title}${e.votesAudience != null ? ` — ${e.votesAudience}` : ''}${e.votesJury != null ? ` · жюри ${e.votesJury}` : ''}`);
+  const lines = c.entries.filter((e: any) => e.status === 'in').slice(0, 25).map((e: any) => `**#${e.id}** ${mdEscape(e.title)}${e.votesAudience != null ? ` — ${e.votesAudience}` : ''}${e.votesJury != null ? ` · жюри ${e.votesJury}` : ''}`);
   const voteRows = c.phase === 'vote' ? [{ type: 1, components: [{
     type: 3, custom_id: `c:sel:${c.id}`, placeholder: 'Голос за работу', min_values: 1, max_values: 1,
     options: c.entries.filter((e: any) => e.status === 'in' && !e.own).slice(0, 25).map((e: any) => ({ label: e.title.slice(0, 100), value: String(e.id) })),
   }] }].filter(r => r.components[0].options.length) : [];
   const result = c.phase === 'results' && c.result ? `\n\nИтоги показаны здесь. В канал победитель не публикуется.` : '';
-  return { embeds: [{ title: `🏁 ${c.title}`.slice(0, 250), color: COLOR, description: `${c.description ? c.description + '\n\n' : ''}${lines.join('\n') || 'Работ пока нет'}${result}`.slice(0, 4000) }], components: voteRows };
+  return { embeds: [{ title: `🏁 ${mdEscape(c.title)}`.slice(0, 250), color: COLOR, description: `${c.description ? mdEscape(c.description) + '\n\n' : ''}${lines.join('\n') || 'Работ пока нет'}${result}`.slice(0, 4000) }], components: voteRows };
 }
 
 /** Button press. Legacy `vote:<id>` updates the art poll. Multi-poll errors stay ephemeral. */

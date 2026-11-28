@@ -8,6 +8,7 @@
  */
 import { db, emitVoteCast } from './db.ts';
 import { awardXp, resolveKey } from './community.ts';
+import { h as escHtml } from './format.ts';
 
 const DAY = 86_400_000;
 const TZ_OFFSET_MS = 5 * 3_600_000;
@@ -20,6 +21,12 @@ export type Viewer = { userKey?: string; reveal?: boolean };
 
 const fail = (status: number, error: string): Fail => ({ ok: false, error, status });
 const sameUser = (a: string, b: string) => !!a && !!b && resolveKey(a) === resolveKey(b);
+/** Canonical id plus the raw platform key, so a linked Discord vote matches the Telegram ballot. */
+function identityKeys(userKey: string): string[] {
+  const key = resolveKey(userKey);
+  return key === userKey ? [key] : [key, userKey];
+}
+const inList = (keys: string[]) => keys.map(() => '?').join(',');
 
 function columnExists(table: string, column: string) {
   return (db.prepare(`PRAGMA table_info(${table})`).all() as any[]).some(c => c.name === column);
@@ -35,7 +42,13 @@ export function migrate() {
     applied_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
   const done = !!db.prepare('SELECT 1 FROM schema_migrations WHERE id = ?').get(MIGRATION);
-  if (done) { backfillAccounts(); return; }
+  if (done) {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contests'").get()) {
+      ensureColumn('contests', 'hide_results', 'hide_results INTEGER NOT NULL DEFAULT 1');
+    }
+    backfillAccounts();
+    return;
+  }
   db.exec(`
 CREATE TABLE IF NOT EXISTS polls (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,7 +110,8 @@ CREATE TABLE IF NOT EXISTS contests (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   result_json TEXT,
-  result_notified INTEGER NOT NULL DEFAULT 0
+  result_notified INTEGER NOT NULL DEFAULT 0,
+  hide_results INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS contest_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -218,7 +232,8 @@ function ballotCounts(pollId: number) {
 }
 function myBallot(pollId: number, userKey?: string) {
   if (!userKey) return new Set<number>();
-  const rows = db.prepare('SELECT option_id FROM poll_ballots WHERE poll_id = ? AND user_key = ?').all(pollId, userKey) as any[];
+  const keys = identityKeys(userKey);
+  const rows = db.prepare(`SELECT option_id FROM poll_ballots WHERE poll_id = ? AND user_key IN (${inList(keys)})`).all(pollId, ...keys) as any[];
   return new Set(rows.map(r => Number(r.option_id)));
 }
 export function pollView(id: number, viewer: Viewer = {}): PollView | null {
@@ -283,54 +298,62 @@ export function createPoll(input: {
   return { ok: true, id };
 }
 
+const SUGGEST_MIN = 3;
+const SUGGEST_PER_USER = 2;
 export function addPollOption(pollId: number, userKey: string, userName: string, raw: string, now = Date.now()): { ok: true; poll: PollView } | Fail {
   const row = pollRow(pollId);
   if (!row) return fail(404, 'Опрос не найден');
   if (row.status !== 'open' || (row.closes_at != null && Number(row.closes_at) <= now)) return fail(409, 'Опрос закрыт');
   if (!row.suggestions) return fail(403, 'В этот опрос варианты добавляет только владелец');
   const title = String(raw || '').trim();
-  if (title.length < 1 || title.length > 100) return fail(400, 'Вариант: от 1 до 100 символов');
+  if (title.length < SUGGEST_MIN || title.length > 100) return fail(400, `Вариант: от ${SUGGEST_MIN} до 100 символов`);
+  const key = resolveKey(userKey);
   const existing = optionRows(pollId);
   if (existing.length >= 25) return fail(400, 'Уже 25 вариантов — это потолок');
   if (existing.some(o => String(o.title).toLowerCase() === title.toLowerCase())) return fail(400, 'Такой вариант уже есть');
+  const mine = existing.filter(o => sameUser(String(o.author_key || ''), key)).length;
+  if (mine >= SUGGEST_PER_USER) return fail(429, `Не больше ${SUGGEST_PER_USER} своих вариантов`);
   const pos = existing.length;
-  db.prepare('INSERT INTO poll_options (poll_id, title, author_key, position) VALUES (?, ?, ?, ?)').run(pollId, title, userKey, pos);
+  db.prepare('INSERT INTO poll_options (poll_id, title, author_key, position) VALUES (?, ?, ?, ?)').run(pollId, title, key, pos);
   return { ok: true, poll: pollView(pollId, { userKey, reveal: false })! };
 }
 
 export function castPollVote(pollId: number, userKey: string, userName: string, optionIds: number[], now = Date.now(), platformCreated?: number | null): { ok: true; poll: PollView } | Fail {
-  const row = pollRow(pollId);
-  if (!row) return fail(404, 'Опрос не найден');
-  if (row.status !== 'open' || (row.closes_at != null && Number(row.closes_at) <= now)) return fail(409, 'Опрос закрыт');
+  const key = resolveKey(userKey);
   const age = ageError(userKey, now, platformCreated);
   if (age) return fail(403, age);
   const ids = [...new Set((optionIds || []).map(n => Number(n)).filter(n => Number.isInteger(n)))];
   if (!ids.length) return fail(400, 'Выбери вариант');
-  const allowed = new Set(optionRows(pollId).map(o => Number(o.id)));
-  if (ids.some(id => !allowed.has(id))) return fail(400, 'Вариант не из этого опроса');
-  const max = Number(row.max_choices);
-  if (!row.multi && ids.length !== 1) return fail(400, 'В этом опросе можно выбрать один вариант');
-  if (ids.length > max) return fail(400, `Можно выбрать не больше ${max}`);
-  if (row.block_own) {
-    const authors = new Map(optionRows(pollId).map(o => [Number(o.id), String(o.author_key || '')]));
-    if (ids.some(id => sameUser(userKey, authors.get(id) || ''))) return fail(403, 'Нельзя голосовать за свой вариант');
-  }
-  db.exec('BEGIN');
+  const who = identityKeys(userKey);
+  db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('DELETE FROM poll_ballots WHERE poll_id = ? AND user_key = ?').run(pollId, userKey);
+    const row = pollRow(pollId);
+    if (!row) { db.exec('ROLLBACK'); return fail(404, 'Опрос не найден'); }
+    if (row.status !== 'open' || (row.closes_at != null && Number(row.closes_at) <= now)) { db.exec('ROLLBACK'); return fail(409, 'Опрос закрыт'); }
+    const options = optionRows(pollId);
+    const allowed = new Set(options.map(o => Number(o.id)));
+    if (ids.some(id => !allowed.has(id))) { db.exec('ROLLBACK'); return fail(400, 'Вариант не из этого опроса'); }
+    const max = Number(row.max_choices);
+    if (!row.multi && ids.length !== 1) { db.exec('ROLLBACK'); return fail(400, 'В этом опросе можно выбрать один вариант'); }
+    if (ids.length > max) { db.exec('ROLLBACK'); return fail(400, `Можно выбрать не больше ${max}`); }
+    if (row.block_own) {
+      const authors = new Map(options.map(o => [Number(o.id), String(o.author_key || '')]));
+      if (ids.some(id => sameUser(key, authors.get(id) || ''))) { db.exec('ROLLBACK'); return fail(403, 'Нельзя голосовать за свой вариант'); }
+    }
+    db.prepare(`DELETE FROM poll_ballots WHERE poll_id = ? AND user_key IN (${inList(who)})`).run(pollId, ...who);
     const ins = db.prepare('INSERT INTO poll_ballots (poll_id, option_id, user_key, user_name, created_at) VALUES (?, ?, ?, ?, ?)');
-    for (const id of ids) ins.run(pollId, id, userKey, userName.slice(0, 80), now);
+    for (const id of ids) ins.run(pollId, id, key, userName.slice(0, 80), now);
     db.exec('COMMIT');
   } catch (e) {
-    db.exec('ROLLBACK');
+    try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
     throw e;
   }
-  for (const id of ids) emitVoteCast(userKey, id, userName, `poll:${pollId}:option:${id}`);
+  emitVoteCast(key, ids[0], userName, `poll:${pollId}`);
   return { ok: true, poll: pollView(pollId, { userKey, reveal: false })! };
 }
 
 function resultsHtml(view: PollView, head: string) {
-  const lines = view.options.map(o => `• ${o.title} — ${o.votes ?? 0}`);
+  const lines = view.options.map(o => `• ${escHtml(o.title)} — ${o.votes ?? 0}`);
   const ch = view.channelTotal != null ? `\nВ канале Telegram (отдельный счёт): ${view.channelTotal}` : '';
   return `${head}\n\n${lines.join('\n') || 'Вариантов нет'}\n\nВсего в Mini App и Discord: ${view.total ?? 0}${ch}\n\nПобедитель в канал не публикуется.`;
 }
@@ -339,7 +362,7 @@ export function closePoll(id: number, now = Date.now(), fromTelegram = false): C
   if (!row || row.status === 'closed') return null;
   db.prepare(`UPDATE polls SET status = 'closed', closed_at = ?, close_notified = 1 WHERE id = ?`).run(now, id);
   const view = pollView(id, { reveal: true })!;
-  const effect: CloseEffect = { html: resultsHtml(view, `🗳 <b>Опрос закрыт</b> · #${id}\n${view.title}`) };
+  const effect: CloseEffect = { html: resultsHtml(view, `🗳 <b>Опрос закрыт</b> · #${id}\n${escHtml(view.title)}`) };
   if (!fromTelegram && row.tg_chat_id && row.tg_message_id) effect.stopPoll = { chatId: Number(row.tg_chat_id), messageId: Number(row.tg_message_id) };
   return effect;
 }
@@ -358,7 +381,7 @@ export function listPublicIdeas(viewer: Viewer = {}) {
     id: Number(i.id), text: String(i.text), userName: String(i.user_name || ''),
     status: String(i.status), createdAt: Number(i.created_at),
     votes: Number((db.prepare('SELECT COUNT(*) c FROM idea_votes WHERE idea_id = ?').get(i.id) as any).c),
-    mine: !!(viewer.userKey && db.prepare('SELECT 1 FROM idea_votes WHERE idea_id = ? AND user_key = ?').get(i.id, viewer.userKey)),
+    mine: !!(viewer.userKey && db.prepare(`SELECT 1 FROM idea_votes WHERE idea_id = ? AND user_key IN (${inList(identityKeys(viewer.userKey))})`).get(i.id, ...identityKeys(viewer.userKey))),
     own: sameUser(viewer.userKey || '', i.user_key),
   }));
 }
@@ -366,18 +389,21 @@ export function voteIdea(id: number, userKey: string, userName: string, now = Da
   const idea = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id) as any;
   if (!idea) return fail(404, 'Идея не найдена');
   if (idea.status !== 'accepted') return fail(409, idea.status === 'closed' ? 'Голосование за идею закрыто' : 'Идея ещё не в голосовании');
-  if (sameUser(userKey, idea.user_key)) return fail(403, 'Нельзя голосовать за свою идею');
+  const key = resolveKey(userKey);
+  if (sameUser(key, idea.user_key)) return fail(403, 'Нельзя голосовать за свою идею');
   const age = ageError(userKey, now, platformCreated);
   if (age) return fail(403, age);
-  const had = db.prepare('SELECT 1 FROM idea_votes WHERE idea_id = ? AND user_key = ?').get(id, userKey);
-  if (had) db.prepare('DELETE FROM idea_votes WHERE idea_id = ? AND user_key = ?').run(id, userKey);
-  else {
-    db.prepare('INSERT INTO idea_votes (idea_id, user_key, user_name, created_at) VALUES (?, ?, ?, ?)').run(id, userKey, userName.slice(0, 80), now);
-    awardXp(userKey, 'like_given', { eventKey: `like:idea:${id}`, targetUserId: idea.user_key, name: userName, now });
-    awardXp(idea.user_key, 'like_received', { eventKey: `like:idea:${id}:${userKey}`, targetUserId: userKey, now });
+  const who = identityKeys(userKey);
+  const had = db.prepare(`SELECT 1 FROM idea_votes WHERE idea_id = ? AND user_key IN (${inList(who)})`).get(id, ...who);
+  // A second tap from the same login removes the like. The linked account is the same person: it must not add a second row or toggle the first one off.
+  if (had && userKey === key) db.prepare(`DELETE FROM idea_votes WHERE idea_id = ? AND user_key IN (${inList(who)})`).run(id, ...who);
+  else if (!had) {
+    db.prepare('INSERT INTO idea_votes (idea_id, user_key, user_name, created_at) VALUES (?, ?, ?, ?)').run(id, key, userName.slice(0, 80), now);
+    awardXp(key, 'like_given', { eventKey: `like:idea:${id}`, targetUserId: idea.user_key, name: userName, now });
+    awardXp(idea.user_key, 'like_received', { eventKey: `like:idea:${id}:${key}`, targetUserId: key, now });
   }
   const votes = Number((db.prepare('SELECT COUNT(*) c FROM idea_votes WHERE idea_id = ?').get(id) as any).c);
-  return { ok: true, on: !had, votes };
+  return { ok: true, on: !!db.prepare(`SELECT 1 FROM idea_votes WHERE idea_id = ? AND user_key IN (${inList(who)})`).get(id, ...who), votes };
 }
 export function closeIdeaVoting(id: number, now = Date.now()): { ok: true; html: string } | Fail {
   const idea = db.prepare('SELECT * FROM ideas WHERE id = ?').get(id) as any;
@@ -385,7 +411,7 @@ export function closeIdeaVoting(id: number, now = Date.now()): { ok: true; html:
   if (idea.status !== 'accepted') return fail(409, 'Голосование за эту идею не открыто');
   db.prepare(`UPDATE ideas SET status = 'closed', closed_at = ? WHERE id = ?`).run(now, id);
   const votes = Number((db.prepare('SELECT COUNT(*) c FROM idea_votes WHERE idea_id = ?').get(id) as any).c);
-  const html = `💡 <b>Голосование за идею закрыто</b> · #${id}\n«${idea.text}»\nГолосов: ${votes}\n\nПобедитель в канал не публикуется.`;
+  const html = `💡 <b>Голосование за идею закрыто</b> · #${id}\n«${escHtml(idea.text)}»\nГолосов: ${votes}\n\nПобедитель в канал не публикуется.`;
   return { ok: true, html };
 }
 
@@ -396,7 +422,9 @@ const NEXT: Record<string, Phase | undefined> = { draft: 'submit', submit: 'vote
 
 function contestRow(id: number) { return db.prepare('SELECT * FROM contests WHERE id = ?').get(id) as any; }
 function isJury(contestId: number, userKey?: string) {
-  return !!(userKey && db.prepare('SELECT 1 FROM contest_jury WHERE contest_id = ? AND user_key = ?').get(contestId, userKey));
+  if (!userKey) return false;
+  const key = resolveKey(userKey);
+  return (db.prepare('SELECT user_key FROM contest_jury WHERE contest_id = ?').all(contestId) as any[]).some(r => resolveKey(String(r.user_key)) === key);
 }
 function entryVotes(contestId: number, entryId: number, role: string) {
   return Number((db.prepare('SELECT COUNT(*) c FROM contest_votes WHERE contest_id = ? AND entry_id = ? AND role = ?').get(contestId, entryId, role) as any).c);
@@ -411,7 +439,8 @@ export function contestView(id: number, viewer: Viewer = {}) {
   const row = contestRow(id);
   if (!row) return null;
   if (row.phase === 'draft' && !viewer.reveal) return null;
-  const showVotes = row.phase === 'vote' || row.phase === 'results';
+  const hide = row.hide_results == null ? true : !!row.hide_results;
+  const showVotes = !!viewer.reveal || row.phase === 'results' || (row.phase === 'vote' && !hide);
   const entries = (db.prepare('SELECT * FROM contest_entries WHERE contest_id = ? ORDER BY id').all(id) as any[])
     .filter(e => e.status === 'in' || viewer.reveal)
     .map(e => ({
@@ -421,14 +450,16 @@ export function contestView(id: number, viewer: Viewer = {}) {
       votesAudience: showVotes || viewer.reveal ? entryVotes(id, e.id, 'audience') : null,
       votesJury: (showVotes || viewer.reveal) && row.jury ? entryVotes(id, e.id, 'jury') : null,
     }));
-  const mine = (role: string) => viewer.userKey
-    ? Number((db.prepare('SELECT entry_id FROM contest_votes WHERE contest_id = ? AND user_key = ? AND role = ?').get(id, viewer.userKey, role) as any)?.entry_id) || null
-    : null;
+  const mine = (role: string) => {
+    if (!viewer.userKey) return null;
+    const keys = identityKeys(viewer.userKey);
+    return Number((db.prepare(`SELECT entry_id FROM contest_votes WHERE contest_id = ? AND role = ? AND user_key IN (${inList(keys)})`).get(id, role, ...keys) as any)?.entry_id) || null;
+  };
   let result = null;
   if (row.result_json) { try { result = JSON.parse(row.result_json); } catch { result = null; } }
   return {
     id: Number(row.id), title: row.title, description: row.description || '',
-    phase: row.phase as Phase, jury: !!row.jury, audience: !!row.audience,
+    phase: row.phase as Phase, jury: !!row.jury, audience: !!row.audience, hideResults: hide,
     submitClosesAt: row.submit_closes_at == null ? null : Number(row.submit_closes_at),
     voteClosesAt: row.vote_closes_at == null ? null : Number(row.vote_closes_at),
     entries, result,
@@ -444,15 +475,16 @@ export function listContests(viewer: Viewer = {}) {
     .map(r => contestView(Number(r.id), viewer)).filter(Boolean);
 }
 export function createContest(input: {
-  title: string; description?: string; jury?: boolean; audience?: boolean;
+  title: string; description?: string; jury?: boolean; audience?: boolean; hideResults?: boolean;
   submitClosesAt?: number | null; voteClosesAt?: number | null;
 }, now = Date.now()): { ok: true; id: number } | Fail {
   const title = String(input.title || '').trim();
   if (title.length < 1 || title.length > 200) return fail(400, 'Название конкурса: от 1 до 200 символов');
   if (input.jury === false && input.audience === false) return fail(400, 'Нужно жюри, аудитория или оба');
-  const id = Number(db.prepare(`INSERT INTO contests (title, description, jury, audience, submit_closes_at, vote_closes_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+  const id = Number(db.prepare(`INSERT INTO contests (title, description, jury, audience, hide_results, submit_closes_at, vote_closes_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     title, String(input.description || '').slice(0, 1000), input.jury ? 1 : 0, input.audience === false ? 0 : 1,
+    input.hideResults === false ? 0 : 1,
     input.submitClosesAt ?? null, input.voteClosesAt ?? null, now, now,
   ).lastInsertRowid);
   return { ok: true, id };
@@ -468,9 +500,9 @@ function contestResultsHtml(row: any, snap: any) {
   const line = (label: string, block: any) => {
     if (!block) return '';
     if (!block.leaders?.length) return `${label}: голосов нет`;
-    return `${label}: ${block.leaders.map((l: any) => `«${l.title}» — ${l.votes}`).join(', ')}`;
+    return `${label}: ${block.leaders.map((l: any) => `«${escHtml(l.title)}» — ${l.votes}`).join(', ')}`;
   };
-  return `🏁 <b>Итоги конкурса</b> · #${row.id}\n${row.title}\n\n${line('Аудитория', snap.audience)}\n${line('Жюри', snap.jury)}\n\nПобедитель в канал не публикуется.`;
+  return `🏁 <b>Итоги конкурса</b> · #${row.id}\n${escHtml(row.title)}\n\n${line('Аудитория', snap.audience)}\n${line('Жюри', snap.jury)}\n\nПобедитель в канал не публикуется.`;
 }
 export function advanceContest(id: number, target: Phase, now = Date.now()): { ok: true; effect: CloseEffect | null } | Fail {
   const row = contestRow(id);
@@ -496,14 +528,16 @@ export function submitEntry(contestId: number, userKey: string, userName: string
   if (!row) return fail(404, 'Конкурс не найден');
   if (row.phase !== 'submit') return fail(409, 'Приём работ сейчас закрыт');
   if (row.submit_closes_at != null && Number(row.submit_closes_at) <= now) return fail(409, 'Приём работ закончился');
+  const key = resolveKey(userKey);
   const title = String(titleRaw || '').trim();
   const body = String(bodyRaw || '').trim();
   if (title.length < 3 || title.length > 120) return fail(400, 'Название работы: от 3 до 120 символов');
   if (body.length > 1000) return fail(400, 'Описание длиннее 1000 символов');
-  const n = Number((db.prepare(`SELECT COUNT(*) c FROM contest_entries WHERE contest_id = ? AND user_key = ? AND status = 'in'`).get(contestId, userKey) as any).c);
+  const who = identityKeys(userKey);
+  const n = Number((db.prepare(`SELECT COUNT(*) c FROM contest_entries WHERE contest_id = ? AND status = 'in' AND user_key IN (${inList(who)})`).get(contestId, ...who) as any).c);
   if (n >= 3) return fail(429, 'Не больше 3 работ на человека');
   const id = Number(db.prepare(`INSERT INTO contest_entries (contest_id, user_key, user_name, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(contestId, userKey, userName.slice(0, 80), title, body, now).lastInsertRowid);
+    .run(contestId, key, userName.slice(0, 80), title, body, now).lastInsertRowid);
   return { ok: true, id };
 }
 export function rejectEntry(contestId: number, entryId: number): { ok: true } | Fail {
@@ -520,17 +554,19 @@ export function castContestVote(contestId: number, userKey: string, userName: st
   if (row.vote_closes_at != null && Number(row.vote_closes_at) <= now) return fail(409, 'Голосование закончилось');
   const entry = db.prepare(`SELECT * FROM contest_entries WHERE id = ? AND contest_id = ? AND status = 'in'`).get(entryId, contestId) as any;
   if (!entry) return fail(404, 'Работа не найдена');
-  if (sameUser(userKey, entry.user_key)) return fail(403, 'Нельзя голосовать за свою работу');
+  const key = resolveKey(userKey);
+  if (sameUser(key, entry.user_key)) return fail(403, 'Нельзя голосовать за свою работу');
   const age = ageError(userKey, now, platformCreated);
   if (age) return fail(403, age);
-  const jury = !!row.jury && isJury(contestId, userKey);
+  const jury = !!row.jury && isJury(contestId, key);
   const role: 'audience' | 'jury' = jury || !row.audience ? 'jury' : 'audience';
   if (role === 'jury' && !jury) return fail(403, 'Голосует только жюри');
   if (role === 'audience' && !row.audience) return fail(403, 'Голосование аудитории выключено');
-  db.prepare(`INSERT INTO contest_votes (contest_id, entry_id, user_key, role, created_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(contest_id, user_key, role) DO UPDATE SET entry_id = excluded.entry_id, created_at = excluded.created_at`)
-    .run(contestId, entryId, userKey, role, now);
-  emitVoteCast(userKey, entryId, userName, `contest:${contestId}:entry:${entryId}`);
+  const who = identityKeys(userKey);
+  db.prepare(`DELETE FROM contest_votes WHERE contest_id = ? AND role = ? AND user_key IN (${inList(who)})`).run(contestId, role, ...who);
+  db.prepare('INSERT INTO contest_votes (contest_id, entry_id, user_key, role, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(contestId, entryId, key, role, now);
+  emitVoteCast(key, entryId, userName, `contest:${contestId}`);
   return { ok: true, role };
 }
 
@@ -600,8 +636,8 @@ export async function sendPollWithFallback(api: Api, chatId: number, pollId: num
       return { ok: true, messageId, pollId: tgPollId, dropped };
     }
     const desc = String(r?.description || '');
-    if (body.hide_results_until_closes != null && mentions(desc, 'hide_results')) {
-      delete body.hide_results_until_closes; dropped.push('hide_results_until_closes'); continue;
+    if (body.hide_results_until_closes != null && (mentions(desc, 'hide_results') || (genericParam(desc) && !mentions(desc, 'members_only') && !mentions(desc, 'option') && !/must be a string/i.test(desc)))) {
+      return fail(400, 'Канал не скрывает результаты до закрытия (hide_results_until_closes). Опрос не опубликован, чтобы счёт не открылся раньше времени.');
     }
     if (body.members_only != null && mentions(desc, 'members_only')) {
       delete body.members_only; dropped.push('members_only'); continue;
@@ -610,7 +646,7 @@ export async function sendPollWithFallback(api: Api, chatId: number, pollId: num
       body = { ...body, options: str }; dropped.push('input_poll_option'); continue;
     }
     if (genericParam(desc)) {
-      if (body.hide_results_until_closes != null) { delete body.hide_results_until_closes; dropped.push('hide_results_until_closes'); continue; }
+      if (body.hide_results_until_closes != null) return fail(400, 'Канал не скрывает результаты до закрытия (hide_results_until_closes). Опрос не опубликован, чтобы счёт не открылся раньше времени.');
       if (body.members_only != null) { delete body.members_only; dropped.push('members_only'); continue; }
       if (Array.isArray(body.options) && body.options[0] && typeof body.options[0] === 'object') {
         body = { ...body, options: str }; dropped.push('input_poll_option'); continue;

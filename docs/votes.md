@@ -4,7 +4,7 @@
 
 XP не считается здесь. Новый голос вызывает `emitVoteCast` → подписчик `onVoteCast` в `src/community.ts` (`awardXp(..., 'vote', { eventKey })`). Лайк идеи вызывает `awardXp` с причинами `like_given` и `like_received`. Отправка и принятие идеи уже начисляются в `features.ts`.
 
-Ключ события голоса в опросе: `poll:<id>:option:<optionId>`. В конкурсе: `contest:<id>:entry:<entryId>`. У старого голосования за арт ключ по-прежнему `option:<id>`.
+Ключ события голоса в опросе: `poll:<id>` (один раз на опрос). В конкурсе: `contest:<id>`. У старого голосования за арт ключ по-прежнему `option:<id>`. Связанные Telegram и Discord пишутся одним ключом `resolveKey`.
 
 ## Опросы
 

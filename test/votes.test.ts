@@ -195,7 +195,8 @@ test('art-poll vote and a new poll both grant XP once, on different keys', () =>
   assert.strictEqual(getProfile('tg:60').xp, afterArt + 5);
   const keys = (db.prepare(`SELECT event_key FROM xp_log WHERE user_key = 'tg:60' AND reason = 'vote' ORDER BY id`).all() as any[]).map(r => r.event_key);
   assert.ok(keys.includes(`option:${opt}`));
-  assert.ok(keys.includes(`poll:${id}:option:${choice}`));
+  assert.ok(keys.includes(`poll:${id}`));
+  assert.ok(!keys.includes(`poll:${id}:option:${choice}`));
 });
 
 test('Discord buttons and select share the ballot; /idea still works', async () => {
@@ -242,22 +243,33 @@ test('sendPoll sends hide_results_until_closes and members_only, then drops what
   const later = v.createPoll({ title: 'Позже', options: ['а', 'б'], hideResults: true, closesAt: Date.now() + 2 * 3600_000 });
   const lid = (later as any).id;
   const calls2: any[] = [];
-  const api = async (_m: string, body: any) => {
+  const refused = await v.sendPollWithFallback(async (_m, body) => {
     calls2.push(JSON.parse(JSON.stringify(body)));
-    if (body.hide_results_until_closes) return { ok: false, description: 'Bad Request: unsupported parameter hide_results_until_closes' };
+    return { ok: false, description: 'Bad Request: unsupported parameter hide_results_until_closes' };
+  }, -100, lid);
+  assert.strictEqual(refused.ok, false);
+  assert.match((refused as any).error, /hide_results_until_closes/);
+  assert.strictEqual(calls2.length, 1);
+  assert.strictEqual(calls2[0].hide_results_until_closes, true);
+  assert.strictEqual(v.pollView(lid)!.status, 'open');
+
+  const plain = v.createPoll({ title: 'Без скрытия', options: ['а', 'б'], hideResults: false });
+  const pid = (plain as any).id;
+  const calls3: any[] = [];
+  const dropped = await v.sendPollWithFallback(async (_m, body) => {
+    calls3.push(JSON.parse(JSON.stringify(body)));
     if (body.members_only) return { ok: false, description: 'Bad Request: unsupported parameter members_only' };
     if (body.options?.[0] && typeof body.options[0] === 'object') return { ok: false, description: 'Bad Request: options must be a string' };
     return { ok: true, result: { message_id: 9, poll: { id: 'P2', options: [{ voter_count: 1 }, { voter_count: 2 }] } } };
-  };
-  const dropped = await v.sendPollWithFallback(api, -100, lid);
+  }, -100, pid);
   assert.strictEqual(dropped.ok, true);
-  assert.deepStrictEqual((dropped as any).dropped, ['hide_results_until_closes', 'members_only', 'input_poll_option']);
-  assert.deepStrictEqual(calls2.at(-1).options, ['а', 'б']);
-  assert.strictEqual(calls2[0].close_date, undefined);
+  assert.deepStrictEqual((dropped as any).dropped, ['members_only', 'input_poll_option']);
+  assert.deepStrictEqual(calls3.at(-1).options, ['а', 'б']);
+  assert.strictEqual(calls3[0].hide_results_until_closes, undefined);
   const effect = v.applyTelegramPoll({ id: 'P2', is_closed: true, options: [{ voter_count: 3 }, { voter_count: 4 }] });
-  assert.match(effect!.html, /Позже/);
+  assert.match(effect!.html, /Без скрытия/);
   assert.strictEqual(effect!.stopPoll, undefined);
-  const view = v.pollView(lid, { reveal: true })!;
+  const view = v.pollView(pid, { reveal: true })!;
   assert.strictEqual(view.status, 'closed');
   assert.strictEqual(view.options[0].channelVotes, 3);
   assert.strictEqual(view.channelTotal, 7);
@@ -265,4 +277,99 @@ test('sendPoll sends hide_results_until_closes and members_only, then drops what
   const denied = await v.sendPollWithFallback(async () => ({ ok: false, description: 'Bad Request: chat not found' }), -100, id);
   assert.strictEqual(denied.ok, false);
   assert.match((denied as any).error, /chat not found/);
+});
+
+test('linked Telegram and Discord accounts cast a single ballot', () => {
+  db.prepare('INSERT INTO account_links (dc_key, tg_key, ts) VALUES (?, ?, ?)').run('dc:9102', 'tg:9101', Date.now());
+  const made = v.createPoll({ title: 'Связка', options: ['а', 'б'] });
+  const id = (made as any).id;
+  const opt = v.pollView(id)!.options[0].id;
+  assert.strictEqual(v.castPollVote(id, 'tg:9101', 'Т', [opt]).ok, true);
+  assert.strictEqual(v.castPollVote(id, 'dc:9102', 'Д', [opt]).ok, true);
+  const rows = db.prepare('SELECT user_key FROM poll_ballots WHERE poll_id = ?').all(id) as any[];
+  assert.deepStrictEqual(rows.map(r => r.user_key), ['tg:9101']);
+  assert.strictEqual(v.pollView(id, { reveal: true })!.total, 1);
+  assert.deepStrictEqual(v.pollView(id, { userKey: 'dc:9102' })!.myVotes, [opt]);
+
+  const idea = f.addIdea('tg', 'tg:9200', 'Автор', 'Идея для связки', Date.now()) as any;
+  f.decideIdea(idea.id, true);
+  assert.strictEqual((v.voteIdea(idea.id, 'tg:9101', 'Т') as any).votes, 1);
+  const again = v.voteIdea(idea.id, 'dc:9102', 'Д') as any;
+  assert.strictEqual(again.on, true);
+  assert.strictEqual(again.votes, 1);
+  const received = db.prepare(`SELECT event_key FROM xp_log WHERE reason = 'like_received' AND event_key LIKE ?`).all(`like:idea:${idea.id}:%`) as any[];
+  assert.deepStrictEqual(received.map(r => r.event_key), [`like:idea:${idea.id}:tg:9101`]);
+
+  const c = v.createContest({ title: 'Связка конкурс', audience: true, jury: false });
+  const cid = (c as any).id;
+  v.advanceContest(cid, 'submit');
+  const entry = v.submitEntry(cid, 'tg:9200', 'Автор', 'Работа') as any;
+  v.advanceContest(cid, 'vote');
+  v.castContestVote(cid, 'tg:9101', 'Т', entry.id);
+  v.castContestVote(cid, 'dc:9102', 'Д', entry.id);
+  const ballots = db.prepare('SELECT user_key FROM contest_votes WHERE contest_id = ?').all(cid) as any[];
+  assert.deepStrictEqual(ballots.map(r => r.user_key), ['tg:9101']);
+});
+
+test('owner result HTML escapes titles, ideas and entries', () => {
+  const nasty = '<b>&';
+  const made = v.createPoll({ title: nasty, options: [nasty, 'нормальный'] });
+  const closed = v.closePoll((made as any).id)!;
+  assert.ok(closed.html.includes('&lt;b&gt;&amp;'));
+  assert.ok(!closed.html.includes('<b>&'));
+  const idea = f.addIdea('tg', 'tg:9300', 'А', 'Идея <b>& длинная', Date.now()) as any;
+  f.decideIdea(idea.id, true);
+  const ideaHtml = v.closeIdeaVoting(idea.id) as any;
+  assert.ok(ideaHtml.html.includes('&lt;b&gt;&amp;'));
+  assert.ok(!ideaHtml.html.includes('<b>&'));
+  const c = v.createContest({ title: nasty, audience: true });
+  const cid = (c as any).id;
+  v.advanceContest(cid, 'submit');
+  const entry = v.submitEntry(cid, 'tg:9301', 'Б', nasty + ' работа') as any;
+  const fin = v.advanceContest(cid, 'vote') as any;
+  v.castContestVote(cid, 'tg:9302', 'З', entry.id);
+  const done = v.advanceContest(cid, 'results') as any;
+  assert.strictEqual(fin.effect, null);
+  assert.ok(done.effect.html.includes('&lt;b&gt;&amp;'));
+  assert.ok(!done.effect.html.includes('<b>&'));
+});
+
+test('suggestions are limited per person and contest votes stay hidden until results', () => {
+  const made = v.createPoll({ title: 'Предложения', options: ['один', 'два'], suggestions: true });
+  const id = (made as any).id;
+  assert.strictEqual(v.addPollOption(id, 'tg:77', 'Я', 'ок').ok, false);
+  assert.strictEqual(v.addPollOption(id, 'tg:77', 'Я', 'Лес').ok, true);
+  assert.strictEqual(v.addPollOption(id, 'tg:77', 'Я', 'Море').ok, true);
+  assert.strictEqual((v.addPollOption(id, 'tg:77', 'Я', 'Горы') as any).status, 429);
+
+  const c = v.createContest({ title: 'Тихий счёт', audience: true });
+  const cid = (c as any).id;
+  v.advanceContest(cid, 'submit');
+  const a = v.submitEntry(cid, 'tg:78', 'А', 'Работа А') as any;
+  v.submitEntry(cid, 'tg:79', 'Б', 'Работа Б');
+  v.advanceContest(cid, 'vote');
+  v.castContestVote(cid, 'tg:80', 'З', a.id);
+  const hidden = v.contestView(cid)!;
+  assert.strictEqual(hidden.entries[0].votesAudience, null);
+  const quiet: any = dl.handleButton(`c:open:${cid}`, '80', 'z');
+  assert.ok(!quiet.embeds[0].description.includes('— 1'));
+  const open = v.createContest({ title: 'Открытый счёт', audience: true, hideResults: false });
+  const oid = (open as any).id;
+  v.advanceContest(oid, 'submit');
+  const e = v.submitEntry(oid, 'tg:81', 'А', 'Работа') as any;
+  v.advanceContest(oid, 'vote');
+  v.castContestVote(oid, 'tg:82', 'З', e.id);
+  assert.strictEqual(v.contestView(oid)!.entries[0].votesAudience, 1);
+  const shown: any = dl.handleButton(`c:open:${oid}`, '82', 'z');
+  assert.match(shown.embeds[0].description, /— 1/);
+  v.advanceContest(cid, 'results');
+  assert.strictEqual(v.contestView(cid)!.entries.find((x: any) => x.id === a.id).votesAudience, 1);
+});
+
+test('Discord poll text escapes markdown', async () => {
+  const made = v.createPoll({ title: 'a * b', options: ['x * y', 'второй'] });
+  const id = (made as any).id;
+  const msg: any = dl.handleButton(`p:open:${id}`, '42', 'u');
+  assert.ok(msg.embeds[0].title.includes('a \\* b'));
+  assert.ok(msg.embeds[0].description.includes('x \\* y'));
 });
