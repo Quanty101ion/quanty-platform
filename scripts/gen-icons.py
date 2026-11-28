@@ -176,6 +176,25 @@ def _(g):
 @icon('plus')
 def _(g):
     g.rect(5,1,2,10,1); g.rect(1,5,10,2,1)
+@icon('x')
+def _(g):
+    # X logo
+    for i in range(2, 10):
+        g.px(i, i, 1); g.px(i, 11-i, 1)
+        g.px(i-1, i, 1); g.px(i+1, i, 1)
+        g.px(i-1, 11-i, 1); g.px(i+1, 11-i, 1)
+    g.px(1,1,1); g.px(2,1,1); g.px(1,2,1)
+    g.px(10,1,1); g.px(9,1,1); g.px(10,2,1)
+    g.px(1,10,1); g.px(2,10,1); g.px(1,9,1)
+    g.px(10,10,1); g.px(9,10,1); g.px(10,9,1)
+@icon('discord')
+def _(g):
+    # pixel Clyde / controller-like mark
+    g.rect(3,2,6,1,1); g.rect(2,3,8,5,1); g.rect(1,5,10,3,1)
+    g.rect(1,8,2,2,1); g.rect(9,8,2,2,1)
+    g.rect(3,10,2,1,1); g.rect(7,10,2,1,1)
+    g.rect(4,4,1,2,3); g.rect(7,4,1,2,3)  # eyes
+    g.px(3,6,2); g.px(8,6,2)
 
 def stamp(g, rows):
     assert len(rows) == N and all(len(r) == N for r in rows), rows

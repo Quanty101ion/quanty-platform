@@ -1,9 +1,10 @@
-import { COMMANDS, handleCommand, handleButton, crosspostPayload, crosspostChannelId, inviteUrl, setInviteUrl, levelChannelId, levelUpPayload, discordIdFor, kvGet, kvSet, isCommunityGuild } from './discord-logic.ts';
+import { COMMANDS, handleCommand, handleButton, handleSelect, crosspostPayload, crosspostChannelId, inviteUrl, setInviteUrl, levelChannelId, levelUpPayload, discordIdFor, kvGet, kvSet, isCommunityGuild } from './discord-logic.ts';
 import { awardXp, onLevelUp, rolePlan, lastWeekChampion, weekStart, rememberDiscordArt, isDiscordArt } from './community.ts';
 import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
 import { tg, TOKEN as TG_TOKEN } from './tgapi.ts';
 import { setDiscordSender } from './publish.ts';
+import { setDiscordEngagement } from './artmeta.ts';
 
 export const discordEnabled = () => !!process.env.DISCORD_BOT_TOKEN;
 
@@ -99,12 +100,20 @@ export async function startDiscord() {
           text: i.options.getString?.('text') ?? undefined, channelId: i.options.getChannel?.('channel')?.id, currentChannelId: i.channelId,
           targetUserId: i.options.getUser?.('user')?.id, targetName: i.options.getUser?.('user') ? (i.options.getUser('user').globalName || i.options.getUser('user').username) : undefined,
           period: i.options.getString?.('period') ?? undefined, code: i.options.getString?.('code') ?? undefined, mode: i.options.getString?.('mode') ?? undefined,
+          pollId: i.options.getInteger?.('id') ?? undefined, contestId: i.options.getInteger?.('contest') ?? undefined, title: i.options.getString?.('title') ?? undefined,
         }, { notifyIdea: notifyOwnerIdea });
         const { ephemeral, ...rest2 } = payload;
         await i.reply({ ...rest2, ...(ephemeral ? { flags: 64 } : {}) });
-      } else if (i.isButton()) {
-        const payload = handleButton(i.customId, i.user.id, i.user.globalName || i.user.username);
-        if (payload) await i.update(payload);
+      } else if (i.isButton() || i.isStringSelectMenu?.()) {
+        if (!isCommunityGuild(i.guildId, client.guilds.cache.first()?.id)) {
+          await i.reply({ content: 'Голосование в Discord доступно на сервере Кванти.', flags: 64 }).catch(() => {});
+          return;
+        }
+        const name = i.user.globalName || i.user.username;
+        const payload = i.isButton() ? handleButton(i.customId, i.user.id, name) : handleSelect(i.customId, i.values || [], i.user.id, name);
+        if (!payload) return;
+        if (payload.ephemeral) await i.reply({ content: payload.content, flags: 64 });
+        else await i.update(payload);
       }
     } catch (e) { console.error('[discord] interaction error', e); }
   });
@@ -136,7 +145,20 @@ export async function startDiscord() {
     if (!ch?.isTextBased?.()) throw new Error('выбранный канал не текстовый или недоступен');
     const sent = await ch.send({ files: [{ attachment: Buffer.from(bytes), name: filename }] });
     if (sent?.id) rememberDiscordArt(sent.id);
-    return { status: 'sent' };
+    return { status: 'sent', messageId: sent?.id ? String(sent.id) : '' };
+  });
+
+  setDiscordEngagement(async (messageId: string) => {
+    if (!client.isReady?.()) return null;
+    const channelId = crosspostChannelId();
+    if (!channelId) return null;
+    const ch = await client.channels.fetch(channelId);
+    if (!ch?.isTextBased?.() || !ch.messages?.fetch) return null;
+    const msg = await ch.messages.fetch(messageId);
+    let reactions = 0;
+    const cache = msg?.reactions?.cache;
+    if (cache) for (const r of cache.values()) reactions += Number(r.count) || 0;
+    return { reactions };
   });
 
   await client.login(token);

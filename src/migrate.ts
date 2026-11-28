@@ -1,0 +1,97 @@
+/**
+ * Forward-only SQLite migrations. Each version runs once, inside a transaction.
+ * Adding a column is skipped when it is already there, so a database created by the
+ * current CREATE TABLE and an older one both end on the same schema without losing rows.
+ */
+import { db } from './db.ts';
+
+db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+
+export function columnExists(table: string, column: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  return rows.some(c => c.name === column);
+}
+
+function addColumn(table: string, column: string, ddl: string) {
+  if (!columnExists(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+
+function tableExists(name: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
+}
+
+const migrations: { version: number; name: string; up: () => void }[] = [
+  {
+    version: 1,
+    name: 'published_arts_x_url_and_engagement',
+    up() {
+      if (!tableExists('published_arts')) return;
+      addColumn('published_arts', 'x_url', `TEXT NOT NULL DEFAULT ''`);
+      addColumn('published_arts', 'discord_message_id', `TEXT NOT NULL DEFAULT ''`);
+      addColumn('published_arts', 'tg_views', `INTEGER`);
+      addColumn('published_arts', 'tg_reactions', `INTEGER`);
+      addColumn('published_arts', 'discord_reactions', `INTEGER`);
+      addColumn('published_arts', 'stats_at', `INTEGER NOT NULL DEFAULT 0`);
+      addColumn('published_arts', 'source', `TEXT NOT NULL DEFAULT 'api'`);
+    },
+  },
+  {
+    version: 2,
+    name: 'art_inbox_and_publish_errors',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS art_inbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          created_at INTEGER NOT NULL,
+          sha TEXT NOT NULL,
+          mime TEXT NOT NULL,
+          ext TEXT NOT NULL,
+          bytes BLOB,
+          filename TEXT NOT NULL DEFAULT '',
+          note TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL,
+          run_at INTEGER,
+          published_id INTEGER,
+          error TEXT NOT NULL DEFAULT '',
+          decided_at INTEGER,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_try INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS publish_errors (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ts INTEGER NOT NULL,
+          sha TEXT NOT NULL DEFAULT '',
+          stage TEXT NOT NULL,
+          status INTEGER NOT NULL DEFAULT 0,
+          error TEXT NOT NULL,
+          art_id INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS art_inbox_due ON art_inbox (status, run_at);
+        CREATE INDEX IF NOT EXISTS publish_errors_ts ON publish_errors (ts);
+        CREATE INDEX IF NOT EXISTS published_arts_ts ON published_arts (ts);
+      `);
+    },
+  },
+];
+
+/** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */
+export function migrate() {
+  const have = new Set((db.prepare('SELECT version FROM schema_migrations').all() as { version: number }[]).map(r => r.version));
+  for (const m of migrations) {
+    if (have.has(m.version)) continue;
+    db.exec('BEGIN');
+    try {
+      m.up();
+      db.prepare('INSERT INTO schema_migrations (version, name) VALUES (?, ?)').run(m.version, m.name);
+      db.exec('COMMIT');
+      have.add(m.version);
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+}

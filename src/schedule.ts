@@ -122,10 +122,16 @@ export function addScheduledFromAdmin(photo: Buffer, caption: string, runAt: num
   return Number(db.prepare(`INSERT INTO scheduled_posts (photo_blob, caption, run_at, status, source, created_at) VALUES (?, ?, ?, 'pending', 'admin', ?)`)
     .run(photo, caption.slice(0, 1024), runAt, Date.now()).lastInsertRowid);
 }
-/** "2026-11-29T20:30" from <input type=datetime-local>, interpreted as Asia/Yekaterinburg. */
+/** "2026-11-29T20:30" from <input type=datetime-local>, interpreted as Asia/Yekaterinburg. Overflow (31.02, 24:00) is rejected. */
 export function parseLocalInput(s: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(s || ''));
-  return m ? fromLocal(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])) : null;
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]), hh = Number(m[4]), mi = Number(m[5]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || !validHM(hh, mi)) return null;
+  const ts = fromLocal(y, mo - 1, d, hh, mi);
+  const back = new Date(ts + TZ_OFFSET_MS);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d || back.getUTCHours() !== hh || back.getUTCMinutes() !== mi) return null;
+  return ts;
 }
 
 // ---------- publishing ----------

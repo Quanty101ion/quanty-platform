@@ -48,6 +48,8 @@
   }
   function icon(name) { return typeof root.px === 'function' ? root.px(name) : ''; }
   function say(msg) { if (typeof root.toast === 'function') root.toast(msg); }
+  /** UI strings live in public/i18n.js (gallery.* keys); without it the key itself is shown. */
+  function T(key, vars) { return root.QI && typeof root.QI.t === 'function' ? root.QI.t(key, vars) : key; }
   function isLocalHost(host) {
     return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
   }
@@ -339,7 +341,7 @@
     if (!doc) return { isOpen: function () { return false; }, close: function () {}, show: function () {}, open: function () {} };
     var tab = doc.getElementById('tab-gallery');
     var view = doc.getElementById('gView');
-    if (!tab || !view) return { isOpen: function () { return false; }, close: function () {}, show: function () {}, open: function () {} };
+    if (!tab || !view) return { isOpen: function () { return false; }, close: function () {}, show: function () {}, open: function () {}, relabel: function () {} };
 
     var client = createClient({
       fetch: function (url, init) { return root.fetch(url, init); },
@@ -429,7 +431,7 @@
       if (!a || !likeBtn) return;
       likeBtn.classList.toggle('on', !!a.liked);
       likeBtn.setAttribute('aria-pressed', a.liked ? 'true' : 'false');
-      likeBtn.setAttribute('aria-label', (a.liked ? 'Убрать лайк' : 'Нравится') + ', ' + a.likes);
+      likeBtn.setAttribute('aria-label', T(a.liked ? 'gallery.unlike' : 'gallery.like') + ', ' + a.likes);
       if (heartEl) heartEl.innerHTML = icon(a.liked ? 'heart_on' : 'heart');
       if (countEl) countEl.textContent = String(a.likes);
       if (bump) {
@@ -450,15 +452,15 @@
       if (!host) return;
       if (!aotd) { host.innerHTML = ''; return; }
       host.innerHTML = '<button type="button" class="card aotd" data-id="' + esc(aotd.id) + '">' +
-        '<img src="' + esc(aotd.image) + '" alt="' + esc(aotd.title || 'Арт') + '"' + (pix(aotd) ? ' class="pix"' : '') + ' decoding="async">' +
-        '<span class="aotd-meta"><span class="pill">' + icon('spark') + ' Арт дня</span>' +
+        '<img src="' + esc(aotd.image) + '" alt="' + esc(aotd.title || T('gallery.art')) + '"' + (pix(aotd) ? ' class="pix"' : '') + ' decoding="async">' +
+        '<span class="aotd-meta"><span class="pill">' + icon('spark') + ' ' + esc(T('gallery.aotd')) + '</span>' +
         (aotd.title ? '<b>' + esc(aotd.title) + '</b>' : '') +
         '<small>' + (aotd.author ? esc(aotd.author) + ' ' : '') + icon(aotd.liked ? 'heart_on' : 'heart') + ' ' + aotd.likes + '</small></span></button>';
     }
     function paintTags() {
       var host = $('gTags');
       if (!host) return;
-      var all = [{ name: '', label: 'Все' }].concat(tags.map(function (t) { return { name: t.name, label: t.name, count: t.count }; }));
+      var all = [{ name: '', label: T('gallery.all') }].concat(tags.map(function (t) { return { name: t.name, label: t.name, count: t.count }; }));
       host.innerHTML = all.map(function (t) {
         var on = t.name === tag;
         return '<button type="button" class="gtag' + (on ? ' on' : '') + '" data-tag="' + esc(t.name) + '" role="tab" aria-selected="' + (on ? 'true' : 'false') + '">' +
@@ -470,7 +472,7 @@
       b.type = 'button';
       b.className = 'gcell' + (a.liked ? ' liked' : '');
       b.dataset.id = a.id;
-      b.innerHTML = '<img alt="' + esc(a.title || 'Арт') + '" data-src="' + esc(a.thumb || a.image) + '"' + (pix(a) ? ' class="pix"' : '') + ' decoding="async" loading="lazy">' +
+      b.innerHTML = '<img alt="' + esc(a.title || T('gallery.art')) + '" data-src="' + esc(a.thumb || a.image) + '"' + (pix(a) ? ' class="pix"' : '') + ' decoding="async" loading="lazy">' +
         '<span class="gcap">' + (a.title ? '<b>' + esc(a.title) + '</b>' : '') + '<em>' + icon(a.liked ? 'heart_on' : 'heart') + ' ' + a.likes + '</em></span>';
       watchImg(b.querySelector('img'));
       return b;
@@ -485,7 +487,7 @@
       if (mode !== 'append') grid.innerHTML = '';
       if (!items.length) {
         grid.innerHTML = '<div class="empty"><span class="em">' + icon('gallery') + '</span>' +
-          (tag ? 'В этом теге пока пусто.' : 'В галерее пока нет артов.') + '</div>';
+          esc(T(tag ? 'gallery.emptyTag' : 'gallery.empty')) + '</div>';
         grid.setAttribute('aria-busy', 'false');
         return;
       }
@@ -493,10 +495,13 @@
       for (var i = from; i < items.length; i++) grid.appendChild(cell(items[i]));
       grid.setAttribute('aria-busy', 'false');
     }
-    function fail(msg) {
+    var failKey = '';
+    function fail(key) {
+      failKey = key;
       if (!errEl) return;
-      errEl.innerHTML = esc(msg) + ' <button type="button" id="gRetry">Повторить</button>';
+      errEl.innerHTML = esc(T(key)) + ' <button type="button" id="gRetry">' + esc(T('gallery.retry')) + '</button>';
     }
+    function clearFail() { failKey = ''; if (errEl) errEl.textContent = ''; }
     function syncSame(id, liked, likes, bump) {
       items.forEach(function (it) { if (it.id === id) { it.liked = liked; it.likes = likes; } });
       if (aotd && aotd.id === id) { aotd.liked = liked; aotd.likes = likes; paintAotd(); }
@@ -510,7 +515,7 @@
       resetZoom(false);
       if (img) {
         img.classList.toggle('pix', pix(a));
-        img.alt = a.title || 'Арт';
+        img.alt = a.title || T('gallery.art');
         img.src = a.image || a.thumb || '';
       }
       if (titleEl) { titleEl.hidden = !a.title; titleEl.textContent = a.title || ''; }
@@ -543,7 +548,7 @@
       paging = false;
       hasMore = true;
       page = 1;
-      if (errEl) errEl.textContent = '';
+      clearFail();
       if (grid) { grid.innerHTML = skeletons(); grid.setAttribute('aria-busy', 'true'); }
       return Promise.all([client.artOfDay(), client.tags(), client.list(1, sort, tag)]).then(function (all) {
         if (token !== gen) return;
@@ -552,7 +557,7 @@
           items = [];
           hasMore = false;
           if (grid) grid.innerHTML = '';
-          fail(listRes.status === 0 ? 'Нет связи с галереей.' : 'Галерея не ответила.');
+          fail(listRes.status === 0 ? 'gallery.offline' : 'gallery.noReply');
           return;
         }
         aotd = day.ok ? normalizeArtOfDay(day.body).art : null;
@@ -584,10 +589,10 @@
       paging = true;
       var token = gen;
       var want = page + 1;
-      if (more) more.textContent = 'Загрузка…';
+      if (more) more.textContent = T('gallery.loading');
       return client.list(want, sort, tag).then(function (res) {
         if (token !== gen) return;
-        if (!res.ok) { hasMore = false; fail('Не удалось загрузить ещё.'); return; }
+        if (!res.ok) { hasMore = false; fail('gallery.moreFail'); return; }
         var data = normalizePage(res.body);
         page = want;
         hasMore = data.hasMore;
@@ -614,7 +619,7 @@
         if (i >= 0) { openAt(i); return; }
         return client.one(id).then(function (res) {
           var art = res.ok ? normalizeArt(res.body) : null;
-          if (!art) { say('Арт не найден'); return; }
+          if (!art) { say(T('gallery.notFound')); return; }
           var j = items.findIndex(function (a) { return a.id === art.id; });
           if (j < 0) { items.unshift(art); j = 0; renderGrid('replace'); }
           openAt(j);
@@ -643,7 +648,7 @@
     function toggleLike() {
       var a = items[index];
       if (!a || likeLock) return;
-      if (!(deps.initData && deps.initData())) { say('Открой Mini App из бота, чтобы поставить лайк'); return; }
+      if (!(deps.initData && deps.initData())) { say(T('gallery.likeGuest')); return; }
       var want = !a.liked;
       var prevLiked = a.liked, prevLikes = a.likes;
       likeLock = true;
@@ -652,7 +657,7 @@
       client.like(a.id, want).then(function (res) {
         if (!res.ok) {
           syncSame(a.id, prevLiked, prevLikes, false);
-          say(res.status === 401 ? 'Открой Mini App из бота, чтобы поставить лайк' : 'Лайк не сохранился');
+          say(T(res.status === 401 ? 'gallery.likeGuest' : 'gallery.likeFail'));
           hapticError();
           return;
         }
@@ -668,7 +673,7 @@
       if (w) return;
       var clip = root.navigator && root.navigator.clipboard;
       if (clip && clip.writeText) {
-        clip.writeText(href).then(function () { say('Ссылка скопирована'); }).catch(function () { say(href); });
+        clip.writeText(href).then(function () { say(T('gallery.linkCopied')); }).catch(function () { say(href); });
       } else say(href);
     }
     function doShare(a) {
@@ -683,12 +688,12 @@
         });
         if (plan.type === 'shareMessage') {
           try {
-            app.shareMessage(plan.preparedMessageId, function (ok) { say(ok ? 'Отправлено ✅' : 'Не отправлено'); });
+            app.shareMessage(plan.preparedMessageId, function (ok) { say(ok ? T('share.ok') + ' ✅' : T('share.fail')); });
             return;
           } catch (e) {}
         }
         if (plan.href) openLink(plan.href);
-        else say('Нет ссылки на пост');
+        else say(T('gallery.noLink'));
       };
       client.share(a.id).then(function (res) {
         run(res.ok ? String((res.body && res.body.preparedMessageId) || '') : '');
@@ -823,11 +828,21 @@
       });
     }
 
+    /** Language switch: repaint what JS rendered (static labels are data-i18n in app.html). */
+    function relabel() {
+      paintAotd();
+      paintTags();
+      if (items.length || (!inflight && !failKey)) renderGrid('replace');
+      if (failKey) fail(failKey);
+      if (open) reveal();
+    }
+
     return {
       isOpen: function () { return open; },
       close: close,
       show: show,
-      open: openById
+      open: openById,
+      relabel: relabel
     };
   }
 

@@ -305,3 +305,28 @@ test('Mini App wires the gallery tab without hiding it from non-owners, and keep
   const sound = read('sound.js');
   assert.match(sound, /button, \[role=switch\]/);
 });
+
+test('gallery strings come from i18n.js: every key used exists in RU and EN, no hardcoded RU in the UI code', async () => {
+  const qs: any = {};
+  new Function('module', 'g', read('i18n.js').replace(/\}\)\(typeof window.*$/s, '})(g);'))({ exports: {} }, qs);
+  const dict = qs.QI.dict;
+  const used = new Set<string>();
+  for (const m of code.matchAll(/T\('([\w.]+)'/g)) used.add(m[1]);
+  for (const m of code.matchAll(/T\(\w+ \? '([\w.]+)' : '([\w.]+)'\)/g)) { used.add(m[1]); used.add(m[2]); }
+  for (const m of code.matchAll(/fail\('([\w.]+)'\)/g)) used.add(m[1]);
+  for (const m of code.matchAll(/'(gallery\.\w+)'/g)) used.add(m[1]);
+  const html = read('app.html');
+  const galleryHtml = html.slice(html.indexOf('id="tab-gallery"'), html.indexOf('</section>', html.indexOf('id="tab-gallery"')))
+    + html.slice(html.indexOf('id="gView"'), html.indexOf('<!-- nav -->'));
+  for (const m of galleryHtml.matchAll(/data-i18n(?:-aria)?="([\w.]+)"/g)) used.add(m[1]);
+  used.add('nav.gallery');
+  assert.ok(used.size >= 20, 'found ' + used.size);
+  for (const k of used) {
+    assert.ok(dict.ru[k], 'ru ' + k);
+    assert.ok(dict.en[k], 'en ' + k);
+  }
+  // UI part of gallery.js (after the localhost mock) has no Cyrillic literals left.
+  const ui = code.slice(code.indexOf('function mount('));
+  assert.doesNotMatch(ui, /[А-Яа-яЁё]/);
+  assert.match(html, /data-tab="gallery"><i data-px="gallery"><\/i><span data-i18n="nav.gallery">/);
+});
