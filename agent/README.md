@@ -4,25 +4,20 @@
 хост, CPU (модель и загрузка), RAM, GPU (через `nvidia-smi`, если есть), диски, аптайм и необязательный список задач `-Jobs`.
 Ноутбук считается офлайн, если heartbeat не приходил больше 3 минут.
 
-## Запуск вручную
+Ключ хранится в `laptop.key` рядом со скриптом, зашифрованный DPAPI (CurrentUser). Его нельзя класть в аргументы задачи или в открытый `.env`.
 
-1. Возьми `LAPTOP_KEY` в Railway: проект **quanty-hub** → сервис **quanty-hub** → Variables.
-2. Проверка одним запросом:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\laptop-heartbeat.ps1 -Url https://<домен> -Key <LAPTOP_KEY> -Once
-   ```
-3. Постоянно (раз в минуту): тот же запуск без `-Once`.
+## Установка на ноутбук Quanty
 
-## Автозапуск (по желанию)
+Папка: `C:\Users\Кванти\QuantyHub\`.
+
+1. `install-heartbeat.ps1` копирует скрипт и регистрирует задачу `QuantyHeartbeat` (при входе и каждую минуту, без окна).
+2. Один раз сохрани ключ (значение из Railway → quanty-hub → Variables → `LAPTOP_KEY`):
 
 ```powershell
-setx QUANTY_URL "https://<домен>"
-setx QUANTY_LAPTOP_KEY "<LAPTOP_KEY>"
-$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-WindowStyle Hidden -ExecutionPolicy Bypass -File "D:\Quanty\agent\laptop-heartbeat.ps1"'
-$t = New-ScheduledTaskTrigger -AtLogOn
-Register-ScheduledTask -TaskName 'QuantyHeartbeat' -Action $a -Trigger $t
+powershell -ExecutionPolicy Bypass -File "C:\Users\Кванти\QuantyHub\laptop-heartbeat.ps1" -SaveKey
 ```
-Удалить: `Unregister-ScheduledTask -TaskName QuantyHeartbeat -Confirm:$false`.
+
+После ввода ключ пишется через DPAPI и сразу уходит пробный heartbeat.
 
 ## Формат запроса
 
@@ -35,3 +30,7 @@ Content-Type: application/json
  "gpu":[{"name":"RTX","loadPercent":5,"memUsedMB":900,"memTotalMB":8192}],
  "disks":[{"name":"C:","freeGB":25.4,"totalGB":475}],"jobs":["LoRA training"],"uptimeHours":5.2}
 ```
+
+## Скрытый запуск
+
+Задача `QuantyHeartbeat` запускает `wscript.exe //B run-hidden.vbs`, а тот — `powershell` с окном стиля 0, поэтому консоль не мелькает. Пересоздать задачу (ключ `laptop.key` не затрагивается): `powershell -ExecutionPolicy Bypass -File install-heartbeat.ps1`.

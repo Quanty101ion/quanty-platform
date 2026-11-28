@@ -30,11 +30,12 @@ async function readBody(req: IncomingMessage, limit = 256 * 1024): Promise<any> 
   const s = Buffer.concat(chunks).toString('utf8');
   return s ? JSON.parse(s) : {};
 }
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
 async function sendFile(res: ServerResponse, name: string) {
   try {
     const data = await readFile(join(PUB, name));
-    res.writeHead(200, { 'content-type': TYPES[name.slice(name.lastIndexOf('.'))] || 'application/octet-stream' });
+    const ext = name.slice(name.lastIndexOf('.'));
+    res.writeHead(200, { 'content-type': TYPES[ext] || 'application/octet-stream', 'cache-control': ext === '.jpg' || ext === '.png' ? 'public, max-age=3600' : 'no-cache' });
     res.end(data);
   } catch { json(res, 404, { error: 'not found' }); }
 }
@@ -56,6 +57,7 @@ const server = createServer(async (req, res) => {
     if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
+    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'quanty-sm.jpg');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
     if (m === 'POST' && p === '/tg/webhook') {

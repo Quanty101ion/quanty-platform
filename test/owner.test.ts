@@ -21,7 +21,7 @@ test('isDiscordOwner is false when OWNER_DISCORD_ID is unset', () => {
 });
 
 test('non-owner /status and /tasks look like unknown commands', () => {
-  const unknown = 'Не знаю такую команду. Есть: /start, /vote';
+  const unknown = '🤔 Не знаю такую команду. Есть: /start, /vote';
   for (const cmd of ['/status', '/tasks', '/secret']) {
     const r = buildReplies({ message: { text: cmd, chat: { id: 99 }, from: { id: 99 } } }, 'https://ex.test');
     assert.strictEqual(r[0].text, unknown, cmd);
@@ -31,6 +31,7 @@ test('non-owner /status and /tasks look like unknown commands', () => {
 test('owner /status and /tasks are answered', () => {
   const status = buildReplies({ message: { text: '/status', chat: { id: 6346641244 }, from: { id: 6346641244 } } }, 'https://ex.test');
   assert.match(String(status[0].text), /Ноутбук/);
+  assert.strictEqual(status[0].parse_mode, 'HTML');
   const tasks = buildReplies({ message: { text: '/tasks', chat: { id: 6346641244 }, from: { id: 6346641244 } } }, 'https://ex.test');
   assert.match(String(tasks[0].text), /Задач/);
 });
@@ -49,4 +50,22 @@ test('initData of a stranger is valid but not owner', async () => {
   assert.strictEqual(isTelegramOwner(u!.id), false);
   const owner = sign({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 6346641244, first_name: 'Q' }) });
   assert.strictEqual(isTelegramOwner(verifyInitData(owner)!.id), true);
+});
+
+test('/vote message is HTML with progress bars and escaped titles', async () => {
+  const { addOption } = await import('../src/db.ts');
+  addOption('<b>X</b> & co', 'd');
+  const r = buildReplies({ message: { text: '/vote', chat: { id: 5 }, from: { id: 5 } } }, 'https://ex.test');
+  assert.strictEqual(r[0].parse_mode, 'HTML');
+  assert.match(String(r[0].text), /▱/);
+  assert.match(String(r[0].text), /&lt;b&gt;X&lt;\/b&gt; &amp; co/);
+  const kb = (r[0].reply_markup as any).inline_keyboard;
+  assert.ok(kb.length >= 3 && kb[0][0].callback_data.startsWith('vote:'));
+});
+
+test('/start sends a photo with caption and web_app button', () => {
+  const r = buildReplies({ message: { text: '/start', chat: { id: 5 }, from: { id: 5, first_name: 'A<' } } }, 'https://ex.test');
+  assert.strictEqual(r[0].method, 'sendPhoto');
+  assert.match(String(r[0].caption), /A&lt;/);
+  assert.strictEqual((r[0].reply_markup as any).inline_keyboard[0][0].web_app.url, 'https://ex.test/app');
 });

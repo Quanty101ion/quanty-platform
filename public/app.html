@@ -1,85 +1,119 @@
 <!doctype html>
-<html lang="ru"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ru" data-scheme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0716">
 <title>Кванти — Mini App</title>
+<link rel="icon" href="/static/quanty-sm.jpg">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="/static/style.css">
-<style>main{grid-template-columns:1fr;padding:0 16px 24px}header{padding:16px}.owner-only{display:none}.owner-only.show{display:flex}.owner-card.hidden{display:none}</style>
 </head><body>
-<header><div class="logo">🦊</div><div><h1>Кванти</h1><small id="hello">Mini App</small></div></header>
-<div class="tabs">
-  <button data-tab="vote" class="active">🗳 Голосование</button>
-  <button data-tab="status" class="owner-only">💻 Ноутбук</button>
-  <button data-tab="tasks" class="owner-only">📋 Задачи</button>
-  <button data-tab="admin" class="owner-only">⚙️ Управление</button>
+<div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="stars"></div></div>
+<div class="app nonav" id="app">
+  <header class="top">
+    <div class="avatar"><img src="/static/quanty.jpg" alt="Кванти"></div>
+    <div class="grow"><h1>Кванти</h1><small id="hello">Mini App</small></div>
+    <span class="badge hidden" id="ownerBadge">👑 владелец</span>
+  </header>
+
+  <section class="tab active" id="tab-vote">
+    <div class="card hero">
+      <h2>🗳 Следующий арт Кванти</h2>
+      <p class="lead" id="voteHint">Выбери вариант, один голос на человека. Передумал — просто нажми на другой.</p>
+      <span class="pill" id="totalPill">Всего голосов: —</span>
+    </div>
+    <div class="card"><div class="poll" id="poll"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><p class="err" id="voteErr"></p></div>
+  </section>
+
+  <section class="tab" id="tab-status"><div class="card"><h2>💻 Ноутбук</h2><div id="status" style="margin-top:10px"></div></div></section>
+  <section class="tab" id="tab-tasks"><div class="card"><h2>📋 Задачи</h2><div id="tasks" style="margin-top:6px"></div></div></section>
+  <section class="tab" id="tab-admin">
+    <div class="card"><h2>⚙️ Голосование</h2>
+      <div class="form"><input id="optTitle" placeholder="Новый вариант" maxlength="120"><input id="optDesc" placeholder="Описание (необязательно)" maxlength="300"><button id="addOpt">Добавить</button></div>
+      <div id="optList"></div>
+      <div style="margin-top:12px"><button class="danger small" id="resetVotes">Сбросить все голоса</button></div>
+    </div>
+    <div class="card"><h2>📝 Задачи</h2>
+      <div class="form"><input id="taskTitle" placeholder="Новая задача" maxlength="200"><button id="addTask">Добавить</button></div>
+      <div id="adminTasks"></div>
+    </div>
+  </section>
 </div>
-<main>
-  <section class="card" id="tab-vote">
-    <h2>Какой арт Кванти будет следующим?</h2>
-    <p class="muted" id="voteHint">Один голос на пользователя, переголосовать можно.</p>
-    <div id="voteBtns"></div><p class="err" id="voteErr"></p>
-    <h2 style="margin-top:18px">Результаты</h2><div id="results"></div>
-  </section>
-  <section class="card hidden owner-card" id="tab-status"><h2>Статус ноутбука</h2><div id="status"></div></section>
-  <section class="card hidden owner-card" id="tab-tasks"><h2>Задачи</h2><ul class="tasks" id="tasks"></ul></section>
-  <section class="card hidden owner-card" id="tab-admin">
-    <h2>Управление голосованием</h2>
-    <div class="form"><input id="optTitle" placeholder="Новый вариант"><input id="optDesc" placeholder="Описание"><button id="addOpt">Добавить</button></div>
-    <div id="optList"></div>
-    <button class="ghost small" id="resetVotes">Сбросить все голоса</button>
-    <h2 style="margin-top:18px">Задачи</h2>
-    <div class="form"><input id="taskTitle" placeholder="Новая задача"><button id="addTask">Добавить</button></div>
-    <ul class="tasks" id="adminTasks"></ul>
-  </section>
-</main>
+
+<nav class="nav hidden" id="nav"><div class="in">
+  <button data-tab="vote" class="active"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 20V10m5 10V4m5 16v-7"/></svg>Голосование</button>
+  <button data-tab="status" class="owner"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>Ноутбук</button>
+  <button data-tab="tasks" class="owner"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>Задачи</button>
+  <button data-tab="admin" class="owner"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Управление</button>
+</div></nav>
+
 <script src="/static/common.js"></script>
 <script>
 const tw = window.Telegram?.WebApp; const initData = tw?.initData || '';
-if (tw) { tw.ready(); tw.expand(); try { tw.setHeaderColor('#0f0a1a'); tw.setBackgroundColor('#0f0a1a'); } catch {} }
-if (tw?.initDataUnsafe?.user) document.getElementById('hello').textContent = 'Привет, ' + tw.initDataUnsafe.user.first_name + '!';
-if (!initData) document.getElementById('voteHint').textContent = 'Открой это приложение из бота @Quanty101bot, чтобы проголосовать. Здесь видны только результаты.';
+const root = document.documentElement;
+function applyTheme() {
+  const light = tw?.colorScheme === 'light';
+  root.dataset.scheme = light ? 'light' : 'dark';
+  const bg = light ? '#f5efff' : '#0b0716';
+  document.querySelector('meta[name=theme-color]').content = bg;
+  try { tw?.setHeaderColor(bg); tw?.setBackgroundColor(bg); tw?.setBottomBarColor?.(bg); } catch {}
+  const p = tw?.themeParams || {};
+  if (p.destructive_text_color) root.style.setProperty('--bad', p.destructive_text_color);
+}
+if (tw) { tw.ready(); tw.expand(); applyTheme(); tw.onEvent?.('themeChanged', applyTheme); }
+const user = tw?.initDataUnsafe?.user;
+if (user) document.getElementById('hello').textContent = 'Привет, ' + user.first_name + '! ✨';
+if (!initData) document.getElementById('voteHint').textContent = 'Открой приложение из бота @Quanty101bot, чтобы проголосовать. Здесь видны только результаты.';
 const H = { 'x-telegram-init-data': initData };
-let isOwner = false;
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
-  ['vote', 'status', 'tasks', 'admin'].forEach(t => {
-    const el = document.getElementById('tab-' + t);
-    if (el) el.classList.toggle('hidden', t !== b.dataset.tab);
-  });
-});
-const A = (method, url, body) => fetch(url, { method, headers: { ...H, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || 'Ошибка ' + r.status); } return load(); });
+const hap = t => { try { tw?.HapticFeedback?.[t === 'sel' ? 'selectionChanged' : 'notificationOccurred'](t === 'sel' ? undefined : t); } catch {} };
+let isOwner = false, lastPoll = null, cur = 'vote';
+
+function show(tab) {
+  cur = tab;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + tab));
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { hap('sel'); show(b.dataset.tab); });
+
+const A = (method, url, body) => fetch(url, { method, headers: { ...H, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); toast('⚠️ ' + (j.error || 'Ошибка ' + r.status)); hap('error'); } else { toast('Готово ✅'); hap('success'); } return load(); });
 document.getElementById('addOpt').onclick = () => { const t = optTitle.value.trim(); if (t) A('POST', '/api/admin/options', { title: t, description: optDesc.value.trim() }); optTitle.value = optDesc.value = ''; };
 document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
 document.getElementById('addTask').onclick = () => { const t = taskTitle.value.trim(); if (t) A('POST', '/api/admin/tasks', { title: t }); taskTitle.value = ''; };
+document.getElementById('adminTasks').addEventListener('click', e => { const b = e.target.closest('[data-act=del]'); if (b && confirm('Удалить задачу?')) A('DELETE', '/api/admin/tasks/' + b.dataset.id); });
+document.getElementById('adminTasks').addEventListener('change', e => { const s = e.target.closest('[data-act=status]'); if (s) A('PATCH', '/api/admin/tasks/' + s.dataset.id, { status: s.value }); });
+document.getElementById('optList').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (b && confirm('Удалить вариант?')) A('DELETE', '/api/admin/options/' + b.dataset.del); });
+
 function drawPoll(p) {
-  renderBars(document.getElementById('results'), p);
-  document.getElementById('voteBtns').innerHTML = initData ? p.options.map(o =>
-    `<button class="voteopt ${p.myVote === o.id ? 'mine' : ''}" data-id="${o.id}">${p.myVote === o.id ? '✔ ' : ''}${esc(o.title)}</button>`).join('') : '';
-  document.querySelectorAll('.voteopt').forEach(b => b.onclick = () => vote(Number(b.dataset.id)));
-  if (isOwner) document.getElementById('optList').innerHTML = p.options.map(o => `<div class="form"><span style="flex:1">${esc(o.title)}</span><button class="ghost small" onclick="confirm('Удалить вариант?')&&A('DELETE','/api/admin/options/${o.id}')">удалить</button></div>`).join('');
+  lastPoll = p;
+  renderPoll(document.getElementById('poll'), p, { onVote: initData ? vote : null });
+  document.getElementById('totalPill').textContent = 'Всего голосов: ' + p.total;
+  if (isOwner) document.getElementById('optList').innerHTML = p.options.map(o => `<div class="admin-row"><span>${esc(o.title)} <small class="muted">· ${o.votes}</small></span><button class="danger small" data-del="${o.id}">удалить</button></div>`).join('');
 }
 async function vote(id) {
   const r = await fetch('/api/vote', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ optionId: id }) });
   const j = await r.json(); document.getElementById('voteErr').textContent = r.ok ? '' : (j.error || 'Ошибка');
-  if (r.ok) { drawPoll(j); tw?.HapticFeedback?.notificationOccurred('success'); }
+  if (r.ok) { drawPoll(j); hap('success'); toast('Голос учтён ✅'); } else hap('error');
 }
 function setOwner(v) {
   isOwner = !!v;
-  document.querySelectorAll('.owner-only').forEach(e => e.classList.toggle('show', isOwner));
+  document.getElementById('ownerBadge').classList.toggle('hidden', !isOwner);
+  document.querySelectorAll('#nav .owner').forEach(b => b.classList.toggle('hidden', !isOwner));
+  document.getElementById('nav').classList.toggle('hidden', !isOwner);
+  document.getElementById('app').classList.toggle('nonav', !isOwner);
+  if (!isOwner && cur !== 'vote') show('vote');
 }
 async function load() {
-  const p = await fetch('/api/poll', { headers: H }).then(r => r.json());
-  setOwner(p.isOwner);
-  drawPoll(p);
-  if (!isOwner) return;
-  const [s, t] = await Promise.all([fetch('/api/status', { headers: H }).then(r => r.json()), fetch('/api/tasks', { headers: H }).then(r => r.json())]);
-  renderStatus(document.getElementById('status'), s);
-  const rows = (list, manage) => list.length ? list.map(x => `<li>${ICON[x.status] || '•'}<span class="t">${esc(x.title)}</span>${manage
-    ? `<select onchange="A('PATCH','/api/admin/tasks/${x.id}',{status:this.value})">${['todo','doing','done'].map(st => `<option value="${st}" ${st===x.status?'selected':''}>${STATUS_RU[st]}</option>`).join('')}</select><button class="ghost small" onclick="confirm('Удалить задачу?')&&A('DELETE','/api/admin/tasks/${x.id}')">✕</button>`
-    : `<span class="muted">${STATUS_RU[x.status] || ''}</span>`}</li>`).join('') : '<li class="muted">Задач пока нет.</li>';
-  document.getElementById('tasks').innerHTML = rows(t.tasks, false);
-  document.getElementById('adminTasks').innerHTML = rows(t.tasks, true);
+  try {
+    const p = await fetch('/api/poll', { headers: H }).then(r => r.json());
+    setOwner(p.isOwner); drawPoll(p);
+    if (!isOwner) return;
+    const [s, t] = await Promise.all([fetch('/api/status', { headers: H }).then(r => r.json()), fetch('/api/tasks', { headers: H }).then(r => r.json())]);
+    renderStatus(document.getElementById('status'), s);
+    renderTasks(document.getElementById('tasks'), t.tasks);
+    renderTasks(document.getElementById('adminTasks'), t.tasks, { manage: true });
+  } catch (e) { document.getElementById('voteErr').textContent = 'Нет связи, попробую ещё раз…'; }
 }
-load(); setInterval(load, 30000);
+load(); setInterval(load, 20000);
 </script>
 </body></html>

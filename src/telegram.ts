@@ -1,6 +1,6 @@
 import { createHmac, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
 import { pollResults, castVote } from './db.ts';
-import { pollText, statusText, tasksText } from './format.ts';
+import { pollHtml, statusHtml, tasksHtml, OPT_ICONS, h } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
@@ -54,9 +54,14 @@ export function verifyInitData(initData: string, maxAgeSec = 86400): { id: numbe
   } catch { return null; }
 }
 
-function voteKeyboard() {
-  return { inline_keyboard: pollResults().options.map(o => [{ text: `${o.title} (${o.votes})`, callback_data: `vote:${o.id}` }]) };
+function voteKeyboard(myVote: number | null = null) {
+  const { options, total } = pollResults();
+  return { inline_keyboard: options.map((o, i) => {
+    const pct = total ? Math.round((o.votes / total) * 100) : 0;
+    return [{ text: `${myVote === o.id ? '✅' : OPT_ICONS[i % OPT_ICONS.length]} ${o.title} · ${pct}% (${o.votes})`, callback_data: `vote:${o.id}` }];
+  }) };
 }
+const miniAppButton = (publicUrl: string, text = '🚀 Открыть Mini App') => [{ text, web_app: { url: `${publicUrl}/app` } }];
 
 type Call = { method: string } & Record<string, unknown>;
 
@@ -80,23 +85,23 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     const owner = isTelegramOwner(fromId);
     const cmd = u.message.text.split(/[\s@]/)[0].toLowerCase();
     console.log(`[tg] command ${cmd} from user ${fromId} chat ${chat_id}${owner ? ' (owner)' : ''}`);
-    if (cmd === '/start') return [{
-      method: 'sendMessage', chat_id,
-      text: owner
-        ? 'Привет! Я бот Кванти 🦊\n\nЗдесь можно проголосовать за следующий арт, посмотреть статус ноутбука и задачи.\n\nКоманды: /vote, /status, /tasks'
-        : 'Привет! Я бот Кванти 🦊\n\nЗдесь можно проголосовать за следующий арт Кванти.\n\nКоманда: /vote',
-      reply_markup: { inline_keyboard: [[{ text: '🚀 Открыть Mini App', web_app: { url: `${publicUrl}/app` } }]] },
-    }];
-    if (cmd === '/vote') return [{ method: 'sendMessage', chat_id, text: pollText() + '\n\nВыбери вариант:', reply_markup: voteKeyboard() }];
-    if (cmd === '/status') return owner
-      ? [{ method: 'sendMessage', chat_id, text: statusText() }]
-      : [{ method: 'sendMessage', chat_id, text: UNKNOWN_PUBLIC }];
-    if (cmd === '/tasks') return owner
-      ? [{ method: 'sendMessage', chat_id, text: tasksText() }]
-      : [{ method: 'sendMessage', chat_id, text: UNKNOWN_PUBLIC }];
-    if (cmd.startsWith('/')) return [{ method: 'sendMessage', chat_id, text: owner ? UNKNOWN_OWNER : UNKNOWN_PUBLIC }];
+    const html = (text: string, reply_markup?: unknown): Call => ({ method: 'sendMessage', chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...(reply_markup ? { reply_markup } : {}) });
+    if (cmd === '/start') {
+      const name = h(u.message.from?.first_name || 'друг');
+      const caption = owner
+        ? `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n\n<i>Всё это есть и в Mini App 👇</i>`
+        : `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n🗳 /vote — выбрать, какой арт Кванти будет следующим\n\n<i>Или открой Mini App 👇</i>`;
+      return [{ method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty.jpg`, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote' }]] } }];
+    }
+    if (cmd === '/vote') return [html(pollHtml() + '\n\n👇 <b>Нажми на вариант</b>', voteKeyboard(null))];
+    if (cmd === '/status') return owner ? [html(statusHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:status' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
+    if (cmd === '/tasks') return owner ? [html(tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:tasks' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
+    if (cmd.startsWith('/')) return [html(`🤔 ${owner ? UNKNOWN_OWNER : UNKNOWN_PUBLIC}`)];
   } else if (u.callback_query) {
     const q = u.callback_query;
+    const chat_id = q.message?.chat?.id; const message_id = q.message?.message_id;
+    const owner = isTelegramOwner(q.from?.id);
+    const edit = (text: string, reply_markup: unknown): Call => ({ method: 'editMessageText', chat_id, message_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup });
     const m = /^vote:(\d+)$/.exec(q.data || '');
     if (m) {
       const name = [q.from.first_name, q.from.last_name].filter(Boolean).join(' ');
@@ -104,9 +109,16 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       console.log(`[tg] vote ${m[1]} by user ${q.from.id}: ${ok}`);
       const title = pollResults().options.find(o => o.id === Number(m[1]))?.title || '';
       const calls: Call[] = [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: ok ? `Голос за «${title}» учтён ✅` : 'Вариант не найден' }];
-      if (ok && q.message) calls.push({ method: 'editMessageText', chat_id: q.message.chat.id, message_id: q.message.message_id, text: pollText() + '\n\nВыбери вариант:', reply_markup: voteKeyboard() });
+      if (ok && q.message) calls.push(edit(pollHtml() + '\n\n💜 <b>Спасибо за голос!</b> Можно передумать — нажми на другой вариант.', voteKeyboard(Number(m[1]))));
       return calls;
     }
+    if (q.data === 'open:vote' && chat_id) return [{ method: 'answerCallbackQuery', callback_query_id: q.id }, { method: 'sendMessage', chat_id, text: pollHtml() + '\n\n👇 <b>Нажми на вариант</b>', parse_mode: 'HTML', reply_markup: voteKeyboard(null) }];
+    if ((q.data === 'refresh:status' || q.data === 'refresh:tasks') && chat_id) {
+      if (!owner) return [{ method: 'answerCallbackQuery', callback_query_id: q.id }];
+      const isStatus = q.data === 'refresh:status';
+      return [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: 'Обновлено 🔄' }, edit(isStatus ? statusHtml() : tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: q.data }]] })];
+    }
+    return [{ method: 'answerCallbackQuery', callback_query_id: q.id }];
   }
   return [];
 }
