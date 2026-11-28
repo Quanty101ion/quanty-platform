@@ -1,0 +1,36 @@
+:root{--bg:#0f0a1a;--card:#1a1029;--card2:#24173a;--line:#3a2760;--text:#ece6ff;--muted:#a597c9;--accent:#a855f7;--accent2:#7c3aed;--ok:#34d399;--bad:#f87171}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(1200px 600px at 20% -10%,#2a1450 0,var(--bg) 60%);color:var(--text);min-height:100vh}
+header{display:flex;align-items:center;gap:12px;padding:20px 24px}
+header .logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;font-size:22px}
+header h1{font-size:22px;margin:0}
+header small{color:var(--muted)}
+main{display:grid;gap:16px;padding:0 24px 32px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.card h2{margin:0 0 12px;font-size:17px}
+.muted{color:var(--muted);font-size:13px}
+.opt{margin:10px 0}
+.opt .row{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.bar{height:10px;border-radius:6px;background:var(--card2);overflow:hidden;margin-top:5px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent))}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600}
+.pill.on{background:#0f3b2c;color:var(--ok)}.pill.off{background:#3b1414;color:var(--bad)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px;margin-top:10px}
+.kv b{color:var(--muted);font-weight:500}
+ul.tasks{list-style:none;padding:0;margin:0}
+ul.tasks li{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+ul.tasks li span.t{flex:1}
+button,.btn{background:var(--accent2);color:#fff;border:0;border-radius:10px;padding:9px 14px;font-size:14px;cursor:pointer}
+button:hover{background:var(--accent)}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+button.small{padding:4px 8px;font-size:12px}
+input,select{background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 10px;font-size:14px}
+.form{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.form input{flex:1;min-width:140px}
+.voteopt{display:block;width:100%;text-align:left;margin:8px 0;background:var(--card2);border:1px solid var(--line)}
+.voteopt.mine{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.tabs{display:flex;gap:6px;padding:0 16px 12px}
+.tabs button{flex:1;background:var(--card2);border:1px solid var(--line)}
+.tabs button.active{background:var(--accent2)}
+.hidden{display:none}
+.err{color:var(--bad);font-size:13px}

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кванти — Mini App</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+<style>main{grid-template-columns:1fr;padding:0 16px 24px}header{padding:16px}</style>
+</head><body>
+<header><div class="logo">🦊</div><div><h1>Кванти</h1><small id="hello">Mini App</small></div></header>
+<div class="tabs">
+  <button data-tab="vote" class="active">🗳 Голосование</button>
+  <button data-tab="status">💻 Ноутбук</button>
+  <button data-tab="tasks">📋 Задачи</button>
+</div>
+<main>
+  <section class="card" id="tab-vote">
+    <h2>Какой арт Кванти будет следующим?</h2>
+    <p class="muted" id="voteHint">Один голос на пользователя, переголосовать можно.</p>
+    <div id="voteBtns"></div><p class="err" id="voteErr"></p>
+    <h2 style="margin-top:18px">Результаты</h2><div id="results"></div>
+  </section>
+  <section class="card hidden" id="tab-status"><h2>Статус ноутбука</h2><div id="status"></div></section>
+  <section class="card hidden" id="tab-tasks"><h2>Задачи</h2><ul class="tasks" id="tasks"></ul></section>
+</main>
+<script src="/static/common.js"></script>
+<script>
+const tw = window.Telegram?.WebApp; const initData = tw?.initData || '';
+if (tw) { tw.ready(); tw.expand(); try { tw.setHeaderColor('#0f0a1a'); tw.setBackgroundColor('#0f0a1a'); } catch {} }
+if (tw?.initDataUnsafe?.user) document.getElementById('hello').textContent = 'Привет, ' + tw.initDataUnsafe.user.first_name + '!';
+if (!initData) document.getElementById('voteHint').textContent = 'Открой это приложение из бота @Quanty101bot, чтобы проголосовать. Здесь видны только результаты.';
+const H = { 'x-telegram-init-data': initData };
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
+  ['vote', 'status', 'tasks'].forEach(t => document.getElementById('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+});
+function drawPoll(p) {
+  renderBars(document.getElementById('results'), p);
+  document.getElementById('voteBtns').innerHTML = initData ? p.options.map(o =>
+    `<button class="voteopt ${p.myVote === o.id ? 'mine' : ''}" data-id="${o.id}">${p.myVote === o.id ? '✔ ' : ''}${esc(o.title)}</button>`).join('') : '';
+  document.querySelectorAll('.voteopt').forEach(b => b.onclick = () => vote(Number(b.dataset.id)));
+}
+async function vote(id) {
+  const r = await fetch('/api/vote', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ optionId: id }) });
+  const j = await r.json(); document.getElementById('voteErr').textContent = r.ok ? '' : (j.error || 'Ошибка');
+  if (r.ok) { drawPoll(j); tw?.HapticFeedback?.notificationOccurred('success'); }
+}
+async function load() {
+  const [p, s, t] = await Promise.all([fetch('/api/poll', { headers: H }).then(r => r.json()), fetch('/api/status').then(r => r.json()), fetch('/api/tasks').then(r => r.json())]);
+  drawPoll(p); renderStatus(document.getElementById('status'), s);
+  document.getElementById('tasks').innerHTML = t.tasks.length ? t.tasks.map(x => `<li>${ICON[x.status] || '•'}<span class="t">${esc(x.title)}</span><span class="muted">${STATUS_RU[x.status] || ''}</span></li>`).join('') : '<li class="muted">Задач пока нет.</li>';
+}
+load(); setInterval(load, 30000);
+</script>
+</body></html>

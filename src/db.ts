@@ -1,0 +1,97 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const dir = process.env.DATA_DIR || './data';
+mkdirSync(dir, { recursive: true });
+export const db = new DatabaseSync(join(dir, 'quanty.db'));
+db.exec(`
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS options (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS votes (
+  user_key TEXT PRIMARY KEY,
+  option_id INTEGER NOT NULL,
+  user_name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'todo',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+`);
+
+if ((db.prepare('SELECT COUNT(*) AS c FROM options').get() as any).c === 0) {
+  const ins = db.prepare('INSERT INTO options (title, description) VALUES (?, ?)');
+  ins.run('Кванти зимой', 'Снежный фон, тёплый свитер');
+  ins.run('Кванти на пляже', 'Лето, море, закат');
+  ins.run('Кванти в киберпанке', 'Неон, ночной город');
+}
+
+export type Option = { id: number; title: string; description: string; votes: number };
+
+export function pollResults(): { options: Option[]; total: number } {
+  const options = db.prepare(`
+    SELECT o.id, o.title, o.description, COUNT(v.user_key) AS votes
+    FROM options o LEFT JOIN votes v ON v.option_id = o.id
+    WHERE o.active = 1 GROUP BY o.id ORDER BY o.id`).all() as any[];
+  const total = options.reduce((s, o) => s + Number(o.votes), 0);
+  return { options: options.map(o => ({ ...o, votes: Number(o.votes) })), total };
+}
+
+export function myVote(userKey: string): number | null {
+  const r = db.prepare('SELECT option_id FROM votes WHERE user_key = ?').get(userKey) as any;
+  return r ? Number(r.option_id) : null;
+}
+
+export function castVote(userKey: string, optionId: number, userName = ''): boolean {
+  const o = db.prepare('SELECT id FROM options WHERE id = ? AND active = 1').get(optionId);
+  if (!o) return false;
+  db.prepare(`INSERT INTO votes (user_key, option_id, user_name) VALUES (?, ?, ?)
+    ON CONFLICT(user_key) DO UPDATE SET option_id = excluded.option_id, user_name = excluded.user_name, created_at = datetime('now')`)
+    .run(userKey, optionId, userName);
+  return true;
+}
+
+export function addOption(title: string, description = '') {
+  return Number(db.prepare('INSERT INTO options (title, description) VALUES (?, ?)').run(title, description).lastInsertRowid);
+}
+export function removeOption(id: number) {
+  db.prepare('UPDATE options SET active = 0 WHERE id = ?').run(id);
+  db.prepare('DELETE FROM votes WHERE option_id = ?').run(id);
+}
+export function resetVotes() { db.exec('DELETE FROM votes'); }
+
+export const TASK_STATUSES = ['todo', 'doing', 'done'];
+export function listTasks() {
+  return db.prepare(`SELECT * FROM tasks ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 ELSE 2 END, id DESC`).all();
+}
+export function addTask(title: string, status = 'todo') {
+  return Number(db.prepare('INSERT INTO tasks (title, status) VALUES (?, ?)').run(title, status).lastInsertRowid);
+}
+export function updateTask(id: number, fields: { title?: string; status?: string }) {
+  if (fields.title) db.prepare(`UPDATE tasks SET title = ?, updated_at = datetime('now') WHERE id = ?`).run(fields.title, id);
+  if (fields.status) db.prepare(`UPDATE tasks SET status = ?, updated_at = datetime('now') WHERE id = ?`).run(fields.status, id);
+}
+export function deleteTask(id: number) { db.prepare('DELETE FROM tasks WHERE id = ?').run(id); }
+
+export const OFFLINE_AFTER_MS = 3 * 60 * 1000;
+export function saveHeartbeat(status: unknown) {
+  db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
+    .run('heartbeat', JSON.stringify({ receivedAt: new Date().toISOString(), status }));
+}
+export function laptopStatus() {
+  const r = db.prepare('SELECT v FROM kv WHERE k = ?').get('heartbeat') as any;
+  if (!r) return { online: false, lastHeartbeat: null, status: null };
+  const hb = JSON.parse(r.v);
+  return { online: Date.now() - Date.parse(hb.receivedAt) < OFFLINE_AFTER_MS, lastHeartbeat: hb.receivedAt, status: hb.status };
+}
