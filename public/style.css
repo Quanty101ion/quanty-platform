@@ -31,9 +31,10 @@ a{color:var(--accent)}
 
 /* header */
 .top{display:flex;align-items:center;gap:14px;padding:calc(18px + env(safe-area-inset-top)) 4px 14px}
-.avatar{position:relative;width:56px;height:56px;border-radius:50%;flex:none;padding:2px;background:conic-gradient(from 0deg,var(--accent),var(--pink),var(--accent2),var(--accent));animation:spin 9s linear infinite;box-shadow:var(--glow)}
+.top.stack{flex-direction:column;align-items:stretch;gap:10px}
+.top-row{display:flex;align-items:center;gap:14px;min-width:0}
+.avatar{position:relative;width:56px;height:56px;border-radius:50%;flex:none;padding:2px;background:conic-gradient(from 0deg,var(--accent),var(--pink),var(--accent2),var(--accent));box-shadow:var(--glow)}
 .avatar img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--bg);image-rendering:pixelated;image-rendering:crisp-edges}
-@keyframes spin{to{transform:rotate(360deg)}}
 .top h1{margin:0;font-size:22px;letter-spacing:.2px;background:linear-gradient(90deg,var(--text),var(--accent) 70%,var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent}
 .top small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
 .top .grow{flex:1;min-width:0}
@@ -186,9 +187,8 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
   .splash{transition-duration:.25s}
 }
 
-/* splash / header: pixel Quanty avatar stays upright (ring still spins) */
+/* splash / header: pixel Quanty avatar stays upright, no spin */
 .splash .ava img{image-rendering:pixelated;image-rendering:crisp-edges}
-@keyframes spl-spin{to{transform:rotate(360deg)}}
 
 /* stats chart */
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
@@ -235,10 +235,11 @@ button .px{--px-a:#f3e8ff;--px-b:#4c1d95;--px-c:#ffffff}
 .badge .px{--px-a:#fbbf24;--px-b:#b45309;--px-c:#fff7d6}
 
 /* header social + language */
-.toplinks{display:flex;align-items:center;gap:6px;flex:none}
+.toplinks{display:flex;align-items:center;flex-wrap:wrap;gap:6px;flex:none}
+.top.stack .toplinks{width:100%}
 .ico-btn,.lang{flex:none;height:36px;border-radius:12px;padding:0;display:inline-grid;place-items:center;cursor:pointer;background:var(--card2);border:1px solid var(--line);color:inherit;box-shadow:none}
 .ico-btn{width:36px}
 .ico-btn .px{width:18px;height:18px;margin:0;vertical-align:0}
 .lang{min-width:52px;padding:0 7px;font:700 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;gap:3px;grid-auto-flow:column;color:var(--muted)}
 .lang span.on{color:var(--text);text-shadow:0 0 8px rgba(168,85,247,.7)}
-@media (max-width:360px){.grow h1{font-size:18px}.toplinks{gap:4px}.lang{min-width:46px;padding:0 5px}}
+@media (max-width:360px){.top h1{font-size:18px}.toplinks{gap:4px}.lang{min-width:46px;padding:0 5px}}
