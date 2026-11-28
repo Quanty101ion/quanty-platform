@@ -42,7 +42,7 @@ function tick(now){ var el=now-t0, p=Math.min(el/DUR,1); p=1-Math.pow(1-p,1.6); 
 if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addLine(steps[shown][1]);shown++;}}pctEl.textContent=FZ;bar.style.width=FZ+'%';}else { requestAnimationFrame(tick); setTimeout(function(){ if(!done){pctEl.textContent=100;bar.style.width='100%';finish();} },HARD+700); }
 })();</script>
 <div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="stars"></div></div>
-<div class="app nonav" id="app">
+<div class="app" id="app">
   <header class="top">
     <div class="avatar"><img src="/static/quanty-px.png" alt="Кванти"></div>
     <div class="grow"><h1>Кванти</h1><small id="hello">Mini App</small></div>
@@ -72,6 +72,20 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
     <div class="card"><div class="switch"><div><h2><i data-px="bell"></i> Уведомления</h2><p class="lead" style="margin:4px 0 0">О новых артах и голосованиях</p></div><div class="tg" id="subTg" role="switch" aria-checked="false" tabindex="0"></div></div></div>
   </section>
 
+  <section class="tab" id="tab-gallery" aria-label="Галерея">
+    <div id="gAotd"></div>
+    <div class="card gpanel">
+      <div class="gseg" id="gSeg" role="tablist" aria-label="Сортировка">
+        <button type="button" data-sort="new" class="on" role="tab" aria-selected="true">Новые</button>
+        <button type="button" data-sort="top" role="tab" aria-selected="false">Топ</button>
+      </div>
+      <div class="gtags" id="gTags" role="tablist" aria-label="Теги"></div>
+      <div class="ggrid" id="gGrid" aria-busy="false"></div>
+      <div class="gmore" id="gMore"></div>
+      <p class="err" id="gErr"></p>
+    </div>
+  </section>
+
   <section class="tab" id="tab-status"><div class="card"><h2><i data-px="laptop"></i> Ноутбук</h2><div id="status" style="margin-top:10px"></div></div></section>
   <section class="tab" id="tab-tasks"><div class="card"><h2><i data-px="tasks"></i> Задачи</h2><div id="tasks" style="margin-top:6px"></div></div></section>
   <section class="tab" id="tab-admin">
@@ -93,20 +107,36 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   </section>
 </div>
 
+<div class="gview" id="gView" hidden role="dialog" aria-modal="true" aria-hidden="true" aria-label="Просмотр арта">
+  <div class="gstage" id="gStage"><img id="gImg" alt="" draggable="false"></div>
+  <div class="gbar top">
+    <button type="button" class="gicon" id="gClose" aria-label="Закрыть"><i data-px="cross"></i></button>
+    <div class="gtitle"><b id="gTitle"></b><small id="gSub"></small></div>
+    <span class="gpill" id="gPos"></span>
+  </div>
+  <div class="gbar bot">
+    <button type="button" class="glike" id="gLike" aria-pressed="false" aria-label="Нравится"><span class="gheart" id="gHeart"></span><span class="gcount" id="gCount">0</span></button>
+    <button type="button" class="gshare" id="gShare" aria-label="Поделиться"><i data-px="share"></i> Поделиться</button>
+  </div>
+</div>
+
 <!-- nav -->
-<nav class="nav hidden" id="nav"><div class="in">
+<nav class="nav" id="nav"><div class="in">
   <button data-tab="vote" class="active"><i data-px="vote"></i>Голосование</button>
-  <button data-tab="status" class="owner"><i data-px="laptop"></i>Ноутбук</button>
-  <button data-tab="tasks" class="owner"><i data-px="tasks"></i>Задачи</button>
-  <button data-tab="admin" class="owner"><i data-px="gear"></i>Управление</button>
+  <button data-tab="gallery"><i data-px="gallery"></i>Галерея</button>
+  <button data-tab="status" class="owner hidden"><i data-px="laptop"></i>Ноутбук</button>
+  <button data-tab="tasks" class="owner hidden"><i data-px="tasks"></i>Задачи</button>
+  <button data-tab="admin" class="owner hidden"><i data-px="gear"></i>Управление</button>
 </div></nav>
 
 <script src="/static/common.js"></script>
+<script src="/static/gallery.js"></script>
 <script>
 const tw = window.Telegram?.WebApp; const initData = tw?.initData || '';
 const root = document.documentElement;
 function applyTheme() {
-  const light = tw?.colorScheme === 'light';
+  const forced = new URLSearchParams(location.search).get('scheme');
+  const light = forced ? forced === 'light' : tw?.colorScheme === 'light';
   root.dataset.scheme = light ? 'light' : 'dark';
   const bg = light ? '#f5efff' : '#0b0716';
   document.querySelector('meta[name=theme-color]').content = bg;
@@ -127,24 +157,33 @@ const ver = v => { try { return tw?.isVersionAtLeast(v); } catch { return false;
 if (tw) {
   tw.ready(); tw.expand(); applyTheme(); tw.onEvent?.('themeChanged', applyTheme);
   try { tw.disableVerticalSwipes?.(); } catch {}
-}
+} else applyTheme();
 const user = tw?.initDataUnsafe?.user;
 if (user) document.getElementById('hello').textContent = 'Привет, ' + user.first_name + '!';
 if (!initData) document.getElementById('voteHint').textContent = 'Открой приложение из бота @Quanty101bot, чтобы проголосовать. Здесь видны только результаты.';
 const H = { 'x-telegram-init-data': initData };
 const hap = t => { try { tw?.HapticFeedback?.[t === 'sel' ? 'selectionChanged' : 'notificationOccurred'](t === 'sel' ? undefined : t); } catch {} };
-let isOwner = false, lastPoll = null, cur = 'vote';
+let isOwner = false, lastPoll = null, cur = 'vote', gallery = null;
 
 const CS = tw?.CloudStorage && ver('6.9') ? tw.CloudStorage : null;
+function syncChrome() {
+  try {
+    if (!(ver('6.1') && tw?.BackButton)) return;
+    const viewer = !!(gallery && gallery.isOpen());
+    if (viewer || cur !== 'vote') tw.BackButton.show(); else tw.BackButton.hide();
+  } catch {}
+}
 function show(tab) {
+  if (gallery && gallery.isOpen()) gallery.close();
   cur = tab;
   try { CS?.setItem('tab', tab); } catch {}
-  try { if (ver('6.1') && tw.BackButton) tab === 'vote' ? tw.BackButton.hide() : tw.BackButton.show(); } catch {}
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + tab));
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  syncChrome();
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (tab === 'gallery' && gallery) gallery.show();
 }
-try { if (ver('6.1')) tw.BackButton.onClick(() => { hap('sel'); show('vote'); }); } catch {}
+try { if (ver('6.1')) tw.BackButton.onClick(() => { hap('sel'); if (gallery && gallery.isOpen()) gallery.close(); else show('vote'); }); } catch {}
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { hap('sel'); show(b.dataset.tab); });
 
 const A = (method, url, body) => fetch(url, { method, headers: { ...H, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
@@ -189,9 +228,9 @@ function setOwner(v) {
   isOwner = !!v;
   document.getElementById('ownerBadge').classList.toggle('hidden', !isOwner);
   document.querySelectorAll('#nav .owner').forEach(b => b.classList.toggle('hidden', !isOwner));
-  document.getElementById('nav').classList.toggle('hidden', !isOwner);
-  document.getElementById('app').classList.toggle('nonav', !isOwner);
-  if (!isOwner && cur !== 'vote') show('vote');
+  document.getElementById('nav').classList.remove('hidden');
+  document.getElementById('app').classList.remove('nonav');
+  if (!isOwner && cur !== 'vote' && cur !== 'gallery') show('vote');
 }
 async function load() {
   try {
@@ -297,10 +336,32 @@ document.getElementById('linkBtn').onclick = async () => {
 loadProfile(); loadTop(); setInterval(() => { loadTop(); loadProfile(); }, 60000);
 loadStats(); loadSub(); setInterval(loadStats, 60000);
 setupButtons();
-CS?.getItem('tab', (err, v) => { if (!err && v && v !== 'vote') { const t = document.querySelector('#nav button[data-tab="' + v + '"]'); window.__wantTab = v; } });
+const qTab = new URLSearchParams(location.search).get('tab');
+if (qTab) window.__wantTab = qTab;
+CS?.getItem('tab', (err, v) => { if (!err && v && v !== 'vote' && !qTab) window.__wantTab = v; });
+const pageParams = new URLSearchParams(location.search);
+if (pageParams.get('mock') === '1' && window.Gallery) Gallery.installMock(window);
+if (window.Gallery) gallery = Gallery.mount({
+  initData: () => initData || (pageParams.get('mock') === '1' ? 'mock' : ''),
+  tg: () => tw,
+  versionAtLeast: ver,
+  startParam: () => { const art = pageParams.get('art'); if (art) return 'art_' + art; return tw?.initDataUnsafe?.start_param || ''; },
+  showTab: t => show(t),
+  onChrome: syncChrome,
+});
 let firstLoad = true;
 const _load = load;
-load = async function () { await _load(); if (firstLoad) { firstLoad = false; if (window.__wantTab && isOwner) show(window.__wantTab); hideSplash(); } };
+load = async function () {
+  await _load();
+  if (firstLoad) {
+    firstLoad = false;
+    const want = window.__wantTab;
+    const known = want && document.querySelector('#nav button[data-tab="' + want + '"]');
+    const allowed = known && !known.classList.contains('hidden') && (want === 'gallery' || want === 'vote' || isOwner);
+    if (allowed && want !== cur) show(want);
+    hideSplash();
+  }
+};
 load(); setInterval(load, 20000);
 </script>
 </body></html>
