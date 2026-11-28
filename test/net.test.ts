@@ -80,6 +80,13 @@ test('production start command is node itself', async () => {
   assert.match(railway, /node --disable-warning=ExperimentalWarning src\/server\.ts/);
 });
 
+test('railway.json: SIGTERM→SIGKILL window (deploy.drainingSeconds) covers the in-process drain', async () => {
+  const railway = JSON.parse(await readFile(new URL('../railway.json', import.meta.url), 'utf8'));
+  assert.strictEqual(railway.deploy.drainingSeconds, 20);
+  const drainMs = 12_000; // SHUTDOWN_DRAIN_MS default in server.ts
+  assert.ok(drainMs + 1_000 < railway.deploy.drainingSeconds * 1000);
+});
+
 test('safeConnectError: only "connection never opened" codes; timeoutError: ETIMEDOUT and attempt timeouts', () => {
   const withCause = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(code), { code }) });
   for (const c of ['ECONNREFUSED', 'ENETUNREACH', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']) {
