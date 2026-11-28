@@ -168,6 +168,137 @@ function mountSchedule(root, getHeaders) {
   return { reload: function () { if (typeof QI !== 'undefined') QI.apply(root); return load(); } };
 }
 
+/* ---------- Plain-art approval queue, calendar and publish stats (admin) ---------- */
+function mountPublishing(parts, getHeaders) {
+  const H = () => getHeaders();
+  const urls = [];
+  parts.inbox.innerHTML = `
+    <p class="lead">Картинка без подписи. «Одобрить» публикует её тем же путём, что и POST /api/publish-art: сначала Telegram, затем тот же файл в Discord.</p>
+    <div class="form"><input type="file" id="pubFile" accept="image/jpeg,image/png,image/webp" multiple></div>
+    <div class="form"><input id="pubNote" placeholder="Заметка для себя (в канал не уходит)" maxlength="200"><button id="pubAdd">${px('plus')} Загрузить</button></div>
+    <div id="pubPending"></div>
+    <h3>Не вышло</h3><div id="pubFailed"></div>`;
+  parts.calendar.innerHTML = `
+    <p class="lead" id="pubCalInfo">Время — Екатеринбург, UTC+5. Очередь хранится в базе и дожидается своего часа после перезапуска.</p>
+    <div id="pubCal"></div>`;
+  parts.stats.innerHTML = `
+    <div class="form"><button id="pubLive" class="ghost">${px('stats')} Обновить реакции</button></div>
+    <div id="pubStat"></div><div id="pubErr"></div><h3>Опубликованные</h3><div id="pubRecent"></div>`;
+  const $ = id => parts.inbox.querySelector('#' + id) || parts.calendar.querySelector('#' + id) || parts.stats.querySelector('#' + id);
+  async function api(method, url, body, asForm) {
+    const r = await fetch(url, { method, headers: asForm ? H() : { ...H(), 'content-type': 'application/json' }, body: asForm ? body : body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status, body: j });
+    return j;
+  }
+  function revoke() { while (urls.length) URL.revokeObjectURL(urls.pop()); }
+  async function fillImages(root) {
+    await Promise.all([...root.querySelectorAll('img[data-art]')].map(async img => {
+      const r = await fetch('/api/admin/inbox/' + img.dataset.art + '/image', { headers: H() });
+      if (!r.ok) return;
+      const u = URL.createObjectURL(await r.blob());
+      urls.push(u); img.src = u;
+    }));
+  }
+  function card(r, mode) {
+    const img = r.hasImage ? `<img data-art="${r.id}" alt="">` : '';
+    const err = r.error ? `<div class="pub-note">${px('warn')} ${esc(r.error)}</div>` : '';
+    const force = r.error && /force=1/.test(r.error) ? `<button class="ghost small" data-pub="force" data-id="${r.id}">Опубликовать повторно</button>` : '';
+    if (mode === 'cal') {
+      return `<div class="cal-item"><div class="admin-row">${img ? `<img class="cal-thumb" data-art="${r.id}" alt="">` : ''}<span>#${r.id} · ${esc(r.when)}${r.note ? `<br><small class="muted">${esc(r.note)}</small>` : ''}${err}</span></div>
+        <div class="form"><input type="datetime-local" data-move="${r.id}" aria-label="Новое время"><button class="small" data-pub="schedule" data-id="${r.id}">Перенести</button><button class="danger small" data-pub="cancel" data-id="${r.id}">Снять</button></div></div>`;
+    }
+    const when = `<div class="form"><input type="datetime-local" data-move="${r.id}" aria-label="Когда опубликовать"><button class="ghost small" data-pub="schedule" data-id="${r.id}">${px('calendar')} В календарь</button></div>`;
+    return `<div class="art">${img}<div class="pub-note">#${r.id}${r.note ? ' · ' + esc(r.note) : ''}${r.status === 'publishing' ? ' · публикуется' : ''}</div>${err}
+      <div class="acts"><button class="small" data-pub="approve" data-id="${r.id}">${px('check')} Одобрить</button><button class="danger small" data-pub="reject" data-id="${r.id}">${px('cross')} Отклонить</button>${force}</div>${when}</div>`;
+  }
+  async function load(live) {
+    revoke();
+    try {
+      const q = await api('GET', '/api/admin/inbox');
+      $('pubPending').innerHTML = q.pending.length ? `<div class="art-grid">${q.pending.map(r => card(r, 'queue')).join('')}</div>` : '<p class="muted">Очередь пуста.</p>';
+      $('pubFailed').innerHTML = q.failed.length ? `<div class="art-grid">${q.failed.map(r => card(r, 'queue')).join('')}</div>` : '<p class="muted">Ошибок нет.</p>';
+      $('pubCalInfo').textContent = `Время — ${q.tz} (UTC+5). В календаре: ${q.scheduled.length}. Состояние в базе, перезапуск его не стирает.`;
+      const byDay = new Map();
+      for (const r of q.scheduled) {
+        const day = (r.when || '').split(' ')[0] || 'без даты';
+        if (!byDay.has(day)) byDay.set(day, []);
+        byDay.get(day).push(r);
+      }
+      $('pubCal').innerHTML = q.scheduled.length ? [...byDay.entries()].map(([day, rows]) => `<h3>${esc(day)}</h3>${rows.map(r => card(r, 'cal')).join('')}`).join('') : '<p class="muted">Ничего не запланировано.</p>';
+      await fillImages(parts.inbox); await fillImages(parts.calendar);
+    } catch (e) { $('pubPending').textContent = e.message; }
+    try {
+      const s = await api('GET', '/api/admin/publish-stats?days=7' + (live ? '&live=1' : ''));
+      const max = Math.max(1, ...s.days.map(d => d.telegram));
+      $('pubStat').innerHTML = `
+        <div class="stats">
+          <div class="stat"><b>${s.channels.telegram}</b><small>Telegram</small></div>
+          <div class="stat"><b>${s.channels.discord.sent}</b><small>Discord</small></div>
+          <div class="stat"><b>${s.errorCount}</b><small>ошибок</small></div>
+          <div class="stat"><b>${s.withX}</b><small>ссылок на X</small></div>
+        </div>
+        <div class="chart">${s.days.map((d, i) => `<div class="col" title="Discord ${d.discordSent}"><b>${d.telegram || ''}</b><i style="height:${Math.round(d.telegram / max * 78)}px;animation-delay:${i * 40}ms"></i><span>${esc(d.label)}</span></div>`).join('')}</div>
+        <p class="pub-note">${s.notes.map(esc).join('<br>')}</p>
+        <p class="pub-note">Discord: отправлено ${s.channels.discord.sent}, пропущено ${s.channels.discord.skipped}, с ошибкой ${s.channels.discord.failed}.</p>`;
+      $('pubErr').innerHTML = s.errors.length ? '<h3>Ошибки публикации</h3>' + s.errors.slice(0, 12).map(e => `<div class="admin-row"><span>${esc(e.when)} · ${esc(e.stage)}${e.artId ? ' · #' + e.artId : ''}<br><small class="muted">${esc(e.error)}</small></span></div>`).join('') : '';
+      $('pubRecent').innerHTML = s.recent.length ? s.recent.map(a => `<div class="admin-row"><span>#${a.id} · ${esc(a.when)} · ${esc(a.discord || '—')}${a.tgUrl ? `<br><a href="${esc(a.tgUrl)}" target="_blank" rel="noopener">Telegram</a>` : ''}
+        <br><small class="muted">просмотры ${a.views == null ? '—' : a.views} · реакции TG ${a.reactions.telegram == null ? '—' : a.reactions.telegram} · Discord ${a.reactions.discord == null ? '—' : a.reactions.discord}</small>
+        <div class="xrow"><input data-x="${a.id}" value="${esc(a.xUrl)}" placeholder="https://x.com/имя/status/123"><button class="small" data-pub="x" data-id="${a.id}">Сохранить</button></div></span></div>`).join('') : '<p class="muted">Публикаций пока нет.</p>';
+    } catch (e) { $('pubStat').textContent = e.message; }
+  }
+  async function act(name, id, body) {
+    if (name === 'approve' || name === 'force') {
+      if (!confirm(name === 'force' ? 'Опубликовать этот арт повторно?' : 'Опубликовать арт в Telegram и Discord?')) return;
+      await api('POST', '/api/admin/inbox/' + id + '/approve' + (name === 'force' ? '?force=1' : ''));
+      toast(name === 'force' ? 'Опубликовано повторно' : 'Опубликовано');
+    } else if (name === 'reject') {
+      if (!confirm('Отклонить арт?')) return;
+      await api('POST', '/api/admin/inbox/' + id + '/reject');
+      toast('Отклонено');
+    } else if (name === 'cancel') {
+      await api('POST', '/api/admin/inbox/' + id + '/cancel');
+      toast('Снято с календаря');
+    } else if (name === 'schedule') {
+      const input = document.querySelector(`[data-move="${id}"]`);
+      if (!input || !input.value) return toast('Выбери дату и время');
+      await api('POST', '/api/admin/inbox/' + id + '/schedule', { when: input.value });
+      toast('В календаре');
+    } else if (name === 'x') {
+      const input = document.querySelector(`[data-x="${id}"]`);
+      await api('POST', '/api/publish-art/' + id + '/x-url', { url: input ? input.value : '' });
+      toast('Ссылка сохранена');
+    }
+    await load(false);
+  }
+  $('pubAdd').onclick = async () => {
+    const input = $('pubFile');
+    const files = [...(input.files || [])];
+    if (!files.length) return toast('Выбери картинку');
+    const fd = new FormData();
+    for (const f of files) fd.append('image', f);
+    const note = $('pubNote').value.trim();
+    if (note) fd.append('note', note);
+    try {
+      const j = await api('POST', '/api/admin/inbox', fd, true);
+      toast('Загружено: ' + j.added.length);
+      input.value = ''; $('pubNote').value = '';
+      if (j.errors && j.errors.length) toast(j.errors[0].error);
+    } catch (e) { toast(e.message); }
+    load(false);
+  };
+  $('pubLive').onclick = () => load(true).then(() => toast('Реакции обновлены'), e => toast(e.message));
+  for (const root of [parts.inbox, parts.calendar, parts.stats]) {
+    root.addEventListener('click', e => {
+      const b = e.target.closest('[data-pub]');
+      if (!b || !root.contains(b)) return;
+      act(b.dataset.pub, b.dataset.id).catch(err => toast(err.message));
+    });
+  }
+  load(false);
+  return { reload: () => load(false) };
+}
+
 
 /* ---------- Weekly stats ---------- */
 function renderStats(el, s) {

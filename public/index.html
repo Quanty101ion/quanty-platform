@@ -35,6 +35,9 @@
     <section class="card admin hidden"><h2><i data-px="megaphone"></i> Канал</h2><p class="lead" id="chInfo">…</p>
       <div class="form"><button id="chVote"><i data-px="vote"></i> Опубликовать голосование</button><button id="chPin" class="ghost"><i data-px="pin"></i> Закрепить «Открыть Quanty»</button></div></section>
     <section class="card admin hidden"><h2><i data-px="calendar"></i> Очередь публикаций</h2><div id="sched"></div></section>
+    <section class="card admin hidden"><h2><i data-px="send"></i> Очередь на одобрение</h2><div id="pub"></div></section>
+    <section class="card admin hidden"><h2><i data-px="calendar"></i> Календарь артов</h2><div id="pubcal"></div></section>
+    <section class="card admin hidden"><h2><i data-px="stats"></i> Статистика публикаций</h2><div id="pubstats"></div></section>
     <section class="card admin hidden"><h2><i data-px="tasks"></i> Задачи</h2>
       <div class="form"><input id="taskTitle" placeholder="Новая задача"><button id="addTask">Добавить</button></div>
       <div id="tasks"></div>
@@ -93,6 +96,7 @@ async function load() {
     if (s.error || t.error) return;
     loadChannel(); loadIdeas();
     if (!window.__sc) window.__sc = mountSchedule(document.getElementById('sched'), auth); else window.__sc.reload();
+    if (!window.__pub) window.__pub = mountPublishing({ inbox: document.getElementById('pub'), calendar: document.getElementById('pubcal'), stats: document.getElementById('pubstats') }, auth); else window.__pub.reload();
     renderStatus(document.getElementById('status'), s);
     renderTasks(document.getElementById('tasks'), t.tasks, { manage: true });
   }

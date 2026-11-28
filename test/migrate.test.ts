@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+process.env.DATA_DIR = '/tmp/quanty-test-migrate-' + process.pid;
+mkdirSync(process.env.DATA_DIR, { recursive: true });
+
+const raw = new DatabaseSync(join(process.env.DATA_DIR, 'quanty.db'));
+raw.exec(`CREATE TABLE published_arts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  sha TEXT NOT NULL,
+  tg_message_id INTEGER,
+  tg_url TEXT NOT NULL DEFAULT '',
+  discord TEXT NOT NULL DEFAULT '',
+  discord_error TEXT NOT NULL DEFAULT ''
+)`);
+raw.prepare(`INSERT INTO published_arts (ts, sha, tg_message_id, tg_url, discord, discord_error) VALUES (1700000000000, 'abc', 42, 'https://t.me/c/1/42', 'sent', '')`).run();
+raw.close();
+
+const { migrate } = await import('../src/migrate.ts');
+const { db } = await import('../src/db.ts');
+await import('../src/publish.ts');
+
+const cols = () => (db.prepare('PRAGMA table_info(published_arts)').all() as { name: string }[]).map(c => c.name);
+
+test('migration adds publishing columns and keeps existing rows', () => {
+  for (const name of ['x_url', 'discord_message_id', 'tg_views', 'tg_reactions', 'discord_reactions', 'stats_at', 'source']) {
+    assert.ok(cols().includes(name), name);
+  }
+  const row = db.prepare('SELECT ts, sha, tg_message_id, tg_url, discord, x_url, source, tg_views FROM published_arts').get() as any;
+  assert.strictEqual(row.sha, 'abc');
+  assert.strictEqual(row.tg_message_id, 42);
+  assert.strictEqual(row.tg_url, 'https://t.me/c/1/42');
+  assert.strictEqual(row.discord, 'sent');
+  assert.strictEqual(row.x_url, '');
+  assert.strictEqual(row.source, 'api');
+  assert.strictEqual(row.tg_views, null);
+  assert.strictEqual((db.prepare('SELECT COUNT(*) c FROM published_arts').get() as any).c, 1);
+  assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'art_inbox'`).get());
+  assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'publish_errors'`).get());
+});
+
+test('migrations are recorded once and a second run does not change data', () => {
+  migrate();
+  migrate();
+  const versions = (db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all() as any[]).map(r => r.version);
+  assert.deepStrictEqual(versions, [1, 2]);
+  assert.strictEqual((db.prepare('SELECT COUNT(*) c FROM published_arts').get() as any).c, 1);
+  assert.strictEqual((db.prepare('SELECT sha FROM published_arts').get() as any).sha, 'abc');
+});
