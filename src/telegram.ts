@@ -58,7 +58,7 @@ export function verifyInitData(initData: string, maxAgeSec = 86400): { id: numbe
     if (!valid) return null;
     const authDate = Number(params.get('auth_date') || 0);
     const now = Date.now() / 1000;
-    if (!Number.isFinite(authDate) || authDate <= 0 || authDate > now + 60 || now - authDate > maxAgeSec) return null;
+    if (!Number.isFinite(authDate) || authDate <= 0 || authDate > now + 30 || now - authDate > maxAgeSec) return null;
     const u = JSON.parse(params.get('user') || 'null');
     const id = typeof u?.id === 'number' ? u.id : typeof u?.id === 'string' && /^\d+$/.test(u.id) ? Number(u.id) : NaN;
     if (!Number.isSafeInteger(id) || id <= 0) return null;

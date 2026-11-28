@@ -31,6 +31,7 @@
 | `DISCORD_GUILD_ID` | необязательно: сервер для ролей (по умолчанию первый сервер бота) |
 | `PUBLIC_URL` | необязательно; по умолчанию `https://$RAILWAY_PUBLIC_DOMAIN` |
 | `DATA_DIR` | папка БД, по умолчанию `/data` в Docker |
+| `GALLERY_ART_OF_DAY_POST` | необязательно: `1` / `true` / `yes` — один раз в сутки постить арт дня в привязанный канал. Пусто — не постить |
 | `VOTE_MIN_ACCOUNT_AGE_HOURS` | необязательно, по умолчанию `0` (проверка выключена). Сколько часов аккаунту, чтобы голосовать в опросах, за идеи и в конкурсах. Discord — по snowflake, Telegram — с первого визита |
 | `POLL_MEMBERS_ONLY` | необязательно, по умолчанию `1`: у `sendPoll` в канал ставится `members_only`, если Bot API его принимает |
 | `BACKUP_ENABLED` | ежедневный снимок SQLite. По умолчанию включён; `0` выключает только расписание, ручной запуск остаётся |
@@ -88,6 +89,7 @@
 Алерт в Telegram владельцу уходит при сбое публикации арта, обрыве Discord, ошибке `setWebhook`, неудачном бэкапе и если процесс поднялся без чистого завершения (падение или SIGKILL). Одинаковый текст молчит `MONITOR_ALERT_COOLDOWN_SEC`, а всего за час не больше `MONITOR_ALERT_MAX_PER_HOUR`. Книга алертов лежит в базе, поэтому цикл перезапусков не шлёт сообщение на каждый старт. `SIGTERM` и `SIGINT` обрабатывает общий drain из `server.ts`: хуки `onShutdown` останавливают таймер бэкапа и heartbeat и помечают выход чистым до закрытия базы. Необработанное исключение и необработанный отказ промиса (`unhandledRejection`) считаются падением, как в Node по умолчанию: алерт, тот же drain, `exit 1`, чтобы Railway перезапустил сервис (`ON_FAILURE`); такой выход не помечается чистым. Тексты логов, событий, метрик и алертов проходят через `redact` (значения секретов из env и всё, похожее на токен бота). Ошибки очереди постов по-прежнему приходят отдельным сообщением от планировщика и в метрики попадают без второго алерта.
 
 - Сообщество (см. [docs/community.md](docs/community.md)): `GET /api/top?period=week|all` (публично, без id), `GET /api/profile`, `POST /api/link-code`, `POST /api/xp-optout` `{off}` — по initData
+- Галерея (см. [docs/gallery-api.md](docs/gallery-api.md)): `GET /api/gallery`, `GET /api/gallery/tags`, `GET /api/gallery/art-of-day`, `GET /api/gallery/:id`, `POST`/`DELETE /api/gallery/:id/like`, `POST /api/gallery/:id/share`
 - Опросы, идеи и конкурсы (см. [docs/votes.md](docs/votes.md)): `GET /api/polls`, `GET /api/polls/:id`, `POST /api/polls/:id/vote` `{optionIds}`, `POST /api/polls/:id/options` `{title}`, `GET /api/ideas`, `POST /api/ideas/:id/vote`, `GET /api/contests`, `GET /api/contests/:id`, `POST /api/contests/:id/entries` `{title,body}`, `POST /api/contests/:id/vote` `{entryId}`. Голос — из Mini App (initData). Админ: `POST /api/admin/polls`, `POST /api/admin/polls/:id/close`, `POST /api/admin/polls/:id/channel` (sendPoll), `POST /api/admin/ideas/:id/close`, `POST /api/admin/contests`, `POST /api/admin/contests/:id/phase` `{phase}`, `POST /api/admin/contests/:id/jury` `{userKey,on}`, `POST /api/admin/contests/:id/entries/:eid/reject`
 
 ## Публикация артов
