@@ -101,3 +101,11 @@ test('safeConnectError: only "connection never opened" codes; timeoutError: ETIM
   assert.strictEqual(net.safeConnectError(withCause('ECONNRESET')), false);
   assert.strictEqual(net.timeoutError(withCause('ECONNRESET')), false);
 });
+
+test('clientIp: X-Real-IP (Railway edge), never the last X-Forwarded-For hop; socket peer as fallback', () => {
+  assert.strictEqual(net.clientIp({ 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '1.2.3.4, 100.64.0.2' } as any, '100.64.0.2'), '203.0.113.7');
+  assert.strictEqual(net.clientIp({ 'x-real-ip': ' 2001:db8::1 ' }, '10.0.0.1'), '2001:db8::1');
+  assert.strictEqual(net.clientIp({ 'x-forwarded-for': '1.2.3.4, 100.64.0.2' } as any, '100.64.0.2'), '100.64.0.2');
+  assert.strictEqual(net.clientIp({ 'x-real-ip': 'not-an-ip' }, '127.0.0.1'), '127.0.0.1');
+  assert.strictEqual(net.clientIp({}, undefined), 'unknown');
+});

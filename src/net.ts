@@ -217,11 +217,16 @@ export async function readLimited(stream: AsyncIterable<Uint8Array>, limit: numb
   return Buffer.concat(chunks);
 }
 
-export function clientIp(headers: { 'x-forwarded-for'?: string | string[] }, peer: string | undefined): string {
-  const raw = headers['x-forwarded-for'];
-  const header = Array.isArray(raw) ? raw.join(',') : raw || '';
-  const parts = header.split(',').map(s => s.trim()).filter(Boolean);
-  return parts[parts.length - 1] || peer || 'unknown';
+/**
+ * Client IP for rate limiting. Railway's edge sets X-Real-IP to the connecting client and
+ * overwrites any value the client sent; the last X-Forwarded-For hop is Railway's own proxy,
+ * so XFF is not used. Without a valid X-Real-IP (local runs) the socket peer is used.
+ */
+export function clientIp(headers: { 'x-real-ip'?: string | string[] }, peer: string | undefined): string {
+  const raw = headers['x-real-ip'];
+  const v = (Array.isArray(raw) ? raw[0] : raw || '').trim().replace(/^\[|\]$/g, '');
+  if (v && isIP(v)) return v;
+  return peer || 'unknown';
 }
 
 export function secretEquals(given: string, expected: string | undefined | null): boolean {
