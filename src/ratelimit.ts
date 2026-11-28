@@ -2,8 +2,10 @@
  * In-memory anti-spam. Fixed windows, no timers: expired buckets are overwritten on the next hit.
  * Bot commands: burst, per user / per chat each minute, duplicate drop, cooldown on the "too fast" notice.
  * HTTP: separate burst and per-IP / per verified user. All knobs are RATE_LIMIT_*.
+ * The owner (OWNER_TELEGRAM_ID / OWNER_DISCORD_ID) is never counted.
  */
 import { readEnvInt } from './net.ts';
+import { isDiscordOwner, isTelegramOwner } from './auth.ts';
 
 type Bucket = { start: number; count: number };
 const buckets = new Map<string, Bucket>();
@@ -20,6 +22,7 @@ function cfg() {
     userPerMin: readEnvInt('RATE_LIMIT_USER_PER_MIN', 30, 1, 100_000),
     chatPerMin: readEnvInt('RATE_LIMIT_CHAT_PER_MIN', 300, 1, 100_000),
     ipPerMin: readEnvInt('RATE_LIMIT_IP_PER_MIN', 180, 1, 100_000),
+    httpUserPerMin: readEnvInt('RATE_LIMIT_HTTP_USER_PER_MIN', 120, 1, 100_000),
     httpBurst: readEnvInt('RATE_LIMIT_HTTP_BURST_MAX', 40, 1, 10_000),
     dupWindowMs: readEnvInt('RATE_LIMIT_DUP_WINDOW_MS', 3000, 0, 3_600_000),
     noticeCooldownMs: readEnvInt('RATE_LIMIT_NOTICE_COOLDOWN_MS', 20_000, 0, 3_600_000),
@@ -74,7 +77,21 @@ export function duplicateUpdate(id: unknown, now = Date.now()): boolean {
   return false;
 }
 
+/** Owner ids from env; platform is 'tg' or 'dc', userKey is 'tg:<id>' / 'dc:<id>'. */
+export function isOwnerSubject(platform: string, userId: string | number): boolean {
+  if (platform === 'tg') return isTelegramOwner(userId);
+  if (platform === 'dc') return isDiscordOwner(userId);
+  return false;
+}
+function isOwnerKey(userKey: string | null): boolean {
+  if (!userKey) return false;
+  const i = userKey.indexOf(':');
+  return i > 0 && isOwnerSubject(userKey.slice(0, i), userKey.slice(i + 1));
+}
+
 export function checkHttp(ip: string, userKey: string | null, now = Date.now()): LimitDecision {
+  // Verified owner (initData HMAC already checked by the caller): not counted at all, also not against the IP.
+  if (isOwnerKey(userKey)) return { ok: true };
   const c = cfg();
   const checks = [
     hit(`http:burst:ip:${ip}`, c.httpBurst, c.burstWindowMs, now),
@@ -82,7 +99,7 @@ export function checkHttp(ip: string, userKey: string | null, now = Date.now()):
   ];
   if (userKey) {
     checks.push(hit(`http:burst:user:${userKey}`, c.httpBurst, c.burstWindowMs, now));
-    checks.push(hit(`http:min:user:${userKey}`, c.userPerMin, 60_000, now));
+    checks.push(hit(`http:min:user:${userKey}`, c.httpUserPerMin, 60_000, now));
   }
   const failed = checks.find(x => !x.ok);
   if (!failed) return { ok: true };
@@ -92,7 +109,9 @@ export function checkHttp(ip: string, userKey: string | null, now = Date.now()):
 export function checkBot(platform: string, userId: string, chatId: string, fingerprint: string, now = Date.now()): LimitDecision {
   const c = cfg();
   const fp = fingerprint.slice(0, 200);
+  // Duplicate drop still applies to the owner (a double tap must not run a command twice); counters do not.
   if (fp && isDup(`${platform}:${userId}:${chatId}:${fp}`, c.dupWindowMs, now)) return { ok: false, notify: false, retryAfterSec: 1 };
+  if (isOwnerSubject(platform, userId)) return { ok: true };
   const user = `${platform}:${userId}`;
   const checks = [
     hit(`bot:burst:${user}`, c.burstMax, c.burstWindowMs, now),

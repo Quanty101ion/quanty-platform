@@ -75,3 +75,45 @@ test('update ids are ignored only inside the ttl', () => {
   assert.strictEqual(rl.duplicateUpdate('tg:5', T + 60_000), false);
   assert.strictEqual(rl.duplicateUpdate(undefined, T), false);
 });
+
+test('owner (OWNER_TELEGRAM_ID / OWNER_DISCORD_ID) is not counted by bot or HTTP limits', () => {
+  rl.resetLimits();
+  process.env.OWNER_TELEGRAM_ID = '777';
+  process.env.OWNER_DISCORD_ID = '888';
+  try {
+    for (let i = 0; i < 50; i++) {
+      assert.strictEqual(rl.checkBot('tg', '777', 'c', `/cmd${i}`, T).ok, true);
+      assert.strictEqual(rl.checkBot('dc', '888', 'g', `/cmd${i}`, T).ok, true);
+      assert.strictEqual(rl.checkHttp('9.9.9.9', 'tg:777', T).ok, true);
+    }
+    // a double tap is still dropped for the owner
+    assert.strictEqual(rl.checkBot('tg', '777', 'c', '/same', T).ok, true);
+    assert.strictEqual(rl.checkBot('tg', '777', 'c', '/same', T + 1).ok, false);
+    // owner traffic did not use up the shared IP/chat buckets
+    assert.strictEqual(rl.checkHttp('9.9.9.9', null, T).ok, true);
+    assert.strictEqual(rl.checkBot('tg', '5', 'c', '/x', T).ok, true);
+    // same ids on the other platform are ordinary users
+    let blocked = false;
+    for (let i = 0; i < 10; i++) if (!rl.checkBot('dc', '777', 'g2', `/y${i}`, T).ok) blocked = true;
+    assert.strictEqual(blocked, true);
+    assert.strictEqual(rl.isOwnerSubject('tg', '888'), false);
+  } finally {
+    delete process.env.OWNER_TELEGRAM_ID;
+    delete process.env.OWNER_DISCORD_ID;
+  }
+});
+
+test('HTTP per-user limit is RATE_LIMIT_HTTP_USER_PER_MIN (default 120), separate from bot RATE_LIMIT_USER_PER_MIN', () => {
+  rl.resetLimits();
+  const prevIp = process.env.RATE_LIMIT_IP_PER_MIN, prevBurst = process.env.RATE_LIMIT_HTTP_BURST_MAX;
+  process.env.RATE_LIMIT_IP_PER_MIN = '100000';
+  process.env.RATE_LIMIT_HTTP_BURST_MAX = '10000';
+  try {
+    let okCount = 0;
+    for (let i = 0; i < 130; i++) if (rl.checkHttp(`10.0.0.${i % 200}`, 'tg:42', T).ok) okCount++;
+    assert.strictEqual(okCount, 120);
+  } finally {
+    process.env.RATE_LIMIT_IP_PER_MIN = prevIp;
+    process.env.RATE_LIMIT_HTTP_BURST_MAX = prevBurst;
+  }
+});
