@@ -5,15 +5,16 @@
 <title>Кванти — Mini App</title>
 <link rel="icon" href="/static/blackhole-sm.jpg">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/static/icons.js"></script>
 <script src="/static/sound.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
 <div class="splash" id="splash" aria-hidden="true"><div class="core">
-  <div class="head"><div class="ava"><img src="/static/blackhole.jpg" alt=""></div><div><div class="word">Кванти</div><div class="sptag">quantum art ✦ v1</div></div></div>
+  <div class="head"><div class="ava"><img src="/static/blackhole.jpg" alt=""></div><div><div class="word">Кванти</div><div class="sptag">quantum art · v1</div></div></div>
   <div class="pct"><span id="spPct">0</span><small>%</small></div>
   <div class="bar"><i id="spBar"></i></div>
   <div class="log" id="spLog"></div>
-  <div class="sndrow"><button class="snd" id="spSnd" aria-label="Звук" type="button">🔊</button><small id="spHint">коснись — включить звук 8-bit</small></div>
+  <div class="sndrow"><button class="snd" id="spSnd" aria-label="Звук" type="button"></button><small id="spHint">коснись — включить звук 8-bit</small></div>
 </div></div>
 <script>(function(){
 if(/[?&]nosplash/.test(location.search)){document.getElementById('splash').remove();return;}
@@ -45,42 +46,42 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   <header class="top">
     <div class="avatar"><img src="/static/blackhole.jpg" alt="Кванти"></div>
     <div class="grow"><h1>Кванти</h1><small id="hello">Mini App</small></div>
-    <button class="snd" id="sndBtn" aria-label="Звук" type="button">🔊</button>
-    <span class="badge hidden" id="ownerBadge">👑 владелец</span>
+    <button class="snd" id="sndBtn" aria-label="Звук" type="button"></button>
+    <span class="badge hidden" id="ownerBadge"><i data-px="crown"></i> владелец</span>
   </header>
 
   <section class="tab active" id="tab-vote">
     <div class="card hero">
-      <h2>🗳 Следующий арт Кванти</h2>
+      <h2><i data-px="vote"></i> Следующий арт Кванти</h2>
       <p class="lead" id="voteHint">Выбери вариант, один голос на человека. Передумал — просто нажми на другой.</p>
       <span class="pill" id="totalPill">Всего голосов: —</span>
     </div>
     <div class="card"><div class="poll" id="poll"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><p class="err" id="voteErr"></p></div>
-    <div class="card"><h2>📊 Неделя в цифрах</h2><div id="stats"><div class="skel"></div></div></div>
-    <div class="card idea"><h2>💡 Предложить идею арта</h2>
+    <div class="card"><h2><i data-px="stats"></i> Неделя в цифрах</h2><div id="stats"><div class="skel"></div></div></div>
+    <div class="card idea"><h2><i data-px="idea"></i> Предложить идею арта</h2>
       <p class="lead">Придумал, каким должен быть следующий арт? Напиши — владелец увидит.</p>
       <textarea id="ideaText" maxlength="200" placeholder="Например: Кванти в космосе"></textarea>
       <div class="cnt"><span id="ideaCnt">0</span>/200</div>
       <div class="form"><button id="ideaSend">Отправить идею</button></div>
     </div>
-    <div class="card"><div class="switch"><div><h2>🔔 Уведомления</h2><p class="lead" style="margin:4px 0 0">О новых артах и голосованиях</p></div><div class="tg" id="subTg" role="switch" aria-checked="false" tabindex="0"></div></div></div>
+    <div class="card"><div class="switch"><div><h2><i data-px="bell"></i> Уведомления</h2><p class="lead" style="margin:4px 0 0">О новых артах и голосованиях</p></div><div class="tg" id="subTg" role="switch" aria-checked="false" tabindex="0"></div></div></div>
   </section>
 
-  <section class="tab" id="tab-status"><div class="card"><h2>💻 Ноутбук</h2><div id="status" style="margin-top:10px"></div></div></section>
-  <section class="tab" id="tab-tasks"><div class="card"><h2>📋 Задачи</h2><div id="tasks" style="margin-top:6px"></div></div></section>
+  <section class="tab" id="tab-status"><div class="card"><h2><i data-px="laptop"></i> Ноутбук</h2><div id="status" style="margin-top:10px"></div></div></section>
+  <section class="tab" id="tab-tasks"><div class="card"><h2><i data-px="tasks"></i> Задачи</h2><div id="tasks" style="margin-top:6px"></div></div></section>
   <section class="tab" id="tab-admin">
-    <div class="card"><h2>⚙️ Голосование</h2>
+    <div class="card"><h2><i data-px="gear"></i> Голосование</h2>
       <div class="form"><input id="optTitle" placeholder="Новый вариант" maxlength="120"><input id="optDesc" placeholder="Описание (необязательно)" maxlength="300"><button id="addOpt">Добавить</button></div>
       <div id="optList"></div>
       <div style="margin-top:12px"><button class="danger small" id="resetVotes">Сбросить все голоса</button></div>
     </div>
-    <div class="card"><h2>💡 Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
-    <div class="card"><h2>📣 Канал</h2>
+    <div class="card"><h2><i data-px="idea"></i> Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
+    <div class="card"><h2><i data-px="megaphone"></i> Канал</h2>
       <p class="lead" id="chInfo">Загрузка…</p>
-      <div class="form"><button id="chVote">🗳 Опубликовать голосование</button><button id="chPin" class="ghost">📌 Закрепить «Открыть Quanty»</button></div>
+      <div class="form"><button id="chVote"><i data-px="vote"></i> Опубликовать голосование</button><button id="chPin" class="ghost"><i data-px="pin"></i> Закрепить «Открыть Quanty»</button></div>
     </div>
-    <div class="card"><h2>🗓 Очередь публикаций</h2><div id="sched"></div></div>
-    <div class="card"><h2>📝 Задачи</h2>
+    <div class="card"><h2><i data-px="calendar"></i> Очередь публикаций</h2><div id="sched"></div></div>
+    <div class="card"><h2><i data-px="note"></i> Задачи</h2>
       <div class="form"><input id="taskTitle" placeholder="Новая задача" maxlength="200"><button id="addTask">Добавить</button></div>
       <div id="adminTasks"></div>
     </div>
@@ -89,10 +90,10 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
 
 <!-- nav -->
 <nav class="nav hidden" id="nav"><div class="in">
-  <button data-tab="vote" class="active"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 20V10m5 10V4m5 16v-7"/></svg>Голосование</button>
-  <button data-tab="status" class="owner"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>Ноутбук</button>
-  <button data-tab="tasks" class="owner"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>Задачи</button>
-  <button data-tab="admin" class="owner"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Управление</button>
+  <button data-tab="vote" class="active"><i data-px="vote"></i>Голосование</button>
+  <button data-tab="status" class="owner"><i data-px="laptop"></i>Ноутбук</button>
+  <button data-tab="tasks" class="owner"><i data-px="tasks"></i>Задачи</button>
+  <button data-tab="admin" class="owner"><i data-px="gear"></i>Управление</button>
 </div></nav>
 
 <script src="/static/common.js"></script>
@@ -112,7 +113,7 @@ const T0 = performance.now();
 (function () {
   const S = window.QSound; const btns = [document.getElementById('spSnd'), document.getElementById('sndBtn')].filter(Boolean);
   if (!S) { btns.forEach(b => b.remove()); return; }
-  const paint = () => { btns.forEach(b => { b.textContent = S.isMuted() ? '🔇' : '🔊'; b.setAttribute('aria-pressed', S.isMuted()); }); const hint = document.getElementById('spHint'); if (hint) hint.style.visibility = S.isUnlocked() || S.isMuted() ? 'hidden' : 'visible'; };
+  const paint = () => { btns.forEach(b => { b.innerHTML = px(S.isMuted() ? 'spk_off' : 'spk_on'); b.setAttribute('aria-pressed', S.isMuted()); }); const hint = document.getElementById('spHint'); if (hint) hint.style.visibility = S.isUnlocked() || S.isMuted() ? 'hidden' : 'visible'; };
   S.onChange(paint); paint();
   btns.forEach(b => b.addEventListener('click', e => { e.stopPropagation(); S.toggle(); }));
 })();
@@ -123,7 +124,7 @@ if (tw) {
   try { tw.disableVerticalSwipes?.(); } catch {}
 }
 const user = tw?.initDataUnsafe?.user;
-if (user) document.getElementById('hello').textContent = 'Привет, ' + user.first_name + '! ✨';
+if (user) document.getElementById('hello').textContent = 'Привет, ' + user.first_name + '!';
 if (!initData) document.getElementById('voteHint').textContent = 'Открой приложение из бота @Quanty101bot, чтобы проголосовать. Здесь видны только результаты.';
 const H = { 'x-telegram-init-data': initData };
 const hap = t => { try { tw?.HapticFeedback?.[t === 'sel' ? 'selectionChanged' : 'notificationOccurred'](t === 'sel' ? undefined : t); } catch {} };
@@ -146,7 +147,7 @@ const A = (method, url, body) => fetch(url, { method, headers: { ...H, 'content-
 document.getElementById('addOpt').onclick = () => { const t = optTitle.value.trim(); if (t) A('POST', '/api/admin/options', { title: t, description: optDesc.value.trim() }); optTitle.value = optDesc.value = ''; };
 document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
 async function loadIdeas() {
-  try { const r = await fetch('/api/admin/ideas', { headers: H }).then(x => x.json()); renderIdeas(document.getElementById('ideas'), r.ideas || []); document.getElementById('subCount').textContent = '🔔 ' + (r.subscribers || 0); } catch {}
+  try { const r = await fetch('/api/admin/ideas', { headers: H }).then(x => x.json()); renderIdeas(document.getElementById('ideas'), r.ideas || []); document.getElementById('subCount').innerHTML = px('bell') + ' ' + (r.subscribers || 0); } catch {}
 }
 document.getElementById('ideas').addEventListener('click', async e => {
   const b = e.target.closest('[data-idea]'); if (!b) return; hap('sel');
@@ -215,13 +216,13 @@ async function sharePoll() {
 function setupButtons() {
   if (!tw || !initData) return;
   try {
-    tw.MainButton.setParams({ text: '📣 Позвать друзей голосовать', color: '#9333ea', text_color: '#ffffff', has_shine_effect: true, is_visible: true });
+    tw.MainButton.setParams({ text: 'Позвать друзей голосовать', color: '#9333ea', text_color: '#ffffff', has_shine_effect: true, is_visible: true });
     tw.MainButton.onClick(sharePoll);
     if (ver('7.10') && tw.SecondaryButton) {
       const fs = ver('8.0') && tw.requestFullscreen;
       const add = ver('8.0') && tw.addToHomeScreen;
       if (fs || add) {
-        tw.SecondaryButton.setParams({ text: add ? '⭐ На экран «Домой»' : '⛶ Во весь экран', position: 'top', is_visible: true });
+        tw.SecondaryButton.setParams({ text: add ? 'На экран «Домой»' : 'Во весь экран', position: 'top', is_visible: true });
         tw.SecondaryButton.onClick(() => { hap('sel'); if (add) { tw.addToHomeScreen(); } else tw.isFullscreen ? tw.exitFullscreen() : tw.requestFullscreen(); });
         tw.onEvent('homeScreenAdded', () => { toast('Ярлык добавлен ✨'); hap('success'); tw.SecondaryButton.hide(); });
         try { tw.checkHomeScreenStatus?.(st => { if (st === 'added') tw.SecondaryButton.hide(); }); } catch {}

@@ -12,15 +12,15 @@
   <header class="top">
     <div class="avatar"><img src="/static/blackhole.jpg" alt="Кванти"></div>
     <div class="grow"><h1>Дашборд Кванти</h1><small>Итоги голосования · <a href="/app">Mini App</a></small></div>
-    <button class="ghost" id="adminBtn">🔑 Админ</button>
+    <button class="ghost" id="adminBtn">Админ</button>
   </header>
   <div class="grid">
     <div>
-      <section class="card hero"><h2>🗳 Итоги голосования</h2>
+      <section class="card hero"><h2><i data-px="vote"></i> Итоги голосования</h2>
         <p class="lead">Какой арт Кванти будет следующим. Голосовать можно в Telegram-боте @Quanty101bot.</p>
         <span class="pill" id="totalPill">Всего голосов: —</span>
       </section>
-      <section class="card"><h2>📊 Неделя в цифрах</h2><div id="stats"><div class="skel"></div></div></section>
+      <section class="card"><h2><i data-px="stats"></i> Неделя в цифрах</h2><div id="stats"><div class="skel"></div></div></section>
       <section class="card"><div class="poll" id="poll"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
         <div class="admin hidden">
           <h3>Управление</h3>
@@ -30,18 +30,19 @@
         </div>
       </section>
     </div>
-    <section class="card admin hidden"><h2>💡 Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></section>
-    <section class="card admin hidden"><h2>💻 Ноутбук</h2><div id="status" style="margin-top:10px"></div></section>
-    <section class="card admin hidden"><h2>📣 Канал</h2><p class="lead" id="chInfo">…</p>
-      <div class="form"><button id="chVote">🗳 Опубликовать голосование</button><button id="chPin" class="ghost">📌 Закрепить «Открыть Quanty»</button></div></section>
-    <section class="card admin hidden"><h2>🗓 Очередь публикаций</h2><div id="sched"></div></section>
-    <section class="card admin hidden"><h2>📋 Задачи</h2>
+    <section class="card admin hidden"><h2><i data-px="idea"></i> Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></section>
+    <section class="card admin hidden"><h2><i data-px="laptop"></i> Ноутбук</h2><div id="status" style="margin-top:10px"></div></section>
+    <section class="card admin hidden"><h2><i data-px="megaphone"></i> Канал</h2><p class="lead" id="chInfo">…</p>
+      <div class="form"><button id="chVote"><i data-px="vote"></i> Опубликовать голосование</button><button id="chPin" class="ghost"><i data-px="pin"></i> Закрепить «Открыть Quanty»</button></div></section>
+    <section class="card admin hidden"><h2><i data-px="calendar"></i> Очередь публикаций</h2><div id="sched"></div></section>
+    <section class="card admin hidden"><h2><i data-px="tasks"></i> Задачи</h2>
       <div class="form"><input id="taskTitle" placeholder="Новая задача"><button id="addTask">Добавить</button></div>
       <div id="tasks"></div>
     </section>
   </div>
   <p class="foot" id="updated"></p>
 </div>
+<script src="/static/icons.js"></script>
 <script src="/static/common.js"></script>
 <script>
 let token = localStorage.getItem('quantyAdmin') || '';
@@ -49,7 +50,7 @@ const auth = () => ({ authorization: 'Bearer ' + token });
 const A = (method, url, body) => fetch(url, { method, headers: { ...auth(), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
   .then(async r => { if (r.status === 401 || r.status === 403) { toast('⚠️ Неверный ADMIN_TOKEN'); setAdmin(''); } return r; }).then(load);
 function setAdmin(t) { token = t; t ? localStorage.setItem('quantyAdmin', t) : localStorage.removeItem('quantyAdmin');
-  document.querySelectorAll('.admin').forEach(e => e.classList.toggle('hidden', !t)); document.getElementById('adminBtn').textContent = t ? '🚪 Выйти' : '🔑 Админ'; load(); }
+  document.querySelectorAll('.admin').forEach(e => e.classList.toggle('hidden', !t)); document.getElementById('adminBtn').textContent = t ? 'Выйти' : 'Админ'; load(); }
 document.getElementById('adminBtn').onclick = async () => {
   if (token) return setAdmin('');
   const t = prompt('ADMIN_TOKEN:'); if (!t) return;
@@ -60,7 +61,7 @@ document.getElementById('addOpt').onclick = () => { const t = optTitle.value.tri
 document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
 async function loadIdeas() {
   const r = await fetch('/api/admin/ideas', { headers: auth() }).then(x => x.json()).catch(() => ({}));
-  renderIdeas(document.getElementById('ideas'), r.ideas || []); document.getElementById('subCount').textContent = '🔔 ' + (r.subscribers || 0);
+  renderIdeas(document.getElementById('ideas'), r.ideas || []); document.getElementById('subCount').innerHTML = px('bell') + ' ' + (r.subscribers || 0);
 }
 document.getElementById('ideas').addEventListener('click', async e => {
   const b = e.target.closest('[data-idea]'); if (!b) return;
