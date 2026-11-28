@@ -610,7 +610,7 @@ export function buildSendPollBody(poll: PollView, chatId: number, now = Date.now
 const mentions = (desc: string, key: string) => desc.toLowerCase().includes(key.toLowerCase());
 const genericParam = (desc: string) => /unsupported parameter|unknown parameter|can't parse|cannot parse|wrong type|must be a string/i.test(desc);
 
-/** Sends sendPoll, dropping hide_results_until_closes / members_only / object options when the API rejects them. */
+/** Sends sendPoll. members_only and object options may be dropped if the API rejects them. hide_results_until_closes is never dropped: a hidden poll is not published without it. */
 export async function sendPollWithFallback(api: Api, chatId: number, pollId: number, now = Date.now()): Promise<{ ok: true; messageId: number; pollId: string; dropped: string[] } | Fail> {
   const poll = pollView(pollId, { reveal: true });
   if (!poll) return fail(404, 'Опрос не найден');
