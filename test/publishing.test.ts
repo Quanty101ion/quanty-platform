@@ -49,12 +49,12 @@ test('dashboard exposes the approval queue, calendar and publish stats', () => {
   assert.match(js, /\/x-url/);
 });
 
-test('publish response contract stays photo-only: id, telegram, discord', async () => {
+test('publish response contract stays photo-only: id, telegram, discord (+ galleryId)', async () => {
   await ch.handleChannelUpdate({ message: { message_id: 1, text: '/linkchannel -1004428564359', chat: { id: OWNER, type: 'private' }, from: { id: OWNER } } });
   const direct = await pub.publishPlainArt(jpeg(1));
   assert.strictEqual(direct.ok, true);
   if (!direct.ok) return;
-  assert.deepStrictEqual(Object.keys(direct).sort(), ['discord', 'id', 'ok', 'telegram']);
+  assert.deepStrictEqual(Object.keys(direct).sort(), ['discord', 'galleryId', 'id', 'ok', 'telegram']);
   assert.deepStrictEqual(Object.keys(direct.telegram).sort(), ['messageId', 'url']);
   assert.deepStrictEqual(Object.keys(direct.discord).sort(), ['status']);
   assert.strictEqual((db.prepare('SELECT source, discord_message_id FROM published_arts WHERE id = ?').get(direct.id) as any).source, 'api');

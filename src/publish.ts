@@ -10,6 +10,7 @@ import { getChannel, savePost, postUrl, callApi } from './channel.ts';
 import { emitArtPublished } from './features.ts';
 import { migrate } from './migrate.ts';
 import { logPublishError } from './artmeta.ts';
+import { backfillPublishedArts, recordGalleryArt } from './gallery.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS published_arts (
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS published_arts (
   source TEXT NOT NULL DEFAULT 'api'
 );`);
 migrate();
+backfillPublishedArts();
 
 export const MAX_BYTES = 10 * 1024 * 1024;
 export const LIMITS = { perHour: 30, dedupeMs: 24 * 3_600_000 };
@@ -53,7 +55,7 @@ export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null 
 }
 
 export type PublishResult =
-  | { ok: true; id: number; telegram: { messageId: number; url: string }; discord: DiscordResult }
+  | { ok: true; id: number; galleryId: number; telegram: { messageId: number; url: string }; discord: DiscordResult }
   | { ok: false; status: number; error: string; retryAfter?: number; uncertain?: boolean };
 
 /** When the oldest post in the current hour ages out, one hourly slot frees. */
@@ -64,7 +66,11 @@ export function hourlyLimitResetAt(now = Date.now()): number {
 
 let chain: Promise<unknown> = Promise.resolve();
 /** Serialised: concurrent calls are processed strictly one after another (TG -> Discord, then the next art). */
-export type PublishOpts = { force?: boolean; notify?: boolean; source?: 'api' | 'queue' | 'schedule' };
+export type PublishOpts = {
+  force?: boolean; notify?: boolean; source?: 'api' | 'queue' | 'schedule';
+  /** Gallery metadata (optional). x_url goes to published_arts.x_url, tags/author to gallery_arts. */
+  tags?: string[]; xUrl?: string; authorKey?: string;
+};
 export function publishPlainArt(bytes: Uint8Array, opts: PublishOpts = {}): Promise<PublishResult> {
   const run = chain.then(() => doPublish(bytes, opts), () => doPublish(bytes, opts));
   chain = run.catch(() => {});
@@ -106,7 +112,18 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
   savePost(ch.id, mid, 'art_plain'); // no auto-comment under plain posts
   const source = opts.source === 'queue' || opts.source === 'schedule' ? opts.source : 'api';
   const id = Number(db.prepare('INSERT INTO published_arts (ts, sha, tg_message_id, tg_url, source) VALUES (?, ?, ?, ?, ?)').run(now, sha, mid, url, source).lastInsertRowid);
-  console.log(`[publish] art #${id} -> telegram message ${mid}`);
+  const photos = Array.isArray(r.result?.photo) ? r.result.photo : [];
+  const fileId = String(photos.at?.(-1)?.file_id || '');
+  const thumbFileId = String(photos[0]?.file_id || '');
+  // The Telegram post already exists: a gallery write error must not turn it into a failed (and retried) publish.
+  let galleryId = 0;
+  try {
+    galleryId = recordGalleryArt({
+      publishedId: id, fileId, thumbFileId, url, sha, createdAt: now,
+      tags: opts.tags, xUrl: opts.xUrl, authorKey: opts.authorKey,
+    });
+  } catch (e: any) { console.error(`[publish] art #${id}: gallery record failed`, e?.message); }
+  console.log(`[publish] art #${id} -> gallery #${galleryId}, telegram message ${mid}`);
 
   // 2) Discord: same file, only after Telegram succeeded; never rolls Telegram back
   let discord: DiscordResult;
@@ -124,5 +141,5 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
   console.log(`[publish] art #${id} -> discord ${discord.status}${discord.error ? ` (${discord.error})` : ''}`);
 
   if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });
-  return { ok: true, id, telegram: { messageId: mid, url }, discord };
+  return { ok: true, id, galleryId, telegram: { messageId: mid, url }, discord };
 }

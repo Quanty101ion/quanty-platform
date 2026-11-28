@@ -17,6 +17,7 @@ import { checkHttp } from './ratelimit.ts';
 import { readLimited } from './limit-body.ts';
 import { addToInbox, approveInbox, cancelInbox, inboxImage, listInbox, rejectInbox, scheduleInbox, startArtScheduler } from './artqueue.ts';
 import { publishStats, setArtXUrl } from './artmeta.ts';
+import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler } from './gallery.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 
@@ -64,40 +65,49 @@ function canAccessOwnerData(req: IncomingMessage) {
   return !!(user && isTelegramOwner(user.id));
 }
 
-/** Image from multipart (field "image"), JSON {url} or JSON {image: base64}. */
-async function readPublishImage(req: IncomingMessage): Promise<{ bytes: Uint8Array } | { status: number; error: string }> {
+const textField = (fd: FormData, key: string) => { const v = fd.get(key); return typeof v === 'string' ? v : undefined; };
+
+type PublishImage = { bytes: Uint8Array; tags: string[]; xUrl: string; authorKey?: string };
+/** Image from multipart (field "image"), JSON {url} or JSON {image: base64}. Optional gallery meta: tags, x_url, author. */
+async function readPublishImage(req: IncomingMessage): Promise<PublishImage | { status: number; error: string }> {
   const ct = String(req.headers['content-type'] || '');
   const declared = Number(req.headers['content-length'] || 0);
   const cap = MAX_BYTES + 1024 * 1024;
   if (Number.isFinite(declared) && declared > cap) return { status: 413, error: 'Файл слишком большой' };
+  let bytes: Uint8Array | undefined;
+  let meta: any = {};
   if (ct.startsWith('multipart/form-data')) {
     const raw = await readLimited(req, cap);
     if ('status' in raw) return raw;
     const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: new Uint8Array(raw.buf) }).formData();
     const f = fd.get('image');
     if (!(f instanceof Blob)) return { status: 400, error: 'Нужно поле image (файл)' };
-    const bytes = new Uint8Array(await f.arrayBuffer());
+    bytes = new Uint8Array(await f.arrayBuffer());
     if (bytes.length > MAX_BYTES) return { status: 413, error: 'Файл больше 10 МБ' };
-    return { bytes };
+    meta = { tags: textField(fd, 'tags'), x_url: textField(fd, 'x_url') ?? textField(fd, 'xUrl'), author: textField(fd, 'author') ?? textField(fd, 'authorKey') };
+  } else {
+    const raw = await readLimited(req, 16 * 1024 * 1024);
+    if ('status' in raw) return raw;
+    let body: any = {};
+    if (raw.buf.length) {
+      try { body = JSON.parse(raw.buf.toString('utf8')); }
+      catch { return { status: 400, error: 'bad request' }; }
+    }
+    meta = body;
+    if (body.image) {
+      bytes = new Uint8Array(Buffer.from(String(body.image).replace(/^data:image\/[\w+.-]+;base64,/, ''), 'base64'));
+      if (bytes.length > MAX_BYTES) return { status: 413, error: 'Файл больше 10 МБ' };
+    } else if (body.url) {
+      let u: URL; try { u = new URL(String(body.url)); } catch { return { status: 400, error: 'Некорректный url' }; }
+      const got = await fetchPublicHttps(u, MAX_BYTES);
+      if (!got.ok) return { status: got.status, error: got.error };
+      bytes = got.bytes;
+    }
   }
-  const raw = await readLimited(req, 16 * 1024 * 1024);
-  if ('status' in raw) return raw;
-  let body: any = {};
-  if (raw.buf.length) {
-    try { body = JSON.parse(raw.buf.toString('utf8')); }
-    catch { return { status: 400, error: 'bad request' }; }
-  }
-  if (body.image) {
-    const bytes = new Uint8Array(Buffer.from(String(body.image).replace(/^data:image\/[\w+.-]+;base64,/, ''), 'base64'));
-    if (bytes.length > MAX_BYTES) return { status: 413, error: 'Файл больше 10 МБ' };
-    return { bytes };
-  }
-  if (body.url) {
-    let u: URL; try { u = new URL(String(body.url)); } catch { return { status: 400, error: 'Некорректный url' }; }
-    const got = await fetchPublicHttps(u, MAX_BYTES);
-    return got.ok ? { bytes: got.bytes } : { status: got.status, error: got.error };
-  }
-  return { status: 400, error: 'Передай multipart-поле image, либо JSON {url} / {image: base64}' };
+  if (!bytes) return { status: 400, error: 'Передай multipart-поле image, либо JSON {url} / {image: base64}' };
+  const parsed = parsePublishMeta(meta);
+  if (!parsed.ok) return { status: 400, error: parsed.error };
+  return { bytes, tags: parsed.tags, xUrl: parsed.xUrl, authorKey: parsed.authorKey };
 }
 
 let draining = false;
@@ -157,7 +167,8 @@ export const server = createServer(async (req, res) => {
     }
     if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
     if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim() });
-    if (p.startsWith('/api/')) {
+    // Gallery image/thumb have their own limiter (gallery.ts): a feed of 20 thumbnails would trip the generic burst.
+    if (p.startsWith('/api/') && !/^\/api\/gallery\/\d+\/(image|thumb)$/.test(p)) {
       const user = telegramUser(req);
       const decision = checkHttp(clientIp(req.headers, req.socket.remoteAddress), user ? `tg:${user.id}` : null);
       if (!decision.ok) return json(res, 429, { error: 'Слишком часто. Подожди немного.' }, { 'retry-after': String(decision.retryAfterSec) });
@@ -179,7 +190,24 @@ export const server = createServer(async (req, res) => {
       if (tgMode !== 'full') return json(res, 503, { error: 'Нужен TELEGRAM_BOT_TOKEN' });
       const got = await readPublishImage(req);
       if ('error' in got) return json(res, got.status, { error: got.error });
-      const r = await publishPlainArt(got.bytes, { force: url.searchParams.get('force') === '1', notify: url.searchParams.get('notify') === '1' });
+      let { tags, xUrl, authorKey } = got;
+      if (!tags.length && url.searchParams.get('tags')) {
+        const t = normalizeTags(url.searchParams.get('tags'));
+        if (!t.ok) return json(res, 400, { error: t.error });
+        tags = t.tags;
+      }
+      if (!xUrl && url.searchParams.get('x_url')) {
+        const x = normalizeXUrl(url.searchParams.get('x_url'));
+        if (!x.ok) return json(res, 400, { error: x.error });
+        xUrl = x.xUrl;
+      }
+      if (!authorKey && url.searchParams.get('author')) {
+        authorKey = normalizeAuthorKey(url.searchParams.get('author'));
+        if (!authorKey) return json(res, 400, { error: 'Некорректный author' });
+      }
+      // author decides who gets like_received XP: only ADMIN_TOKEN may set it, PUBLISH_KEY may not.
+      if (authorKey && !isAdmin(req)) return json(res, 403, { error: 'author можно задать только с ADMIN_TOKEN' });
+      const r = await publishPlainArt(got.bytes, { force: url.searchParams.get('force') === '1', notify: url.searchParams.get('notify') === '1', tags, xUrl, authorKey });
       return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
     }
     const xm = /^\/api\/publish-art\/(\d+)\/x-url$/.exec(p);
@@ -189,6 +217,13 @@ export const server = createServer(async (req, res) => {
       if (body.url == null && body.x_url == null) return json(res, 400, { error: 'Передай url' });
       const r = setArtXUrl(Number(xm[1]), body.url ?? body.x_url);
       return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+    }
+
+    // initData is verified inside gallery, and only on routes that need the user (not on image/thumb).
+    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req), client: clientIp(req.headers, req.socket.remoteAddress) });
+    if (gal) {
+      if (gal.file) { res.writeHead(gal.status, { ...gal.file.headers, ...gal.headers }); res.end(gal.file.bytes); return; }
+      return json(res, gal.status, gal.body, gal.headers);
     }
 
     if (m === 'GET' && p === '/api/me') {
@@ -604,6 +639,7 @@ export function start() {
     if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');
     if (!process.env.PUBLISH_KEY) console.warn('[http] PUBLISH_KEY not set: POST /api/publish-art accepts only ADMIN_TOKEN');
     startArtScheduler();
+    startArtOfDayScheduler();
     setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => logError('tg', e));
     logChannelStatus();
     if (tgMode === 'full') startChannelScheduler();

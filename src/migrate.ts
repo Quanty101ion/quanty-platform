@@ -76,6 +76,59 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Gallery (src/gallery.ts). The X link is not stored here: it is published_arts.x_url (v1).
+    version: 3,
+    name: 'gallery_arts_and_likes',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS gallery_arts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          published_id INTEGER UNIQUE,
+          file_id TEXT NOT NULL DEFAULT '',
+          thumb_file_id TEXT NOT NULL DEFAULT '',
+          url TEXT NOT NULL DEFAULT '',
+          sha TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          tags TEXT NOT NULL DEFAULT '[]',
+          author_key TEXT NOT NULL DEFAULT '',
+          author_name TEXT NOT NULL DEFAULT '',
+          title TEXT NOT NULL DEFAULT '',
+          caption TEXT NOT NULL DEFAULT '',
+          hidden INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS gallery_likes (
+          art_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (art_id, user_id)
+        );
+      `);
+      // A gallery_arts made by an early build of the gallery branch: bring it to the same columns.
+      addColumn('gallery_arts', 'thumb_file_id', `TEXT NOT NULL DEFAULT ''`);
+      addColumn('gallery_arts', 'tags', `TEXT NOT NULL DEFAULT '[]'`);
+      addColumn('gallery_arts', 'author_key', `TEXT NOT NULL DEFAULT ''`);
+      addColumn('gallery_arts', 'author_name', `TEXT NOT NULL DEFAULT ''`);
+      addColumn('gallery_arts', 'title', `TEXT NOT NULL DEFAULT ''`);
+      addColumn('gallery_arts', 'caption', `TEXT NOT NULL DEFAULT ''`);
+      addColumn('gallery_arts', 'hidden', `INTEGER NOT NULL DEFAULT 0`);
+      // Such a table may also carry its own x_url: move it into published_arts.x_url where that is empty.
+      if (columnExists('gallery_arts', 'x_url') && tableExists('published_arts') && columnExists('published_arts', 'x_url')) {
+        db.exec(`
+          UPDATE published_arts SET x_url = (
+            SELECT g.x_url FROM gallery_arts g WHERE g.published_id = published_arts.id
+          )
+          WHERE x_url = '' AND EXISTS (
+            SELECT 1 FROM gallery_arts g WHERE g.published_id = published_arts.id AND g.x_url != ''
+          )
+        `);
+      }
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS gallery_arts_created ON gallery_arts (created_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS gallery_likes_art ON gallery_likes (art_id);
+      `);
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

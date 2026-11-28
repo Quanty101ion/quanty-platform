@@ -21,6 +21,14 @@ test('tampered initData rejected', () => {
 test('expired initData rejected', () => {
   assert.strictEqual(verifyInitData(sign({ auth_date: '1000', user: JSON.stringify({ id: 1 }) })), null);
 });
+test('future auth_date rejected', () => {
+  const future = String(Math.floor(Date.now() / 1000) + 3600);
+  assert.strictEqual(verifyInitData(sign({ auth_date: future, user: JSON.stringify({ id: 1, first_name: 'Q' }) })), null);
+});
+test('hash of a different length does not throw', () => {
+  const s = sign({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 1, first_name: 'Q' }) });
+  assert.strictEqual(verifyInitData(s.replace(/hash=[^&]+/, 'hash=ab')), null);
+});
 test('future initData and non-integer user id are rejected', () => {
   const future = String(Math.floor(Date.now() / 1000) + 3600);
   assert.strictEqual(verifyInitData(sign({ auth_date: future, user: JSON.stringify({ id: 1, first_name: 'Q' }) })), null);

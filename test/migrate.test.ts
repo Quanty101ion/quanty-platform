@@ -52,7 +52,19 @@ test('migrations are recorded once and a second run does not change data', () =>
   migrate();
   migrate();
   const versions = (db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all() as any[]).map(r => r.version);
-  assert.deepStrictEqual(versions, [1, 2]);
+  assert.deepStrictEqual(versions, [1, 2, 3]);
   assert.strictEqual((db.prepare('SELECT COUNT(*) c FROM published_arts').get() as any).c, 1);
   assert.strictEqual((db.prepare('SELECT sha FROM published_arts').get() as any).sha, 'abc');
+});
+
+test('gallery migration (v3) creates its tables and backfills the old published art', () => {
+  assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'gallery_arts'`).get());
+  assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'gallery_likes'`).get());
+  const gcols = (db.prepare('PRAGMA table_info(gallery_arts)').all() as { name: string }[]).map(c => c.name);
+  assert.ok(!gcols.includes('x_url'), 'x_url stays on published_arts only');
+  const g = db.prepare('SELECT published_id, sha, url, file_id FROM gallery_arts').all() as any[];
+  assert.strictEqual(g.length, 1);
+  assert.strictEqual(g[0].sha, 'abc');
+  assert.strictEqual(g[0].url, 'https://t.me/c/1/42');
+  assert.strictEqual(g[0].file_id, '');
 });
