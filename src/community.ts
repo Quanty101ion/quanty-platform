@@ -47,11 +47,17 @@ CREATE TABLE IF NOT EXISTS xp_optout (
   user_key TEXT PRIMARY KEY,
   ts INTEGER NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS account_links_tg ON account_links (tg_key);
 CREATE TABLE IF NOT EXISTS link_codes (
   code TEXT PRIMARY KEY,
   tg_key TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS link_failures (
+  dc_key TEXT NOT NULL,
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS link_failures_ts ON link_failures (ts);
 `);
 
 // ---------- config ----------
@@ -155,7 +161,7 @@ export type AwardResult = {
   /** XP actually added (0 when blocked). */
   awarded: number;
   /** Why nothing was awarded. */
-  blocked?: 'unknown_reason' | 'bad_user' | 'opted_out' | 'self' | 'duplicate' | 'cooldown' | 'reason_daily_cap' | 'daily_cap';
+  blocked?: 'unknown_reason' | 'bad_user' | 'opted_out' | 'self' | 'duplicate' | 'cooldown' | 'reason_daily_cap' | 'daily_cap' | 'db_error';
   userKey: string;
   xp: number;
   level: number;
@@ -171,7 +177,8 @@ export function awardXp(userId: string, reason: string, opts: AwardOptions = {})
   const now = opts.now ?? Date.now();
   const key = resolveKey(userId);
   const base = (blocked: AwardResult['blocked']): AwardResult => {
-    const p = getProfileRow(key);
+    let p: ReturnType<typeof getProfileRow> = null;
+    try { p = getProfileRow(key); } catch {} // never throw from awardXp, even with a broken DB
     return { ok: false, awarded: 0, blocked, userKey: key, xp: p?.xp ?? 0, level: p?.level ?? 1, leveledUp: false, newAchievements: [] };
   };
   const rule = XP_RULES[reason];
@@ -180,25 +187,33 @@ export function awardXp(userId: string, reason: string, opts: AwardOptions = {})
   if (isXpOptedOut(key)) return base('opted_out');
   if (opts.targetUserId && resolveKey(opts.targetUserId) === key) return base('self');
   const eventKey = opts.eventKey ? String(opts.eventKey).slice(0, 200) : null;
-  if (eventKey && db.prepare('SELECT 1 FROM xp_log WHERE user_key = ? AND reason = ? AND event_key = ?').get(key, reason, eventKey)) return base('duplicate');
-  if (rule.cooldownMs) {
-    const last = db.prepare('SELECT MAX(ts) t FROM xp_log WHERE user_key = ? AND reason = ?').get(key, reason) as any;
-    if (last?.t != null && now - Number(last.t) < rule.cooldownMs) return base('cooldown');
-  }
-  if (rule.perDay) {
-    const n = Number((db.prepare('SELECT COUNT(*) c FROM xp_log WHERE user_key = ? AND reason = ? AND ts > ?').get(key, reason, now - DAY) as any).c);
-    if (n >= rule.perDay) return base('reason_daily_cap');
-  }
-  let amount = rule.xp;
-  if (!CAP_EXEMPT.has(reason)) {
-    const today = Number((db.prepare(`SELECT COALESCE(SUM(amount), 0) s FROM xp_log WHERE user_key = ? AND ts > ? AND reason NOT IN (${[...CAP_EXEMPT].map(() => '?').join(',')})`).get(key, now - DAY, ...CAP_EXEMPT) as any).s);
-    amount = Math.min(amount, DAILY_XP_CAP - today);
-    if (amount <= 0) return base('daily_cap');
-  }
 
-  let prevLevel = 1, xp = 0, level = 1;
-  db.exec('BEGIN IMMEDIATE');
+  // All limit checks and the insert run in one IMMEDIATE transaction, so concurrent calls can't both pass a limit.
+  let prevLevel = 1, xp = 0, level = 1, amount = rule.xp;
+  let blocked: AwardResult['blocked'] | null = null;
   try {
+    db.exec('BEGIN IMMEDIATE');
+  } catch (e: any) {
+    console.error('[xp] begin failed', e?.message);
+    return base('db_error');
+  }
+  try {
+    if (isXpOptedOut(key)) blocked = 'opted_out';
+    else if (eventKey && db.prepare('SELECT 1 FROM xp_log WHERE user_key = ? AND reason = ? AND event_key = ?').get(key, reason, eventKey)) blocked = 'duplicate';
+    if (!blocked && rule.cooldownMs) {
+      const last = db.prepare('SELECT MAX(ts) t FROM xp_log WHERE user_key = ? AND reason = ?').get(key, reason) as any;
+      if (last?.t != null && now - Number(last.t) < rule.cooldownMs) blocked = 'cooldown';
+    }
+    if (!blocked && rule.perDay) {
+      const n = Number((db.prepare('SELECT COUNT(*) c FROM xp_log WHERE user_key = ? AND reason = ? AND ts > ?').get(key, reason, now - DAY) as any).c);
+      if (n >= rule.perDay) blocked = 'reason_daily_cap';
+    }
+    if (!blocked && !CAP_EXEMPT.has(reason)) {
+      const today = Number((db.prepare(`SELECT COALESCE(SUM(amount), 0) s FROM xp_log WHERE user_key = ? AND ts > ? AND reason NOT IN (${[...CAP_EXEMPT].map(() => '?').join(',')})`).get(key, now - DAY, ...CAP_EXEMPT) as any).s);
+      amount = Math.min(amount, DAILY_XP_CAP - today);
+      if (amount <= 0) blocked = 'daily_cap';
+    }
+    if (blocked) { db.exec('ROLLBACK'); return base(blocked); }
     ensureProfile(key, opts.name || '', now);
     db.prepare('INSERT INTO xp_log (user_key, reason, amount, event_key, ts) VALUES (?, ?, ?, ?, ?)').run(key, reason, amount, eventKey, now);
     const p = getProfileRow(key)!;
@@ -208,10 +223,10 @@ export function awardXp(userId: string, reason: string, opts: AwardOptions = {})
     db.prepare('UPDATE profiles SET xp = ?, level = ?, updated_at = ? WHERE user_key = ?').run(xp, level, now, key);
     db.exec('COMMIT');
   } catch (e: any) {
-    db.exec('ROLLBACK');
+    try { db.exec('ROLLBACK'); } catch {}
     if (/UNIQUE/i.test(String(e?.message))) return base('duplicate');
-    console.error('[xp] award failed', e?.message);
-    return base('bad_user');
+    console.error(`[xp] award failed (${reason}):`, e?.message);
+    return base('db_error');
   }
   const newAchievements = checkAchievements(key, level, now);
   const leveledUp = level > prevLevel;
@@ -304,43 +319,72 @@ export function createLinkCode(tgKey: string, now = Date.now()): string {
 }
 
 export type LinkResult = { ok: true; tgKey: string; mergedXp: number } | { ok: false; error: string };
-/** Link a Discord account with the code from Telegram. Discord XP/history/achievements are merged into the Telegram profile. */
+const LINK_FAIL_WINDOW = 10 * 60_000;
+/** Wrong codes allowed per Discord user per window; after that /link is refused until the window passes. */
+export const LINK_MAX_FAILS_PER_USER = 5;
+/** Wrong codes across all users per window; after that every pending code is burned (brute-force protection). */
+export const LINK_MAX_FAILS_GLOBAL = 30;
+
+function linkFailed(dcKey: string, now: number): string {
+  db.prepare('DELETE FROM link_failures WHERE ts < ?').run(now - LINK_FAIL_WINDOW);
+  db.prepare('INSERT INTO link_failures (dc_key, ts) VALUES (?, ?)').run(dcKey, now);
+  const mine = Number((db.prepare('SELECT COUNT(*) c FROM link_failures WHERE dc_key = ? AND ts >= ?').get(dcKey, now - LINK_FAIL_WINDOW) as any).c);
+  const all = Number((db.prepare('SELECT COUNT(*) c FROM link_failures WHERE ts >= ?').get(now - LINK_FAIL_WINDOW) as any).c);
+  if (all >= LINK_MAX_FAILS_GLOBAL) {
+    db.prepare('DELETE FROM link_codes').run();
+    console.warn('[link] too many wrong codes overall - all pending link codes were burned');
+  }
+  if (mine >= LINK_MAX_FAILS_PER_USER) return 'Слишком много неверных кодов. Попробуй через 10 минут с новым кодом из Telegram: /link';
+  return 'Код не найден или истёк. Получи новый в Telegram: /link';
+}
+const xpSum = (key: string) => Number((db.prepare('SELECT COALESCE(SUM(amount), 0) s FROM xp_log WHERE user_key = ?').get(key) as any).s);
+
+/** Link a Discord account with the code from Telegram. Discord XP/history/achievements/opt-out are merged into the Telegram profile. */
 export function linkDiscord(dcKey: string, rawCode: string, now = Date.now()): LinkResult {
   if (!/^dc:\d+$/.test(dcKey)) return { ok: false, error: 'Некорректный аккаунт Discord.' };
+  const fails = Number((db.prepare('SELECT COUNT(*) c FROM link_failures WHERE dc_key = ? AND ts >= ?').get(dcKey, now - LINK_FAIL_WINDOW) as any).c);
+  if (fails >= LINK_MAX_FAILS_PER_USER) return { ok: false, error: 'Слишком много неверных кодов. Попробуй через 10 минут с новым кодом из Telegram: /link' };
   const code = String(rawCode || '').replace(/\D/g, '');
   const row = db.prepare('SELECT tg_key, expires_at FROM link_codes WHERE code = ?').get(code) as any;
-  if (!row || Number(row.expires_at) < now) return { ok: false, error: 'Код не найден или истёк. Получи новый в Telegram: /link' };
+  if (!row || Number(row.expires_at) < now) return { ok: false, error: linkFailed(dcKey, now) };
   const tgKey = String(row.tg_key);
-  if (db.prepare('SELECT 1 FROM account_links WHERE dc_key = ?').get(dcKey)) return { ok: false, error: 'Этот Discord уже связан с Telegram.' };
-  if (db.prepare('SELECT 1 FROM account_links WHERE tg_key = ?').get(tgKey)) return { ok: false, error: 'Этот Telegram уже связан с другим Discord.' };
-  let mergedXp = 0;
+  let mergedXp = 0, total = 0, prevLevel = 1;
   db.exec('BEGIN IMMEDIATE');
   try {
+    // re-check inside the transaction (a parallel /link may have won)
+    const again = db.prepare('SELECT tg_key, expires_at FROM link_codes WHERE code = ?').get(code) as any;
+    if (!again || Number(again.expires_at) < now) { db.exec('ROLLBACK'); return { ok: false, error: 'Код не найден или истёк. Получи новый в Telegram: /link' }; }
+    if (db.prepare('SELECT 1 FROM account_links WHERE dc_key = ?').get(dcKey)) { db.exec('ROLLBACK'); return { ok: false, error: 'Этот Discord уже связан с Telegram.' }; }
+    if (db.prepare('SELECT 1 FROM account_links WHERE tg_key = ?').get(tgKey)) { db.exec('ROLLBACK'); return { ok: false, error: 'Этот Telegram уже связан с другим Discord.' }; }
     db.prepare('DELETE FROM link_codes WHERE code = ?').run(code);
     db.prepare('INSERT INTO account_links (dc_key, tg_key, ts) VALUES (?, ?, ?)').run(dcKey, tgKey, now);
     ensureProfile(tgKey, '', now);
+    prevLevel = getProfileRow(tgKey)!.level;
+    const before = xpSum(tgKey);
     // move history; on duplicate events keep the Telegram one
-    db.prepare(`UPDATE OR IGNORE xp_log SET user_key = ? WHERE user_key = ?`).run(tgKey, dcKey);
+    db.prepare('UPDATE OR IGNORE xp_log SET user_key = ? WHERE user_key = ?').run(tgKey, dcKey);
     db.prepare('DELETE FROM xp_log WHERE user_key = ?').run(dcKey);
     db.prepare('INSERT OR IGNORE INTO achievements (user_key, code, ts) SELECT ?, code, ts FROM achievements WHERE user_key = ?').run(tgKey, dcKey);
     db.prepare('DELETE FROM achievements WHERE user_key = ?').run(dcKey);
+    // an opt-out made on either side survives the link
+    db.prepare('INSERT OR IGNORE INTO xp_optout (user_key, ts) SELECT ?, ts FROM xp_optout WHERE user_key = ?').run(tgKey, dcKey);
+    db.prepare('DELETE FROM xp_optout WHERE user_key = ?').run(dcKey);
     const dc = getProfileRow(dcKey);
-    mergedXp = dc?.xp ?? 0;
-    const total = Number((db.prepare('SELECT COALESCE(SUM(amount), 0) s FROM xp_log WHERE user_key = ?').get(tgKey) as any).s);
-    const tgP = getProfileRow(tgKey)!;
-    db.prepare('UPDATE profiles SET xp = ?, level = ?, name = CASE WHEN name = \'\' THEN ? ELSE name END, updated_at = ? WHERE user_key = ?')
+    total = xpSum(tgKey);
+    mergedXp = total - before; // what really moved over (duplicate events are not counted)
+    db.prepare("UPDATE profiles SET xp = ?, level = ?, name = CASE WHEN name = '' THEN ? ELSE name END, updated_at = ? WHERE user_key = ?")
       .run(total, levelForXp(total), dc?.name ?? '', now, tgKey);
     db.prepare('DELETE FROM profiles WHERE user_key = ?').run(dcKey);
     db.exec('COMMIT');
-    const level = levelForXp(total);
-    checkAchievements(tgKey, level, now);
-    if (level !== tgP.level) emitLevelUp({ userKey: tgKey, level, prevLevel: tgP.level, xp: total });
-    else emitLevelUp({ userKey: tgKey, level, prevLevel: level, xp: total }); // role sync for the freshly linked Discord account
   } catch (e: any) {
-    db.exec('ROLLBACK');
+    try { db.exec('ROLLBACK'); } catch {}
     console.error('[link] failed', e?.message);
     return { ok: false, error: 'Не получилось связать аккаунты, попробуй ещё раз.' };
   }
+  const level = levelForXp(total);
+  checkAchievements(tgKey, level, now);
+  // always emitted: syncs level roles for the freshly linked Discord account (announce only when the level really grew)
+  emitLevelUp({ userKey: tgKey, level, prevLevel, xp: total });
   return { ok: true, tgKey, mergedXp };
 }
 
@@ -381,8 +425,13 @@ export function telegramArtReaction(r: any, now = Date.now()): AwardResult | nul
   if (!r?.user?.id || r.user.is_bot || !Array.isArray(r.new_reaction) || !r.new_reaction.length) return null;
   let post: any;
   try {
-    post = db.prepare(`SELECT chat_id, message_id FROM channel_posts WHERE kind = 'art' AND ((chat_id = ? AND message_id = ?) OR thread_msg_id = ?)`)
-      .get(r.chat?.id, r.message_id, r.message_id);
+    const kv = (k: string) => (db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as any)?.v ?? null;
+    const chatId = Number(r.chat?.id), channelId = Number(kv('ch.id')), discId = Number(kv('ch.disc'));
+    if (chatId && chatId === channelId) {
+      post = db.prepare(`SELECT chat_id, message_id FROM channel_posts WHERE kind = 'art' AND chat_id = ? AND message_id = ?`).get(chatId, r.message_id);
+    } else if (chatId && chatId === discId) {
+      post = db.prepare(`SELECT chat_id, message_id FROM channel_posts WHERE kind = 'art' AND chat_id = ? AND thread_msg_id = ?`).get(channelId, r.message_id);
+    } else return null; // reactions in other chats never count
   } catch { return null; } // channel module not initialised
   if (!post) return null;
   const name = [r.user.first_name, r.user.last_name].filter(Boolean).join(' ') || r.user.username || '';

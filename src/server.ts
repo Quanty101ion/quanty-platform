@@ -149,8 +149,9 @@ const server = createServer(async (req, res) => {
       if (m === 'POST' && p === '/api/link-code') return json(res, 200, { code: createLinkCode(key), ttlSec: 600 });
       if (m === 'POST' && p === '/api/xp-optout') {
         const { off } = await readBody(req);
-        setXpOptOut(key, !!off);
-        return json(res, 200, { optedOut: !!off });
+        if (typeof off !== 'boolean') return json(res, 400, { error: 'off должен быть true или false' });
+        setXpOptOut(key, off === true);
+        return json(res, 200, { optedOut: off === true });
       }
       return json(res, 405, { error: 'method not allowed' });
     }

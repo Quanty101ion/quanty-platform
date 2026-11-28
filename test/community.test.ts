@@ -132,7 +132,11 @@ test('votes and ideas award XP through the shared hooks', () => {
 
 test('Telegram art reactions: attributable reactions on art posts only', () => {
   db.prepare(`INSERT OR REPLACE INTO channel_posts (chat_id, message_id, kind, thread_msg_id, last_hash, created_at) VALUES (-100, 10, 'art', 77, '', 0)`).run();
-  const react = (msgId: number, user: any = { id: 70, first_name: 'Фан' }) => c.telegramArtReaction({ chat: { id: -200 }, message_id: msgId, user, new_reaction: [{ type: 'emoji', emoji: '❤' }] });
+  db.prepare(`INSERT OR REPLACE INTO kv (k, v) VALUES ('ch.id', '-100'), ('ch.disc', '-200')`).run();
+  const react = (msgId: number, user: any = { id: 70, first_name: 'Фан' }, chat = -200) => c.telegramArtReaction({ chat: { id: chat }, message_id: msgId, user, new_reaction: [{ type: 'emoji', emoji: '❤' }] });
+  assert.strictEqual(react(77, { id: 71 }, -999), null);          // same message id in a foreign chat: ignored
+  assert.strictEqual(react(10, { id: 71 }, -200), null);          // channel message id used in the discussion group: no match
+  assert.strictEqual(react(10, { id: 72 }, -100)?.ok, true);      // reaction on the channel post itself (attributable)
   assert.strictEqual(react(77)?.ok, true);
   assert.strictEqual(react(77)?.blocked, 'duplicate');
   assert.strictEqual(react(78), null);
@@ -177,4 +181,72 @@ test('Discord /rank, /top, /link, /xp, /setlevelchannel', async () => {
   assert.strictEqual(dl.levelChannelId(), '42');
   assert.ok(dl.COMMANDS.some((x: any) => x.name === 'rank'));
   assert.ok((dl.INVITE_PERMISSIONS & 268435456) !== 0);
+});
+
+test('review: opt-out made before /link survives the link (both directions)', () => {
+  c.setXpOptOut('dc:8200', true);
+  c.awardXp('tg:82', 'idea_submitted', { eventKey: 'idea:o82', now: T0 });
+  assert.strictEqual(c.linkDiscord('dc:8200', c.createLinkCode('tg:82', T0), T0).ok, true);
+  assert.strictEqual(c.isXpOptedOut('tg:82'), true);
+  assert.strictEqual(c.isXpOptedOut('dc:8200'), true);
+  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM xp_optout WHERE user_key = 'dc:8200'").get().c, 0);
+  assert.strictEqual(c.awardXp('dc:8200', 'discord_message', { now: T0 + 1 }).blocked, 'opted_out');
+  assert.ok(!c.allTimeTop(100).some(r => r.userKey === 'tg:82'));
+});
+
+test('review: mergedXp is the real difference of xp_log sums', () => {
+  c.awardXp('dc:8300', 'idea_submitted', { eventKey: 'idea:same', now: T0 });  // duplicates a tg event -> dropped
+  c.awardXp('dc:8300', 'discord_message', { now: T0 });
+  c.awardXp('tg:83', 'idea_submitted', { eventKey: 'idea:same', now: T0 });
+  const r = c.linkDiscord('dc:8300', c.createLinkCode('tg:83', T0), T0) as any;
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.mergedXp, 2);
+  assert.strictEqual(xpOf('tg:83'), 12);
+});
+
+test('review: wrong link codes are rate-limited and burn pending codes', () => {
+  const now = T0 + 5 * DAY;
+  for (let i = 0; i < c.LINK_MAX_FAILS_PER_USER; i++) assert.strictEqual(c.linkDiscord('dc:8400', '999999', now + i).ok, false);
+  const good = c.createLinkCode('tg:84', now);
+  const r = c.linkDiscord('dc:8400', good, now + 100) as any;
+  assert.strictEqual(r.ok, false); assert.match(r.error, /Слишком много/);       // even the right code is refused now
+  assert.strictEqual(c.linkDiscord('dc:8400', good, now + 11 * 60_000).ok, false); // code itself expired meanwhile
+  // global brute force: many users guessing -> every pending code is burned
+  const pending = c.createLinkCode('tg:85', now + 20 * 60_000);
+  let u = 0;
+  for (let i = 0; i < c.LINK_MAX_FAILS_GLOBAL; i++) c.linkDiscord(`dc:85${String(Math.floor(i / 4)).padStart(2, '0')}0`, '111111', now + 20 * 60_000 + i), u++;
+  assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM link_codes WHERE code = ?').get(pending).c, 0);
+});
+
+test('review: account_links.tg_key is unique', () => {
+  db.prepare("INSERT INTO account_links (dc_key, tg_key, ts) VALUES ('dc:8601', 'tg:86', 0)").run();
+  assert.throws(() => db.prepare("INSERT INTO account_links (dc_key, tg_key, ts) VALUES ('dc:8602', 'tg:86', 0)").run(), /UNIQUE/);
+});
+
+test('review: Discord XP only on the community guild', () => {
+  assert.strictEqual(dl.isCommunityGuild('1', '1', ''), true);      // no DISCORD_GUILD_ID -> primary guild
+  assert.strictEqual(dl.isCommunityGuild('2', '1', ''), false);
+  assert.strictEqual(dl.isCommunityGuild('2', '1', '2'), true);     // DISCORD_GUILD_ID wins over the primary guild
+  assert.strictEqual(dl.isCommunityGuild('1', '1', '2'), false);
+  assert.strictEqual(dl.isCommunityGuild(null, '1', ''), false);    // DMs
+  assert.strictEqual(dl.isCommunityGuild('1', undefined, ''), false);
+});
+
+test('review: /top escapes markdown in names', async () => {
+  c.awardXp('tg:87', 'idea_accepted', { eventKey: 'idea:md', name: '**Злой**_@everyone', now: Date.now() });
+  const top: any = dl.topPayload('all');
+  assert.ok(top.embeds[0].description.includes('\\*\\*Злой\\*\\*\\_\\@everyone'));
+  assert.strictEqual(dl.mdEscape('a_b'), 'a\\_b');
+});
+
+test('review: SQLite errors are reported as db_error, not bad_user', () => {
+  const orig = console.error; const logs: string[] = []; console.error = (...a: any[]) => { logs.push(a.join(' ')); };
+  db.exec('ALTER TABLE profiles RENAME TO profiles_tmp');
+  try {
+    const r = c.awardXp('tg:88', 'idea_accepted', { eventKey: 'idea:dberr' });
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.blocked, 'db_error');
+  } finally { db.exec('ALTER TABLE profiles_tmp RENAME TO profiles'); console.error = orig; }
+  assert.ok(logs.some(l => l.includes('[xp]')));
+  assert.strictEqual(c.awardXp('tg:88', 'idea_accepted', { eventKey: 'idea:dberr' }).ok, true); // rolled back cleanly
 });

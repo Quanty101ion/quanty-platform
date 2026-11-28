@@ -20,7 +20,8 @@ awardXp(idea.user_key, 'like_received', { eventKey: `like:idea:${id}:${likerKey}
 - `userId`: `tg:<id>` или `dc:<id>`; связанный Discord автоматически пишется в Telegram-профиль.
 - `eventKey`: идемпотентность — одна и та же тройка (user, reason, eventKey) начисляется один раз навсегда.
 - `targetUserId`: действие над своим контентом не даёт XP (`blocked: 'self'`).
-- Результат: `{ ok, awarded, blocked?, userKey, xp, level, leveledUp, newAchievements }`.
+- Результат: `{ ok, awarded, blocked?, userKey, xp, level, leveledUp, newAchievements }`. `blocked`: `unknown_reason`, `bad_user`, `opted_out`, `self`, `duplicate`, `cooldown`, `reason_daily_cap`, `daily_cap`, `db_error` (ошибка SQLite, пишется в лог).
+- Все лимиты проверяются внутри одной транзакции `BEGIN IMMEDIATE` вместе с записью.
 - Новая причина — строка в `XP_RULES`.
 
 ## Антифарм
@@ -35,7 +36,7 @@ awardXp(idea.user_key, 'like_received', { eventKey: `like:idea:${id}:${likerKey}
 | discord_message | 2 | 30 | 60 с |
 | art_reaction | 2 | 10 | — |
 
-Плюс общий потолок 300 XP за 24 ч (кроме `idea_accepted`). Голос за тот же вариант повторно не даёт XP. Сообщения в Discord считаются без чтения текста (не нужен привилегированный intent Message Content).
+Плюс общий потолок 300 XP за 24 ч (кроме `idea_accepted`). Голос за тот же вариант повторно не даёт XP. Сообщения и реакции в Discord считаются только на сервере сообщества (`DISCORD_GUILD_ID`, а если он не задан, то основной сервер бота) и без чтения текста (не нужен привилегированный intent Message Content). Реакции на арт в Telegram считаются только в привязанном канале и его группе обсуждения.
 
 ## Уровни
 
@@ -50,7 +51,7 @@ awardXp(idea.user_key, 'like_received', { eventKey: `like:idea:${id}:${likerKey}
 
 ## Связка Telegram ↔ Discord
 
-`/link` в боте (или кнопка в Mini App) даёт 6-значный код на 10 минут → `/link code:…` в Discord. XP, история и достижения Discord переносятся в Telegram-профиль; связь один к одному.
+`/link` в боте (или кнопка в Mini App) даёт 6-значный код на 10 минут → `/link code:…` в Discord. XP, история, достижения и opt-out Discord переносятся в Telegram-профиль; связь строго один к одному (`UNIQUE` на `tg_key`). После 5 неверных кодов за 10 минут `/link` для этого пользователя блокируется на 10 минут; при 30 неверных кодах за 10 минут от всех пользователей все ожидающие коды гасятся.
 
 ## Opt-out
 

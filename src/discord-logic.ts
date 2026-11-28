@@ -135,8 +135,8 @@ export function rankPayload(userId: string, name: string) {
 export function topPayload(period: 'week' | 'all') {
   const medal = (n: number) => ['🥇', '🥈', '🥉'][n - 1] || `${n}.`;
   const rows = period === 'all'
-    ? allTimeTop(10).map(r => `${medal(r.place)} **${r.name}** — ур. ${r.level}, ${r.xp} XP`)
-    : weeklyTop(10).map(r => `${medal(r.place)} **${r.name}** — ${r.weekXp} XP`);
+    ? allTimeTop(10).map(r => `${medal(r.place)} **${mdEscape(r.name)}** — ур. ${r.level}, ${r.xp} XP`)
+    : weeklyTop(10).map(r => `${medal(r.place)} **${mdEscape(r.name)}** — ${r.weekXp} XP`);
   return { embeds: [{ title: period === 'all' ? '🏛 Топ за всё время' : '🔥 Топ недели', color: COLOR, description: rows.join('\n') || 'Пока пусто — голосуй и предлагай идеи!' }] };
 }
 /** Discord user id for a canonical key (dc:<id> or a tg: key linked to Discord). */
@@ -147,3 +147,12 @@ export function discordIdFor(userKey: string): string | null {
 export const levelUpPayload = (e: LevelUpEvent, discordId: string) => ({
   content: `🎉 <@${discordId}> достиг **${e.level} уровня**! (${e.xp} XP)`, allowed_mentions: { users: [discordId] },
 });
+
+/** Escape Discord markdown/mentions in user-provided names. */
+export const mdEscape = (s: string) => String(s ?? '').replace(/([\\*_~`|>#\[\]()<@:-])/g, '\\$1');
+/** XP from Discord activity only counts on the community server: DISCORD_GUILD_ID, or (if unset) the bot's primary guild. */
+export function isCommunityGuild(guildId: string | null | undefined, primaryGuildId: string | null | undefined, configured = process.env.DISCORD_GUILD_ID || '') {
+  if (!guildId) return false;
+  const target = configured.trim() || primaryGuildId || '';
+  return !!target && guildId === target;
+}

@@ -1,4 +1,4 @@
-import { COMMANDS, handleCommand, handleButton, crosspostPayload, crosspostChannelId, inviteUrl, setInviteUrl, levelChannelId, levelUpPayload, discordIdFor, kvGet, kvSet } from './discord-logic.ts';
+import { COMMANDS, handleCommand, handleButton, crosspostPayload, crosspostChannelId, inviteUrl, setInviteUrl, levelChannelId, levelUpPayload, discordIdFor, kvGet, kvSet, isCommunityGuild } from './discord-logic.ts';
 import { awardXp, onLevelUp, rolePlan, lastWeekChampion, weekStart, rememberDiscordArt, isDiscordArt } from './community.ts';
 import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
@@ -82,11 +82,11 @@ export async function startDiscord() {
   }
 
   client.on('messageCreate', (m: any) => {
-    if (!m.guildId || m.author?.bot || m.system || m.webhookId) return;
+    if (!isCommunityGuild(m.guildId, client.guilds.cache.first()?.id) || m.author?.bot || m.system || m.webhookId) return; // other servers never give XP
     awardXp(`dc:${m.author.id}`, 'discord_message', { name: m.member?.displayName || m.author.globalName || m.author.username });
   });
   client.on('messageReactionAdd', (r: any, u: any) => {
-    if (u?.bot || !r?.message?.guildId || !isDiscordArt(r.message.id)) return;
+    if (u?.bot || !isCommunityGuild(r?.message?.guildId, client.guilds.cache.first()?.id) || !isDiscordArt(r.message.id)) return;
     awardXp(`dc:${u.id}`, 'art_reaction', { eventKey: `dc:${r.message.id}`, name: u.globalName || u.username });
   });
   client.on('guildCreate', (g: any) => registerFor(g.id));
