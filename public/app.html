@@ -340,9 +340,10 @@ const qTab = new URLSearchParams(location.search).get('tab');
 if (qTab) window.__wantTab = qTab;
 CS?.getItem('tab', (err, v) => { if (!err && v && v !== 'vote' && !qTab) window.__wantTab = v; });
 const pageParams = new URLSearchParams(location.search);
-if (pageParams.get('mock') === '1' && window.Gallery) Gallery.installMock(window);
+const galleryLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname === '::1';
+if (pageParams.get('mock') === '1' && galleryLocal && window.Gallery) Gallery.installMock(window);
 if (window.Gallery) gallery = Gallery.mount({
-  initData: () => initData || (pageParams.get('mock') === '1' ? 'mock' : ''),
+  initData: () => initData || (pageParams.get('mock') === '1' && galleryLocal ? 'mock' : ''),
   tg: () => tw,
   versionAtLeast: ver,
   startParam: () => { const art = pageParams.get('art'); if (art) return 'art_' + art; return tw?.initDataUnsafe?.start_param || ''; },

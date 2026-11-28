@@ -1,19 +1,22 @@
 /* Gallery tab for the Quanty Mini App.
-   Contract (backend branch feat/gallery). Header on every call: X-Telegram-Init-Data.
-   GET  /api/gallery?page=&sort=new|top&tag=   -> { page, hasMore, items: Art[] }
-   GET  /api/gallery/tags                       -> { tags: [{ name, count }] }
-   GET  /api/gallery/art-of-day                 -> { date, art: Art | null }
-   GET  /api/gallery/:id                        -> Art
-   POST /api/gallery/:id/like                   -> { liked: true, likes }
-   DELETE /api/gallery/:id/like                 -> { liked: false, likes }
-   POST /api/gallery/:id/share                  -> { preparedMessageId }
-   Art: { id, title, image, thumb?, author?, caption?, createdAt, likes, liked, tags[] }
-   Page numbers are 1-based. sort is "new" or "top". Omit tag for the full grid.
-   Share: WebApp.shareMessage(preparedMessageId), else switchInlineQuery, else a t.me link.
-   installMock() is only for local checks (?mock=1). It is not the production data source. */
+   Contract aligned with the gallery API. Header: X-Telegram-Init-Data.
+   GET  /api/gallery?page=&sort=new|top&tag=  -> { arts, page, pageSize, pages, total, hasMore }
+   GET  /api/gallery/tags                      -> { tags: [{ tag, count }] }
+   GET  /api/gallery/art-of-day                -> { date, tz, art }
+   GET  /api/gallery/:id                       -> Art
+   POST /api/gallery/:id/like                  -> { liked: true, likes }
+   DELETE /api/gallery/:id/like                -> { liked: false, likes }
+   POST /api/gallery/:id/share                 -> { preparedMessageId }
+   Art: { id, title|null, caption|null, author:{name}, tags, likes, liked, createdAt,
+          postUrl, xUrl, hasImage, image:"/api/gallery/:id/image", thumb:"/api/gallery/:id/thumb" }
+   pageSize is 20. hasMore is also true when page < pages.
+   Arts with hasImage:false are not shown. title null is hidden, never replaced with a placeholder.
+   image/thumb: only https: or a same-origin relative path.
+   Share: WebApp.shareMessage(preparedMessageId), otherwise the post link (postUrl). No inline query.
+   ?mock=1 replaces /api/gallery only on localhost. */
 (function (root) {
   'use strict';
-  var PAGE_SIZE = 9;
+  var PAGE_SIZE = 20;
   var BOT = 'Quanty101bot';
   var HEADER = 'X-Telegram-Init-Data';
 
@@ -45,18 +48,49 @@
   }
   function icon(name) { return typeof root.px === 'function' ? root.px(name) : ''; }
   function say(msg) { if (typeof root.toast === 'function') root.toast(msg); }
+  function isLocalHost(host) {
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  }
+  /** https URL, or a single-slash relative path. Rejects http, data, javascript and protocol-relative URLs. */
+  function safeHttps(u) {
+    if (u == null || u === '') return '';
+    try {
+      var url = new URL(String(u));
+      if (url.protocol === 'https:') return url.toString();
+    } catch (e) {}
+    return '';
+  }
+  function safeMediaUrl(u) {
+    if (u == null) return '';
+    var s = String(u).trim();
+    if (!s || /[\s\\]/.test(s)) return '';
+    if (s.charAt(0) === '/' && s.charAt(1) !== '/') return s;
+    return safeHttps(s);
+  }
 
   function normalizeArt(raw) {
     if (!raw || raw.id == null || raw.id === '') return null;
+    if (raw.hasImage === false) return null;
+    var image = safeMediaUrl(raw.image);
+    var thumb = safeMediaUrl(raw.thumb);
+    if (!image && !thumb) return null;
+    if (!image) image = thumb;
+    if (!thumb) thumb = image;
+    var title = raw.title == null ? null : String(raw.title).trim();
+    if (!title) title = null;
+    var authorName = '';
+    if (raw.author && typeof raw.author === 'object') authorName = String(raw.author.name || '').trim();
     var tags = Array.isArray(raw.tags) ? raw.tags.map(function (t) { return String(t); }).filter(Boolean) : [];
-    var image = String(raw.image || '');
     return {
       id: String(raw.id),
-      title: String(raw.title || 'Без названия'),
+      title: title,
+      caption: raw.caption == null ? null : String(raw.caption),
+      author: authorName,
       image: image,
-      thumb: String(raw.thumb || image),
-      author: String(raw.author || ''),
-      caption: String(raw.caption || ''),
+      thumb: thumb,
+      postUrl: safeHttps(raw.postUrl),
+      xUrl: raw.xUrl == null || raw.xUrl === '' ? null : (safeHttps(raw.xUrl) || null),
+      hasImage: true,
       createdAt: String(raw.createdAt || ''),
       likes: Math.max(0, Number(raw.likes) || 0),
       liked: !!raw.liked,
@@ -65,12 +99,22 @@
   }
   function normalizePage(body) {
     body = body || {};
-    var items = (Array.isArray(body.items) ? body.items : []).map(normalizeArt).filter(Boolean);
-    var hasMore = false;
-    if (typeof body.hasMore === 'boolean') hasMore = body.hasMore;
-    else if (typeof body.has_more === 'boolean') hasMore = body.has_more;
-    if (!items.length) hasMore = false;
-    return { page: Number(body.page) || 1, hasMore: hasMore, items: items };
+    var list = Array.isArray(body.arts) ? body.arts : [];
+    var items = list.map(normalizeArt).filter(Boolean);
+    var page = Number(body.page);
+    if (!isFinite(page) || page < 1) page = 1;
+    var pages = Number(body.pages);
+    var hasMore = typeof body.hasMore === 'boolean' ? body.hasMore : false;
+    if (isFinite(pages) && page < pages) hasMore = true;
+    if (!items.length && !(isFinite(pages) && page < pages)) hasMore = false;
+    return {
+      page: page,
+      pageSize: Number(body.pageSize) || PAGE_SIZE,
+      pages: isFinite(pages) ? pages : 0,
+      total: Math.max(0, Number(body.total) || 0),
+      hasMore: hasMore,
+      items: items
+    };
   }
   function normalizeTags(body) {
     var list = Array.isArray(body) ? body : ((body && body.tags) || []);
@@ -80,33 +124,20 @@
     }).filter(function (t) { return t.name; });
   }
   function normalizeArtOfDay(body) {
-    if (!body) return { art: null, date: '' };
-    var src = body.art || body.item || (body.id != null ? body : null);
-    return { art: normalizeArt(src), date: String(body.date || '') };
+    if (!body) return { art: null, date: '', tz: '' };
+    return { art: normalizeArt(body.art), date: String(body.date || ''), tz: String(body.tz || '') };
   }
   function normalizeLike(body) {
     return { liked: !!(body && body.liked), likes: Math.max(0, Number(body && body.likes) || 0) };
   }
   function planShare(o) {
     o = o || {};
-    var id = String(o.id == null ? '' : o.id);
-    var bot = o.bot || BOT;
-    var title = o.title || 'Арт Кванти';
-    var start = 'https://t.me/' + bot + '?startapp=art_' + encodeURIComponent(id);
-    var text = title + ' — арт Кванти';
-    var href = 'https://t.me/share/url?url=' + encodeURIComponent(start) + '&text=' + encodeURIComponent(text);
     var prepared = String(o.preparedMessageId || '');
-    var type = 'link';
-    if (prepared && o.canShareMessage) type = 'shareMessage';
-    else if (o.canSwitchInline) type = 'inline';
+    var href = safeHttps(o.postUrl);
     return {
-      type: type,
+      type: prepared && o.canShareMessage ? 'shareMessage' : 'link',
       preparedMessageId: prepared,
-      query: 'art_' + id,
-      href: href,
-      start: start,
-      text: text,
-      chats: ['users', 'groups', 'channels']
+      href: href
     };
   }
 
@@ -147,69 +178,47 @@
     };
   }
 
-  /* ---------- local mock (same contract, in memory) ---------- */
-  var PALETTES = [
-    ['#1b1033', '#3b0764', '#f0abfc', '#7c3aed', '#f472b6'],
-    ['#0f172a', '#1e1b4b', '#67e8f9', '#818cf8', '#e0e7ff'],
-    ['#14532d', '#052e16', '#86efac', '#22c55e', '#fef08a'],
-    ['#3b0764', '#4c0519', '#fb7185', '#f472b6', '#fde68a'],
-    ['#082f49', '#0c4a6e', '#7dd3fc', '#38bdf8', '#e0f2fe'],
-    ['#3f1d0b', '#7c2d12', '#fdba74', '#fb923c', '#fef3c7']
-  ];
-  function pixelArt(i) {
-    var p = PALETTES[i % PALETTES.length];
-    var rects = '';
-    var sx = 2 + (i % 5);
-    var sy = 2 + (i % 3);
-    for (var y = 0; y < 16; y++) {
-      for (var x = 0; x < 16; x++) {
-        var sky = y < 9;
-        var c = sky ? p[0] : p[1];
-        var dx = x - (9 + (i % 4));
-        var dy = y - (3 + (i % 2));
-        if (dx * dx + dy * dy < 6) c = p[2];
-        if (!sky && ((x * 3 + y * 5 + i * 7) % 11 === 0)) c = p[3];
-        if (x >= sx && x < sx + 4 && y >= 8 && y <= 13) c = p[4];
-        if (x === sx + 1 && y === 10) c = p[0];
-        rects += '<rect x="' + x + '" y="' + y + '" width="1" height="1" fill="' + c + '"/>';
-      }
-    }
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 16 16" shape-rendering="crispEdges">' + rects + '</svg>';
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-  }
+  /* ---------- local mock (same contract, in memory). Pictures are static files: the dev server has no /image route until the gallery API is mounted. ---------- */
   function seedArts(now) {
     var rows = [
-      ['Чёрная дыра', ['космос', 'неон'], 'Кванти', 42, 0],
-      ['Неоновый лес', ['неон', 'природа'], 'Кванти', 88, 1],
-      ['Портрет Кванти', ['портрет'], 'Кванти', 130, 2],
-      ['Лунный прилив', ['космос'], 'Кванти', 17, 3],
-      ['Город огней', ['неон'], 'Кванти', 76, 4],
-      ['Кристалл', ['абстракция'], 'Кванти', 54, 5],
-      ['Орбита', ['космос', 'абстракция'], 'Кванти', 201, 12],
-      ['Тихий океан', ['природа'], 'Кванти', 33, 6],
-      ['Сигнал', ['неон', 'космос'], 'Кванти', 64, 7],
-      ['Сад', ['природа'], 'Кванти', 21, 8],
-      ['Маска', ['портрет'], 'Кванти', 97, 9],
-      ['Комета', ['космос'], 'Кванти', 150, 15],
-      ['Туманность', ['космос', 'абстракция'], 'Кванти', 44, 10],
-      ['Окно', ['портрет', 'неон'], 'Кванти', 28, 11],
-      ['Северное сияние', ['природа', 'космос'], 'Кванти', 112, 14],
-      ['Пиксельный кот', ['портрет'], 'Кванти', 73, 13],
-      ['Река', ['природа'], 'Кванти', 19, 16],
-      ['Затмение', ['космос', 'неон'], 'Кванти', 58, 18]
+      ['Чёрная дыра', ['космос', 'неон'], 42, 0, true],
+      ['Неоновый лес', ['неон', 'природа'], 88, 1, true],
+      ['Портрет Кванти', ['портрет'], 130, 2, true],
+      [null, ['космос'], 17, 3, true],
+      ['Город огней', ['неон'], 76, 4, true],
+      ['Кристалл', ['абстракция'], 54, 5, true],
+      ['Орбита', ['космос', 'абстракция'], 201, 12, true],
+      ['Тихий океан', ['природа'], 33, 6, true],
+      ['Сигнал', ['неон', 'космос'], 64, 7, true],
+      ['Сад', ['природа'], 21, 8, true],
+      ['Маска', ['портрет'], 97, 9, true],
+      ['Комета', ['космос'], 150, 15, true],
+      ['Туманность', ['космос', 'абстракция'], 44, 10, true],
+      ['Окно', ['портрет', 'неон'], 28, 11, true],
+      ['Северное сияние', ['природа', 'космос'], 112, 14, true],
+      ['Пиксельный кот', ['портрет'], 73, 13, true],
+      ['Река', ['природа'], 19, 16, true],
+      ['Затмение', ['космос', 'неон'], 58, 18, true],
+      ['Маяк', ['природа'], 40, 19, true],
+      ['Пульс', ['неон'], 36, 20, true],
+      ['Кольцо', ['космос'], 25, 21, true],
+      ['Тишина', ['абстракция'], 11, 22, true],
+      ['Без кадра', ['портрет'], 8, 30, false],
+      ['Черновик', ['абстракция'], 4, 31, false]
     ];
     return rows.map(function (r, i) {
-      var img = pixelArt(i);
+      var id = String(i + 1);
       return {
-        id: String(i + 1),
+        id: id,
         title: r[0],
         tags: r[1].slice(),
-        author: r[2],
-        likes: r[3],
+        authorName: 'Кванти',
+        likes: r[2],
         caption: r[0],
-        createdAt: new Date(now - (r[4] * 86400000 + i * 60000)).toISOString(),
-        image: img,
-        thumb: img
+        hasImage: r[4] !== false,
+        createdAt: new Date(now - (r[3] * 86400000 + i * 60000)).toISOString(),
+        postUrl: 'https://t.me/Quanty101bot/' + id,
+        xUrl: i % 5 === 0 ? 'https://x.com/quanty/status/' + id : null
       };
     });
   }
@@ -222,9 +231,19 @@
     function present(a, auth) {
       var liked = !!(auth && fans.has(a.id));
       return {
-        id: a.id, title: a.title, image: a.image, thumb: a.thumb || a.image,
-        author: a.author || '', caption: a.caption || '', createdAt: a.createdAt,
-        likes: a.likes + (liked ? 1 : 0), liked: liked, tags: a.tags.slice()
+        id: Number(a.id),
+        title: a.title == null ? null : a.title,
+        caption: a.caption == null ? null : a.caption,
+        author: { name: a.authorName || '' },
+        tags: a.tags.slice(),
+        likes: a.likes + (liked ? 1 : 0),
+        liked: !!liked,
+        createdAt: a.createdAt,
+        postUrl: a.postUrl,
+        xUrl: a.xUrl,
+        hasImage: a.hasImage !== false,
+        image: a.hasImage === false ? '' : '/static/quanty-px.png',
+        thumb: a.hasImage === false ? '' : '/static/quanty-px-sm.png'
       };
     }
     function find(id) {
@@ -241,15 +260,16 @@
         var map = new Map();
         arts.forEach(function (a) { a.tags.forEach(function (t) { map.set(t, (map.get(t) || 0) + 1); }); });
         var tags = Array.from(map.entries()).sort(function (a, b) { return b[1] - a[1] || a[0].localeCompare(b[0], 'ru'); })
-          .map(function (e) { return { name: e[0], count: e[1] }; });
+          .map(function (e) { return { tag: e[0], count: e[1] }; });
         return { status: 200, body: { tags: tags } };
       }
       if (method === 'GET' && path === '/api/gallery/art-of-day') {
+        var pool = arts.filter(function (a) { return a.hasImage !== false; });
+        if (!pool.length) return { status: 404, body: { error: 'В галерее пока нет артов' } };
         var date = new Date(now).toISOString().slice(0, 10);
         var h = 0;
         for (var i = 0; i < date.length; i++) h = (h * 33 + date.charCodeAt(i)) >>> 0;
-        var pick = arts.length ? present(arts[h % arts.length], auth) : null;
-        return { status: 200, body: { date: date, art: pick } };
+        return { status: 200, body: { date: date, tz: 'Asia/Yekaterinburg', art: present(pool[h % pool.length], auth) } };
       }
       if (method === 'GET' && path === '/api/gallery') {
         var sort = u.searchParams.get('sort') === 'top' ? 'top' : 'new';
@@ -260,9 +280,11 @@
           if (sort === 'top' && b.likes !== a.likes) return b.likes - a.likes;
           return String(b.createdAt).localeCompare(String(a.createdAt));
         });
+        var total = list.length;
+        var pages = total ? Math.ceil(total / PAGE_SIZE) : 0;
         var start = (page - 1) * PAGE_SIZE;
-        var items = list.slice(start, start + PAGE_SIZE);
-        return { status: 200, body: { page: page, pageSize: PAGE_SIZE, sort: sort, tag: tag, hasMore: start + items.length < list.length, items: items } };
+        var slice = list.slice(start, start + PAGE_SIZE);
+        return { status: 200, body: { arts: slice, page: page, pageSize: PAGE_SIZE, pages: pages, total: total, sort: sort, tag: tag || null, hasMore: page < pages } };
       }
       var m = /^\/api\/gallery\/([^/]+)(?:\/(like|share))?$/.exec(path);
       if (!m) return { status: 404, body: { error: 'not found' } };
@@ -293,6 +315,10 @@
     };
   }
   function installMock(win, opts) {
+    opts = opts || {};
+    var host = '';
+    try { host = (win.location && win.location.hostname) || ''; } catch (e) {}
+    if (!opts.force && !isLocalHost(host)) return null;
     var api = createGalleryApi(opts);
     var orig = win.fetch ? win.fetch.bind(win) : null;
     win.fetch = function (input, init) {
@@ -424,10 +450,10 @@
       if (!host) return;
       if (!aotd) { host.innerHTML = ''; return; }
       host.innerHTML = '<button type="button" class="card aotd" data-id="' + esc(aotd.id) + '">' +
-        '<img src="' + esc(aotd.image) + '" alt="' + esc(aotd.title) + '"' + (pix(aotd) ? ' class="pix"' : '') + ' decoding="async">' +
+        '<img src="' + esc(aotd.image) + '" alt="' + esc(aotd.title || 'Арт') + '"' + (pix(aotd) ? ' class="pix"' : '') + ' decoding="async">' +
         '<span class="aotd-meta"><span class="pill">' + icon('spark') + ' Арт дня</span>' +
-        '<b>' + esc(aotd.title) + '</b>' +
-        '<small>' + esc(aotd.author || '') + ' ' + icon(aotd.liked ? 'heart_on' : 'heart') + ' ' + aotd.likes + '</small></span></button>';
+        (aotd.title ? '<b>' + esc(aotd.title) + '</b>' : '') +
+        '<small>' + (aotd.author ? esc(aotd.author) + ' ' : '') + icon(aotd.liked ? 'heart_on' : 'heart') + ' ' + aotd.likes + '</small></span></button>';
     }
     function paintTags() {
       var host = $('gTags');
@@ -444,8 +470,8 @@
       b.type = 'button';
       b.className = 'gcell' + (a.liked ? ' liked' : '');
       b.dataset.id = a.id;
-      b.innerHTML = '<img alt="' + esc(a.title) + '" data-src="' + esc(a.thumb || a.image) + '"' + (pix(a) ? ' class="pix"' : '') + ' decoding="async" loading="lazy">' +
-        '<span class="gcap"><b>' + esc(a.title) + '</b><em>' + icon(a.liked ? 'heart_on' : 'heart') + ' ' + a.likes + '</em></span>';
+      b.innerHTML = '<img alt="' + esc(a.title || 'Арт') + '" data-src="' + esc(a.thumb || a.image) + '"' + (pix(a) ? ' class="pix"' : '') + ' decoding="async" loading="lazy">' +
+        '<span class="gcap">' + (a.title ? '<b>' + esc(a.title) + '</b>' : '') + '<em>' + icon(a.liked ? 'heart_on' : 'heart') + ' ' + a.likes + '</em></span>';
       watchImg(b.querySelector('img'));
       return b;
     }
@@ -484,10 +510,10 @@
       resetZoom(false);
       if (img) {
         img.classList.toggle('pix', pix(a));
-        img.alt = a.title;
+        img.alt = a.title || 'Арт';
         img.src = a.image || a.thumb || '';
       }
-      if (titleEl) titleEl.textContent = a.title;
+      if (titleEl) { titleEl.hidden = !a.title; titleEl.textContent = a.title || ''; }
       if (subEl) subEl.textContent = [a.author, (a.tags || []).slice(0, 3).join(' · ')].filter(Boolean).join(' · ');
       if (posEl) posEl.textContent = (index + 1) + ' / ' + (hasMore ? String(items.length) + '+' : String(items.length));
       paintLike(a, false);
@@ -553,7 +579,7 @@
       return job;
     }
     function loadMore() {
-      if (paging || !hasMore || !items.length) return Promise.resolve();
+      if (paging || !hasMore) return Promise.resolve();
       if (!tabVisible() && !open) return Promise.resolve();
       paging = true;
       var token = gen;
@@ -563,9 +589,9 @@
         if (token !== gen) return;
         if (!res.ok) { hasMore = false; fail('Не удалось загрузить ещё.'); return; }
         var data = normalizePage(res.body);
-        if (!data.items.length) { hasMore = false; return; }
         page = want;
         hasMore = data.hasMore;
+        if (!data.items.length) return;
         var seen = {};
         items.forEach(function (a) { seen[a.id] = 1; });
         data.items.forEach(function (a) { if (!seen[a.id]) items.push(a); });
@@ -634,16 +660,16 @@
         syncSame(a.id, body.liked, body.likes, false);
       }).finally(function () { likeLock = false; });
     }
-    function openLink(plan) {
+    function openLink(href) {
       var app = tg();
-      if (app && app.openTelegramLink) { app.openTelegramLink(plan.href); return; }
+      if (app && app.openTelegramLink) { app.openTelegramLink(href); return; }
       var w = null;
-      try { w = root.open(plan.href, '_blank', 'noopener'); } catch (e) {}
+      try { w = root.open(href, '_blank', 'noopener'); } catch (e) {}
       if (w) return;
       var clip = root.navigator && root.navigator.clipboard;
       if (clip && clip.writeText) {
-        clip.writeText(plan.start).then(function () { say('Ссылка скопирована'); }).catch(function () { say(plan.start); });
-      } else say(plan.start);
+        clip.writeText(href).then(function () { say('Ссылка скопирована'); }).catch(function () { say(href); });
+      } else say(href);
     }
     function doShare(a) {
       if (!a) return;
@@ -653,23 +679,16 @@
         var plan = planShare({
           preparedMessageId: prepared,
           canShareMessage: !!(app && ver('8.0') && typeof app.shareMessage === 'function'),
-          canSwitchInline: !!(app && typeof app.switchInlineQuery === 'function'),
-          id: a.id,
-          title: a.title,
-          bot: BOT
+          postUrl: a.postUrl
         });
         if (plan.type === 'shareMessage') {
           try {
             app.shareMessage(plan.preparedMessageId, function (ok) { say(ok ? 'Отправлено ✅' : 'Не отправлено'); });
             return;
           } catch (e) {}
-          if (app && typeof app.switchInlineQuery === 'function') {
-            try { app.switchInlineQuery(plan.query, plan.chats); return; } catch (e2) {}
-          }
-        } else if (plan.type === 'inline') {
-          try { app.switchInlineQuery(plan.query, plan.chats); return; } catch (e3) {}
         }
-        openLink(plan);
+        if (plan.href) openLink(plan.href);
+        else say('Нет ссылки на пост');
       };
       client.share(a.id).then(function (res) {
         run(res.ok ? String((res.body && res.body.preparedMessageId) || '') : '');
