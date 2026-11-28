@@ -7,7 +7,7 @@ import { setDiscordSender } from './publish.ts';
 import { setDiscordEngagement } from './artmeta.ts';
 import { isShuttingDown, reportError, setDiscordStatus } from './monitor.ts';
 import { checkBot } from './ratelimit.ts';
-import { fetchWithTimeout, logError, retryConnect } from './net.ts';
+import { errText, fetchWithTimeout, logError, retryConnect } from './net.ts';
 import { onShutdown } from './shutdown.ts';
 
 const TOO_FAST = 'Слишком часто. Подожди немного.';
@@ -57,11 +57,11 @@ export async function startDiscord() {
     try { await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: COMMANDS }); console.log(`[discord] commands registered in guild ${guildId}`); }
     catch (e) {
       logError('discord', e);
-      reportError('discord', `команды не зарегистрированы: ${(e as any)?.message || e}`).catch(() => {});
+      reportError('discord', `команды не зарегистрированы: ${errText(e)}`).catch(() => {});
     }
   };
   client.on('error', (e: any) => {
-    const message = String(e?.message || e);
+    const message = errText(e);
     setDiscordStatus('error', message);
     reportError('discord', message).catch(() => {});
   });
@@ -223,9 +223,9 @@ export async function startDiscord() {
 
   await client.login(token);
   } catch (e: any) {
-    const message = String(e?.message || e);
+    const message = errText(e);
     setDiscordStatus('error', message);
-    console.error('[discord] start error', e);
+    console.error(`[discord] start error: ${message}`);
     await reportError('discord', `не удалось запустить: ${message}`).catch(() => {});
   }
 }

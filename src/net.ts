@@ -100,13 +100,32 @@ export function errorCode(e: unknown): string {
   return code || 'fetch failed';
 }
 
-export function redact(text: string): string {
-  let out = String(text ?? '');
-  for (const key of ['TELEGRAM_BOT_TOKEN', 'DISCORD_BOT_TOKEN', 'ADMIN_TOKEN', 'LAPTOP_KEY', 'PUBLISH_KEY', 'TELEGRAM_WEBHOOK_SECRET']) {
-    const v = process.env[key];
-    if (v && v.length >= 8) out = out.split(v).join('[redacted]');
+const SECRET_ENV = ['TELEGRAM_BOT_TOKEN', 'DISCORD_BOT_TOKEN', 'ADMIN_TOKEN', 'LAPTOP_KEY', 'PUBLISH_KEY', 'TELEGRAM_WEBHOOK_SECRET'];
+/** Any other env variable whose name looks like a secret is masked too. */
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|_KEY$)/i;
+/** Bare Telegram bot token (<bot id>:<35 chars>), with or without the `bot` URL prefix. */
+const BOT_TOKEN = /\b\d{5,16}:[A-Za-z0-9_-]{30,}/g;
+
+function secretValues(env: NodeJS.ProcessEnv): string[] {
+  const out = new Set<string>();
+  for (const [k, v] of Object.entries(env)) {
+    if (!v || v.length < 8) continue;
+    if (SECRET_ENV.includes(k) || SECRET_NAME.test(k)) out.add(v);
   }
-  return out.replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot[redacted]');
+  return [...out].sort((a, b) => b.length - a.length); // longest first
+}
+
+/** Mask secret env values and anything shaped like a Telegram bot token. Used for logs, monitor events and owner alerts. */
+export function redact(text: string, env: NodeJS.ProcessEnv = process.env): string {
+  let out = String(text ?? '');
+  for (const v of secretValues(env)) out = out.split(v).join('[redacted]');
+  return out.replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot[redacted]').replace(BOT_TOKEN, '[redacted]');
+}
+
+/** One-line, redacted error message (no object or stack dump), for alerts and short log lines. */
+export function errText(e: unknown, max = 300): string {
+  const raw = e instanceof Error ? e.message : e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e ?? '');
+  return redact(raw).replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 export function logError(scope: string, e: unknown) {
