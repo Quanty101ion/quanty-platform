@@ -126,7 +126,7 @@ export async function handleCommand(c: Cmd, deps: Deps): Promise<any> {
     case 'contest': return contestsPayload(`dc:${c.userId}`);
     case 'entry': {
       const open = listContests({}).filter((x: any) => x.phase === 'submit');
-      const cid = c.contestId || (open.length === 1 ? open[0].id : 0);
+      const cid = c.contestId || (open.length === 1 ? open[0]?.id ?? 0 : 0);
       if (!cid) return { content: open.length ? 'Укажи номер конкурса: /entry contest:…' : 'Сейчас нет конкурса, который принимает работы.', ephemeral: true };
       const r = submitEntry(cid, `dc:${c.userId}`, c.userName, c.title || '', c.text || '');
       return { content: r.ok ? `🎨 Работа принята в конкурс #${cid}.` : `⚠️ ${r.error}`, ephemeral: true };

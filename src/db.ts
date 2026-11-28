@@ -113,6 +113,14 @@ export function saveHeartbeat(status: unknown) {
   db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
     .run('heartbeat', JSON.stringify({ receivedAt: new Date().toISOString(), status }));
 }
+export function dbHealthy(): boolean {
+  try { return Number((db.prepare('SELECT 1 AS ok').get() as { ok?: number } | undefined)?.ok) === 1; }
+  catch { return false; }
+}
+export function closeDb() {
+  try { db.close(); } catch { /* already closed */ }
+}
+
 export function laptopStatus() {
   const r = db.prepare('SELECT v FROM kv WHERE k = ?').get('heartbeat') as any;
   if (!r) return { online: false, lastHeartbeat: null, status: null };

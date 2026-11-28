@@ -6,6 +6,7 @@ import { db, pollResults, addOption } from './db.ts';
 import { tg } from './tgapi.ts';
 import { awardXp } from './community.ts';
 import { h } from './format.ts';
+import { logError } from './net.ts';
 
 const TZ_OFFSET_MS = 5 * 3_600_000; // Asia/Yekaterinburg
 const DAY = 86_400_000;
@@ -137,5 +138,5 @@ type Hook = (info: ArtInfo) => Promise<void>;
 const hooks: Hook[] = [];
 export const onArtPublished = (f: Hook) => { hooks.push(f); };
 export function emitArtPublished(info: ArtInfo) {
-  for (const f of hooks) f(info).catch(e => console.error('[hook] error', e));
+  for (const f of hooks) f(info).catch(e => logError('hook', e));
 }
