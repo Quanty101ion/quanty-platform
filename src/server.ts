@@ -95,7 +95,7 @@ const server = createServer(async (req, res) => {
     if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
-    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'blackhole-sm.jpg');
+    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'quanty-px-sm.png');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
     if (m === 'POST' && p === '/tg/webhook') {

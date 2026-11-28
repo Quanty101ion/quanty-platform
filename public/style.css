@@ -32,7 +32,7 @@ a{color:var(--accent)}
 /* header */
 .top{display:flex;align-items:center;gap:14px;padding:calc(18px + env(safe-area-inset-top)) 4px 14px}
 .avatar{position:relative;width:56px;height:56px;border-radius:50%;flex:none;padding:2px;background:conic-gradient(from 0deg,var(--accent),var(--pink),var(--accent2),var(--accent));animation:spin 9s linear infinite;box-shadow:var(--glow)}
-.avatar img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--bg);animation:spin 9s linear infinite reverse}
+.avatar img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--bg);image-rendering:pixelated;image-rendering:crisp-edges}
 @keyframes spin{to{transform:rotate(360deg)}}
 .top h1{margin:0;font-size:22px;letter-spacing:.2px;background:linear-gradient(90deg,var(--text),var(--accent) 70%,var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent}
 .top small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
@@ -186,12 +186,9 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
   .splash{transition-duration:.25s}
 }
 
-/* splash: slowly rotating black hole */
-.splash .ava img{animation:spl-spin 26s linear infinite;transform-origin:50% 50%}
+/* splash / header: pixel Quanty avatar stays upright (ring still spins) */
+.splash .ava img{image-rendering:pixelated;image-rendering:crisp-edges}
 @keyframes spl-spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.splash .ava img{animation:none}}
-.avatar img{animation:spl-spin 60s linear infinite}
-@media (prefers-reduced-motion:reduce){.avatar img{animation:none}}
 
 /* stats chart */
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}

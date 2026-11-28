@@ -151,7 +151,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
-        method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/blackhole.jpg`, caption, parse_mode: 'HTML',
+        method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty-px.png`, caption, parse_mode: 'HTML',
         ...(isPrivate ? { message_effect_id: EFFECT_CONFETTI } : {}),
         reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote', style: 'success' }]] },
       }, react('❤')];
@@ -224,7 +224,7 @@ export async function preparePollShare(userId: number, publicUrl: string): Promi
     user_id: userId,
     result: {
       type: 'article', id: 'quanty-poll-' + Date.now(), title: 'Голосование за следующий арт Кванти', description: 'Выбери, какой арт будет следующим 🦊',
-      thumbnail_url: `${publicUrl}/static/blackhole-sm.jpg`,
+      thumbnail_url: `${publicUrl}/static/quanty-px-sm.png`,
       input_message_content: { message_text: pollHtml(), parse_mode: 'HTML', link_preview_options: { is_disabled: true } },
       reply_markup: { inline_keyboard: [[{ text: '🗳 Проголосовать', url: `https://t.me/${BOT_USERNAME}?start=vote`, style: 'primary' }]] },
     },
