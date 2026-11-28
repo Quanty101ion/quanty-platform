@@ -2,11 +2,11 @@ import { COMMANDS, handleCommand, handleButton, crosspostPayload, crosspostChann
 import { awardXp, onLevelUp, rolePlan, lastWeekChampion, weekStart, rememberDiscordArt, isDiscordArt } from './community.ts';
 import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
-import { tg, TOKEN as TG_TOKEN } from './tgapi.ts';
+import { tg, TOKEN as TG_TOKEN, uploadTimeoutMs } from './tgapi.ts';
 import { setDiscordSender } from './publish.ts';
 import { setDiscordEngagement } from './artmeta.ts';
 import { checkBot } from './ratelimit.ts';
-import { fetchWithTimeout, logError, netAttempts, netTimeoutMs, retryConnect } from './net.ts';
+import { fetchWithTimeout, logError, retryConnect } from './net.ts';
 
 const TOO_FAST = 'Слишком часто. Подожди немного.';
 let discordClient: { destroy: () => Promise<void> | void } | null = null;
@@ -27,8 +27,11 @@ export async function startDiscord() {
   const d = await import('discord.js');
   const { Client, GatewayIntentBits, REST, Routes } = d as any;
   const { Partials } = d as any;
-  const timeout = netTimeoutMs();
-  const retries = Math.max(0, netAttempts() - 1);
+  // One REST timeout for all calls; art cross-posts upload files up to 10 MB, so use the upload timeout (~60 s).
+  const timeout = uploadTimeoutMs();
+  // discord.js REST retries timeouts and 5xx on its own, including message sends: a timed-out
+  // post may already be in the channel. No hidden retries here; callers decide.
+  const retries = 0;
   // GuildMessages: count activity for XP (message content is NOT read, no privileged intent needed). Reactions: XP for reactions on art posts.
   const client = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions],
@@ -147,7 +150,7 @@ export async function startDiscord() {
       try {
         const f = await tg('getFile', { file_id: info.fileId });
         if (f.ok) {
-          const r = await retryConnect(() => fetchWithTimeout(`https://api.telegram.org/file/bot${TG_TOKEN}/${f.result.file_path}`));
+          const r = await retryConnect(() => fetchWithTimeout(`https://api.telegram.org/file/bot${TG_TOKEN}/${f.result.file_path}`, {}, uploadTimeoutMs()));
           if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
         }
       } catch (e) { logError('discord', e); }

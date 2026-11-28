@@ -1,17 +1,55 @@
-import { errorCode, fetchWithTimeout, logError, netAttempts, redact, retryableConnectError, retryDelayMs, sleep } from './net.ts';
+import { errorCode, fetchWithTimeout, logError, netAttempts, readEnvInt, redact, retryDelayMs, safeConnectError, sleep, timeoutError } from './net.ts';
 
 export const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 
 /**
- * Bot API call. Never throws: network failures come back as { ok: false }.
- * Single retry loop (the resilient Bot API path): connect failures and attempt timeouts,
- * plus 429 / 502 / 503 / 504. Each attempt is bounded by NET_TIMEOUT_MS; backoff is the
- * original 1.5s·n schedule plus jitter. Buffer values become multipart uploads.
+ * Methods that are safe to repeat when the outcome is unknown (attempt timeout, 5xx):
+ * reads, webhook setup, callback answers and edits converge to the same state.
+ * Everything else (send*, sendDocument, sendPoll, …) may already have been delivered,
+ * so it is repeated only when the request provably never reached Telegram or on 429.
+ */
+const IDEMPOTENT = new Set(['getMe', 'getFile', 'answerCallbackQuery', 'setWebhook', 'getChatMember']);
+export function isIdempotentMethod(method: string): boolean {
+  return IDEMPOTENT.has(method) || method.startsWith('editMessage');
+}
+
+/** 429 with retry_after above this goes back to the caller (queues reschedule) instead of blocking here. */
+const MAX_INLINE_RETRY_AFTER_MS = 30_000;
+
+export const uploadTimeoutMs = () => readEnvInt('NET_UPLOAD_TIMEOUT_MS', 60_000, 1_000, 300_000);
+
+export type RetryDecision = { retry: false } | { retry: true; waitMs: number };
+
+/** Response-level retry policy (exported for tests). */
+export function retryAfterResponse(method: string, status: number, j: any, attempt: number): RetryDecision {
+  if (status === 429) {
+    const ra = Number(j?.parameters?.retry_after);
+    if (!Number.isFinite(ra) || ra <= 0) return { retry: true, waitMs: retryDelayMs(attempt) };
+    const ms = Math.round(ra * 1000);
+    if (ms > MAX_INLINE_RETRY_AFTER_MS) return { retry: false };
+    return { retry: true, waitMs: ms + Math.floor(Math.random() * 300) };
+  }
+  if (status >= 500 && status <= 599 && isIdempotentMethod(method)) return { retry: true, waitMs: retryDelayMs(attempt) };
+  return { retry: false };
+}
+
+/** Error-level retry policy (exported for tests). ETIMEDOUT / attempt timeout = outcome unknown. */
+export function retryAfterError(method: string, e: unknown): boolean {
+  if (safeConnectError(e)) return true;
+  return isIdempotentMethod(method) && timeoutError(e);
+}
+
+/**
+ * Bot API call. Never throws: network failures come back as { ok: false, description: 'network error: CODE' }.
+ * One retry loop, NET_RETRY_ATTEMPTS attempts, each bounded by NET_TIMEOUT_MS
+ * (NET_UPLOAD_TIMEOUT_MS, ~60 s, for multipart uploads). Backoff is the 1.5s·n schedule plus jitter.
+ * Buffer values become multipart uploads.
  */
 export async function tg(method: string, body: Record<string, unknown> = {}) {
   const attempts = netAttempts();
+  const hasBin = Object.values(body).some(v => v instanceof Uint8Array);
+  const timeoutMs = hasBin ? uploadTimeoutMs() : undefined;
   const build = (): RequestInit => {
-    const hasBin = Object.values(body).some(v => v instanceof Uint8Array);
     if (!hasBin) return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
     const fd = new FormData();
     for (const [k, v] of Object.entries(body)) {
@@ -23,19 +61,16 @@ export async function tg(method: string, body: Record<string, unknown> = {}) {
   };
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
-      const r = await fetchWithTimeout(`https://api.telegram.org/bot${TOKEN}/${method}`, build());
+      const r = await fetchWithTimeout(`https://api.telegram.org/bot${TOKEN}/${method}`, build(), timeoutMs);
       const j: any = await r.json().catch(() => ({ ok: false, error_code: r.status }));
-      const retryStatus = r.status === 429 || r.status === 502 || r.status === 503 || r.status === 504;
-      if (retryStatus && attempt + 1 < attempts) {
-        const ra = Number(j?.parameters?.retry_after);
-        const wait = Number.isFinite(ra) && ra > 0 ? Math.min(30_000, Math.round(ra * 1000)) + Math.floor(Math.random() * 300) : retryDelayMs(attempt);
-        await sleep(wait);
-        continue;
+      if (!j.ok && attempt + 1 < attempts) {
+        const d = retryAfterResponse(method, r.status, j, attempt);
+        if (d.retry) { await sleep(d.waitMs); continue; }
       }
       if (!j.ok) console.error(redact(`[tg] ${method} failed: ${j.description || r.status}`));
       return j;
     } catch (e) {
-      if (attempt + 1 < attempts && retryableConnectError(e)) {
+      if (attempt + 1 < attempts && retryAfterError(method, e)) {
         await sleep(retryDelayMs(attempt));
         continue;
       }

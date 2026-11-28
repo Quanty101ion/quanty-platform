@@ -79,3 +79,18 @@ test('production start command is node itself', async () => {
   assert.doesNotMatch(docker, /CMD \[.npm/);
   assert.match(railway, /node --disable-warning=ExperimentalWarning src\/server\.ts/);
 });
+
+test('safeConnectError: only "connection never opened" codes; timeoutError: ETIMEDOUT and attempt timeouts', () => {
+  const withCause = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(code), { code }) });
+  for (const c of ['ECONNREFUSED', 'ENETUNREACH', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']) {
+    assert.strictEqual(net.safeConnectError(withCause(c)), true, c);
+    assert.strictEqual(net.timeoutError(withCause(c)), false, c);
+  }
+  assert.strictEqual(net.safeConnectError(withCause('ETIMEDOUT')), false);
+  assert.strictEqual(net.timeoutError(withCause('ETIMEDOUT')), true);
+  const abort = Object.assign(new Error('aborted'), { name: 'TimeoutError' });
+  assert.strictEqual(net.safeConnectError(abort), false);
+  assert.strictEqual(net.timeoutError(abort), true);
+  assert.strictEqual(net.safeConnectError(withCause('ECONNRESET')), false);
+  assert.strictEqual(net.timeoutError(withCause('ECONNRESET')), false);
+});

@@ -21,6 +21,10 @@ for (const [addr, prefix] of [
 const CONNECT_ERRORS = new Set([
   'ETIMEDOUT', 'ENETUNREACH', 'ECONNREFUSED', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT',
 ]);
+/** The connection was never opened, so nothing was sent: safe to repeat any request. ETIMEDOUT is not here. */
+const SAFE_CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENETUNREACH', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+/** The request may have been written: repeat only idempotent requests. */
+const TIMEOUT_ERRORS = new Set(['ETIMEDOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
 
 export function readEnvInt(name: string, def: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -54,7 +58,7 @@ function walkErrors(e: unknown, visit: (err: any) => void) {
   rec(e, 0);
 }
 
-/** True when the TCP connection was not established (or the attempt timed out before a response). */
+/** Connect failure or attempt timeout. Only for idempotent requests (file download GET); tg() uses safeConnectError/timeoutError. */
 export function retryableConnectError(e: unknown): boolean {
   let hit = false;
   walkErrors(e, err => {
@@ -64,6 +68,26 @@ export function retryableConnectError(e: unknown): boolean {
     if (typeof err.message === 'string' && /ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|Connect Timeout/i.test(err.message)) hit = true;
   });
   return hit;
+}
+
+/** True only when the TCP connection was not established (ECONNREFUSED, ENETUNREACH, EAI_AGAIN, UND_ERR_CONNECT_TIMEOUT). */
+export function safeConnectError(e: unknown): boolean {
+  let hit = false;
+  walkErrors(e, err => {
+    const code = typeof err.code === 'string' ? err.code : '';
+    if (SAFE_CONNECT_ERRORS.has(code) || err.name === 'ConnectTimeoutError') hit = true;
+  });
+  return hit;
+}
+
+/** True for an attempt timeout or ETIMEDOUT: the request may already have reached the server. */
+export function timeoutError(e: unknown): boolean {
+  let hit = false;
+  walkErrors(e, err => {
+    const code = typeof err.code === 'string' ? err.code : '';
+    if (TIMEOUT_ERRORS.has(code) || err.name === 'TimeoutError') hit = true;
+  });
+  return hit && !safeConnectError(e);
 }
 
 export function errorCode(e: unknown): string {
