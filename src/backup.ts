@@ -1,8 +1,11 @@
 /**
  * Consistent SQLite snapshots (VACUUM INTO) for the Railway volume.
- * Once a day at BACKUP_AT in Asia/Yekaterinburg (UTC+5, no DST), keep BACKUP_KEEP
- * files in BACKUP_DIR (default $DATA_DIR/backups). Sending the file to the owner
- * in Telegram is off unless BACKUP_SEND_TELEGRAM=1.
+ * Once a day at BACKUP_AT in Asia/Yekaterinburg (UTC+5, no DST), keep BACKUP_KEEP daily
+ * files in BACKUP_DIR (default $DATA_DIR/backups). Manual snapshots (POST /api/admin/backups)
+ * are named quanty-manual-*.db and rotate separately (BACKUP_KEEP_MANUAL), so they never push
+ * the daily ones out. Sending the file to the owner in Telegram is off unless
+ * BACKUP_SEND_TELEGRAM=1; files above 49 MB stay local only. sendDocument is not idempotent,
+ * so tg() never repeats it after a timeout (only when the connection provably never opened).
  * VACUUM INTO writes a self-contained snapshot of committed data, including the WAL.
  * It cannot run inside a transaction, so a busy connection is retried and then failed
  * rather than copying uncommitted rows.
@@ -13,11 +16,22 @@ import { join, resolve, dirname } from 'node:path';
 import { db } from './db.ts';
 import { ownerTelegramId } from './auth.ts';
 import { tg, TOKEN } from './tgapi.ts';
+import { errText } from './net.ts';
+import { onShutdown } from './shutdown.ts';
 
 export const TZ_NAME = 'Asia/Yekaterinburg';
 export const TZ_OFFSET_MS = 5 * 3_600_000;
 export const TELEGRAM_BACKUP_LIMIT = 49 * 1024 * 1024;
-export const BACKUP_NAME = /^quanty-\d{8}-\d{6}\.db$/;
+/** Daily (quanty-YYYYMMDD-HHMMSS.db) or manual (quanty-manual-YYYYMMDD-HHMMSS.db). */
+export const BACKUP_NAME = /^quanty-(?:manual-)?\d{8}-\d{6}\.db$/;
+const STAMP = /^quanty-(manual-)?(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})\.db$/;
+const TMP_NAME = /^quanty-(?:manual-)?\d{8}-\d{6}\.db\.tmp$/;
+/** A .tmp older than this is left over from a crash mid-snapshot. */
+export const STALE_TMP_MS = 60 * 60_000;
+/** Delays after consecutive failed scheduled backups: 1, 5, then 30 minutes. */
+export const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000];
+
+export type BackupKind = 'daily' | 'manual';
 
 const ON = new Set(['1', 'true', 'yes', 'on']);
 const OFF = new Set(['0', 'false', 'no', 'off']);
@@ -25,6 +39,7 @@ const OFF = new Set(['0', 'false', 'no', 'off']);
 export type BackupConfig = {
   dir: string;
   keep: number;
+  keepManual: number;
   hour: number;
   minute: number;
   sendTelegram: boolean;
@@ -49,6 +64,7 @@ export function backupConfig(env: NodeJS.ProcessEnv = process.env): BackupConfig
   return {
     dir: env.BACKUP_DIR || join(dataDir, 'backups'),
     keep: intIn(env.BACKUP_KEEP, 7, 1, 100),
+    keepManual: intIn(env.BACKUP_KEEP_MANUAL, 3, 1, 100),
     hour, minute, sendTelegram: send, enabled,
   };
 }
@@ -62,14 +78,17 @@ export function localParts(ms: number) {
 export function atLocal(y: number, mo: number, d: number, hh: number, mi: number, ss = 0) {
   return Date.UTC(y, mo, d, hh, mi, ss) - TZ_OFFSET_MS;
 }
-export function backupFileName(now: number): string {
+export function backupFileName(now: number, kind: BackupKind = 'daily'): string {
   const p = localParts(now);
-  return `quanty-${p.y}${pad(p.mo + 1)}${pad(p.d)}-${pad(p.hh)}${pad(p.mi)}${pad(p.ss)}.db`;
+  return `quanty-${kind === 'manual' ? 'manual-' : ''}${p.y}${pad(p.mo + 1)}${pad(p.d)}-${pad(p.hh)}${pad(p.mi)}${pad(p.ss)}.db`;
+}
+export function backupKind(name: string): BackupKind {
+  return name.startsWith('quanty-manual-') ? 'manual' : 'daily';
 }
 export function stampToMs(name: string): number | null {
-  const m = /^quanty-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})\.db$/.exec(name);
+  const m = STAMP.exec(name);
   if (!m) return null;
-  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]), hh = Number(m[4]), mi = Number(m[5]), ss = Number(m[6]);
+  const y = Number(m[2]), mo = Number(m[3]), d = Number(m[4]), hh = Number(m[5]), mi = Number(m[6]), ss = Number(m[7]);
   if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mi > 59 || ss > 59) return null;
   return atLocal(y, mo - 1, d, hh, mi, ss);
 }
@@ -86,7 +105,7 @@ export function nextRunAt(now: number, hour: number, minute: number): number {
   return ts;
 }
 
-/** Today's slot has passed and the newest snapshot is older than that slot (or missing). */
+/** Today's slot has passed and the newest daily snapshot is older than that slot (or missing). */
 export function backupDue(now: number, hour: number, minute: number, lastBackupMs: number | null): boolean {
   const p = localParts(now);
   const slot = atLocal(p.y, p.mo, p.d, hour, minute, 0);
@@ -104,33 +123,45 @@ export function planBackup(now: number, hour: number, minute: number, lastBackup
   return { run: false, waitMs: Math.max(1000, nextRunAt(now, hour, minute) - now) };
 }
 
-export type BackupFile = { name: string; bytes: number; mtimeMs: number };
+/** Delay before the next scheduled attempt after `failures` consecutive failures (>= 1). */
+export function retryDelayMs(failures: number): number {
+  return RETRY_DELAYS_MS[Math.min(Math.max(1, failures), RETRY_DELAYS_MS.length) - 1];
+}
 
-export function listBackupFiles(dir: string): BackupFile[] {
+export type BackupFile = { name: string; bytes: number; mtimeMs: number; kind: BackupKind };
+
+/** Newest first. Only names matching BACKUP_NAME; optionally one kind. */
+export function listBackupFiles(dir: string, kind?: BackupKind): BackupFile[] {
   let names: string[] = [];
   try { names = readdirSync(dir); } catch { return []; }
   const out: BackupFile[] = [];
   for (const name of names) {
     if (!BACKUP_NAME.test(name)) continue;
+    const k = backupKind(name);
+    if (kind && k !== kind) continue;
     try {
       const st = statSync(join(dir, name));
       if (!st.isFile()) continue;
-      out.push({ name, bytes: st.size, mtimeMs: st.mtimeMs });
+      out.push({ name, bytes: st.size, mtimeMs: st.mtimeMs, kind: k });
     } catch { /* raced with delete */ }
   }
-  out.sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
+  out.sort((a, b) => ((stampToMs(b.name) ?? 0) - (stampToMs(a.name) ?? 0)) || (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
   return out;
 }
 
+/** Newest daily snapshot time: manual ones do not count towards the daily slot. */
 export function newestBackupMs(dir: string): number | null {
-  const files = listBackupFiles(dir);
+  const files = listBackupFiles(dir, 'daily');
   if (!files.length) return null;
   return stampToMs(files[0].name);
 }
 
-/** Delete oldest snapshots beyond `keep`. Never removes a non-matching file, and always keeps `protect` (the file just written). */
-export function rotateBackups(dir: string, keep: number, protect?: string): string[] {
-  const files = listBackupFiles(dir);
+/**
+ * Delete the oldest snapshots of one kind beyond `keep`. Never removes a non-matching file or a
+ * file of the other kind, and always keeps `protect` (the file just written).
+ */
+export function rotateBackups(dir: string, keep: number, protect?: string, kind: BackupKind = protect ? backupKind(protect) : 'daily'): string[] {
+  const files = listBackupFiles(dir, kind);
   const keepSet = new Set<string>();
   if (protect) keepSet.add(protect);
   for (const f of files) {
@@ -140,8 +171,25 @@ export function rotateBackups(dir: string, keep: number, protect?: string): stri
   const removed: string[] = [];
   for (const f of files) {
     if (keepSet.has(f.name)) continue;
-    unlinkSync(join(dir, f.name));
-    removed.push(f.name);
+    try { unlinkSync(join(dir, f.name)); removed.push(f.name); }
+    catch (e) { console.error(`[backup] rotate: cannot remove ${f.name}: ${errText(e)}`); }
+  }
+  return removed;
+}
+
+/** Remove quanty-*.db.tmp files older than `maxAgeMs` (left behind by a crash mid-snapshot). */
+export function cleanStaleTmp(dir: string, now = Date.now(), maxAgeMs = STALE_TMP_MS): string[] {
+  let names: string[] = [];
+  try { names = readdirSync(dir); } catch { return []; }
+  const removed: string[] = [];
+  for (const name of names) {
+    if (!TMP_NAME.test(name)) continue;
+    try {
+      const st = statSync(join(dir, name));
+      if (!st.isFile() || now - st.mtimeMs < maxAgeMs) continue;
+      unlinkSync(join(dir, name));
+      removed.push(name);
+    } catch { /* raced with delete */ }
   }
   return removed;
 }
@@ -151,10 +199,11 @@ export function openBackup(name: string, dir = backupConfig().dir): { name: stri
   const root = resolve(dir);
   const full = resolve(root, name);
   if (full !== join(root, name)) return null;
-  if (!existsSync(full)) return null;
-  const st = statSync(full);
-  if (!st.isFile()) return null;
-  return { name, path: full, bytes: st.size };
+  try {
+    const st = statSync(full);
+    if (!st.isFile()) return null;
+    return { name, path: full, bytes: st.size };
+  } catch { return null; }
 }
 
 function verifySnapshot(file: string) {
@@ -183,7 +232,7 @@ export function snapshotDatabase(database: DatabaseSync, destFile: string) {
   }
 }
 
-export type BackupInfo = { name: string; bytes: number; createdAt: string };
+export type BackupInfo = { name: string; bytes: number; createdAt: string; kind: BackupKind };
 export type CreateResult =
   | { ok: true; backup: BackupInfo; telegram: 'sent' | 'skipped' | 'failed' }
   | { ok: false; status: number; error: string };
@@ -203,22 +252,28 @@ export function _setBackupSender(f: BackupSender | null) { sender = f || default
 
 let onFailure: (message: string) => void = (message) => console.error('[backup]', message);
 export function setBackupFailureHook(fn: (message: string) => void) { onFailure = fn; }
+function fail(message: string) {
+  try { onFailure(message); } catch (e) { console.error(`[backup] failure hook: ${errText(e)}`); }
+}
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 let running = false;
 export function backupInProgress() { return running; }
 
-export async function createBackupNow(now = Date.now()): Promise<CreateResult> {
+/** Never throws: every failure comes back as { ok: false }. */
+export async function createBackupNow(now = Date.now(), kind: BackupKind = 'daily'): Promise<CreateResult> {
   if (running) return { ok: false, status: 409, error: 'Бэкап уже выполняется' };
   running = true;
   try {
     const cfg = backupConfig();
     mkdirSync(cfg.dir, { recursive: true });
+    const stale = cleanStaleTmp(cfg.dir, now);
+    if (stale.length) console.log(`[backup] removed stale temp files: ${stale.join(', ')}`);
     let picked: { name: string; full: string; at: number } | null = null;
     for (let i = 0; i < 5; i++) {
       const at = now + i * 1000;
-      const name = backupFileName(at);
+      const name = backupFileName(at, kind);
       const full = join(cfg.dir, name);
       if (!existsSync(full)) { picked = { name, full, at }; break; }
     }
@@ -229,20 +284,22 @@ export async function createBackupNow(now = Date.now()): Promise<CreateResult> {
         snapshotDatabase(db, picked.full);
         lastErr = '';
         break;
-      } catch (e: any) {
-        lastErr = String(e?.message || e);
+      } catch (e) {
+        lastErr = errText(e);
         if (!/transaction/i.test(lastErr) || attempt === 4) break;
         await sleep(50);
       }
     }
     if (lastErr) return { ok: false, status: 500, error: `Не удалось снять снимок: ${lastErr}`.slice(0, 300) };
-    const removed = rotateBackups(cfg.dir, cfg.keep, picked.name);
+    const removed = rotateBackups(cfg.dir, kind === 'manual' ? cfg.keepManual : cfg.keep, picked.name, kind);
     if (removed.length) console.log(`[backup] rotated ${removed.length}: ${removed.join(', ')}`);
     const bytes = statSync(picked.full).size;
     const telegram = await deliver(cfg, picked.full, picked.name, bytes, picked.at);
-    const info: BackupInfo = { name: picked.name, bytes, createdAt: stampIso(stampToMs(picked.name) ?? picked.at) };
+    const info: BackupInfo = { name: picked.name, bytes, createdAt: stampIso(stampToMs(picked.name) ?? picked.at), kind };
     console.log(`[backup] wrote ${info.name} (${info.bytes} bytes, telegram ${telegram})`);
     return { ok: true, backup: info, telegram };
+  } catch (e) {
+    return { ok: false, status: 500, error: `Бэкап не удался: ${errText(e)}`.slice(0, 300) };
   } finally { running = false; }
 }
 
@@ -254,72 +311,108 @@ async function deliver(cfg: BackupConfig, full: string, name: string, bytes: num
     return 'skipped';
   }
   if (bytes > TELEGRAM_BACKUP_LIMIT) {
-    const message = `файл бэкапа ${bytes} байт больше лимита Telegram, локальная копия сохранена`;
+    const message = `файл бэкапа ${bytes} байт больше лимита Telegram (49 МБ), локальная копия сохранена`;
     console.warn(`[backup] ${message}`);
-    onFailure(message);
+    fail(message);
     return 'skipped';
   }
   const caption = `Бэкап Quanty ${stampIso(at)} · ${bytes} байт`;
   try {
     const r = await sender(owner, name, readFileSync(full), caption);
     if (r.ok) return 'sent';
-    onFailure(`не удалось отправить бэкап в Telegram: ${r.description || 'sendDocument failed'}`.slice(0, 300));
+    fail(`не удалось отправить бэкап в Telegram: ${r.description || 'sendDocument failed'}`.slice(0, 300));
     return 'failed';
-  } catch (e: any) {
-    onFailure(`не удалось отправить бэкап в Telegram: ${e?.message || e}`.slice(0, 300));
+  } catch (e) {
+    fail(`не удалось отправить бэкап в Telegram: ${errText(e)}`.slice(0, 300));
     return 'failed';
   }
 }
 
+let timer: ReturnType<typeof setTimeout> | null = null;
+let failures = 0;
+let nextCheckAt: number | null = null;
+export function backupSchedulerRunning() { return timer != null; }
+export function backupFailures() { return failures; }
+export function backupNextCheckAt() { return nextCheckAt; }
+
 export function listBackups() {
   const cfg = backupConfig();
   const files = listBackupFiles(cfg.dir);
-  const last = newestBackupMs(cfg.dir);
-  const plan = planBackup(Date.now(), cfg.hour, cfg.minute, last);
+  const plan = planBackup(Date.now(), cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
   return {
     directory: cfg.dir,
     keep: cfg.keep,
+    keepManual: cfg.keepManual,
     schedule: `${pad(cfg.hour)}:${pad(cfg.minute)} ${TZ_NAME}`,
     sendTelegram: cfg.sendTelegram,
     enabled: cfg.enabled,
-    nextAt: stampIso(plan.run ? Date.now() : Date.now() + plan.waitMs),
+    nextAt: stampIso(nextCheckAt ?? (plan.run ? Date.now() : Date.now() + plan.waitMs)),
+    failures,
     backups: files.map(f => ({
       name: f.name,
+      kind: f.kind,
       bytes: f.bytes,
       createdAt: stampIso(stampToMs(f.name) ?? f.mtimeMs),
     })),
   };
 }
 
-let timer: NodeJS.Timeout | null = null;
-export function backupSchedulerRunning() { return timer != null; }
-export function _stopBackupScheduler() {
+/** Stop the daily scheduler; safe to call twice. Registered with onShutdown by startBackupScheduler. */
+export function stopBackupScheduler() {
   if (timer) clearTimeout(timer);
   timer = null;
+  nextCheckAt = null;
+}
+/** Old name, kept for tests. */
+export const _stopBackupScheduler = stopBackupScheduler;
+/** Tests only. */
+export function _resetBackupFailures() { failures = 0; }
+
+/**
+ * One scheduler step: back up when due, then return the delay until the next check.
+ * Never throws. Failures back off 1 → 5 → 30 minutes; a success resets the counter.
+ */
+export async function backupTick(now = Date.now()): Promise<number> {
+  try {
+    const cfg = backupConfig();
+    const plan = planBackup(now, cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
+    if (plan.run) {
+      const r = await createBackupNow(now, 'daily');
+      if (r.ok) failures = 0;
+      else { failures++; fail(r.error); }
+    }
+    if (failures > 0) return retryDelayMs(failures);
+    const after = planBackup(Date.now(), cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
+    return after.run ? retryDelayMs(1) : after.waitMs;
+  } catch (e) {
+    failures++;
+    fail(`планировщик бэкапа: ${errText(e)}`);
+    return retryDelayMs(failures);
+  }
 }
 
+let shutdownHooked = false;
 /** Daily snapshot. A missed slot (restart after BACKUP_AT) is taken on the first tick, then the clock waits until tomorrow. */
 export function startBackupScheduler(bootDelayMs = 5_000) {
   const cfg0 = backupConfig();
   if (!cfg0.enabled) { console.log('[backup] scheduler off (BACKUP_ENABLED=0)'); return; }
   if (timer) return;
-  console.log(`[backup] daily ${pad(cfg0.hour)}:${pad(cfg0.minute)} ${TZ_NAME}, keep ${cfg0.keep}, dir ${cfg0.dir}, telegram ${cfg0.sendTelegram ? 'on' : 'off'}`);
+  if (!shutdownHooked) { shutdownHooked = true; onShutdown(stopBackupScheduler, 'backup'); }
+  console.log(`[backup] daily ${pad(cfg0.hour)}:${pad(cfg0.minute)} ${TZ_NAME}, keep ${cfg0.keep} (+${cfg0.keepManual} manual), dir ${cfg0.dir}, telegram ${cfg0.sendTelegram ? 'on' : 'off'}`);
   const arm = (delay: number) => {
-    timer = setTimeout(() => { tick().catch(e => onFailure(String(e?.message || e))); }, delay);
-    timer.unref?.();
-  };
-  const tick = async () => {
-    const cfg = backupConfig();
-    const now = Date.now();
-    const plan = planBackup(now, cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
-    if (plan.run) {
-      const r = await createBackupNow(now);
-      if (!r.ok) onFailure(r.error);
-    }
-    const after = planBackup(Date.now(), cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
-    const wait = after.run ? 60_000 : after.waitMs;
-    arm(wait);
-    console.log(`[backup] next check in ${Math.round(wait / 1000)}s`);
+    nextCheckAt = Date.now() + delay;
+    const t = setTimeout(() => {
+      let wait = retryDelayMs(Math.max(1, failures));
+      backupTick()
+        .then(w => { wait = w; }, () => { /* backupTick never rejects */ })
+        .finally(() => {
+          if (timer !== t) return; // stopped (or restarted) while the tick was running
+          arm(wait);
+          console.log(`[backup] next check in ${Math.round(wait / 1000)}s`);
+        });
+    }, delay);
+    t.unref?.();
+    timer = t;
   };
   arm(bootDelayMs);
 }

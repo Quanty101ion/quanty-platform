@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { createHmac } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, unlinkSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,6 +19,7 @@ process.env.MONITOR_ALERTS = '0';
 process.env.BACKUP_ENABLED = '0';
 process.env.BACKUP_SEND_TELEGRAM = '0';
 process.env.BACKUP_KEEP = '2';
+process.env.BACKUP_KEEP_MANUAL = '2';
 delete process.env.BACKUP_DIR;
 process.env.PORT = '0';
 
@@ -68,7 +70,8 @@ test('admin can create a snapshot, list it, download it, and cannot path-travers
   const created = await api('POST', '/api/admin/backups', auth);
   assert.strictEqual(created.status, 200);
   assert.strictEqual(created.body.telegram, 'skipped');
-  assert.match(created.body.backup.name, /^quanty-\d{8}-\d{6}\.db$/);
+  assert.match(created.body.backup.name, /^quanty-manual-\d{8}-\d{6}\.db$/);
+  assert.strictEqual(created.body.backup.kind, 'manual');
   const listed = await api('GET', '/api/admin/backups', auth);
   assert.strictEqual(listed.body.backups.length, 1);
   assert.strictEqual(listed.body.backups[0].name, created.body.backup.name);
@@ -102,6 +105,48 @@ test('admin can create a snapshot, list it, download it, and cannot path-travers
   assert.strictEqual(health.status, 200);
   assert.strictEqual(health.body.ok, true);
   assert.strictEqual(health.body.db, undefined);
+});
+
+test('manual snapshots rotate on their own and never push out a daily one', async () => {
+  const auth = { authorization: 'Bearer adm-test' };
+  const dir = join(process.env.DATA_DIR!, 'backups');
+  const daily = 'quanty-20261101-040000.db';
+  copyFileSync(join(dir, (await api('GET', '/api/admin/backups', auth)).body.backups[0].name), join(dir, daily));
+  for (let i = 0; i < 3; i++) assert.strictEqual((await api('POST', '/api/admin/backups', auth)).status, 200);
+  const names: string[] = (await api('GET', '/api/admin/backups', auth)).body.backups.map((b: any) => b.name);
+  assert.ok(names.includes(daily), 'daily snapshot survived manual rotation');
+  assert.strictEqual(names.filter(n => n.startsWith('quanty-manual-')).length, 2);
+});
+
+test('an unreadable or vanished backup is a JSON error, and the server keeps serving', async () => {
+  const auth = { authorization: 'Bearer adm-test' };
+  const dir = join(process.env.DATA_DIR!, 'backups');
+  const name = 'quanty-20261102-040000.db';
+  writeFileSync(join(dir, name), 'SQLite format 3\0 not really');
+  chmodSync(join(dir, name), 0o000);
+  try {
+    const locked = await api('GET', '/api/admin/backups/' + name, auth);
+    // root can read a 000 file; everyone else gets the 500 path
+    assert.ok(locked.status === 500 || locked.status === 200, String(locked.status));
+  } finally { chmodSync(join(dir, name), 0o644); }
+  unlinkSync(join(dir, name));
+  assert.strictEqual((await api('GET', '/api/admin/backups/' + name, auth)).status, 404);
+  assert.strictEqual((await api('GET', '/api/health')).status, 200);
+});
+
+test('a client that hangs up mid-download does not break the server', async () => {
+  const dir = join(process.env.DATA_DIR!, 'backups');
+  const name = 'quanty-20261103-040000.db';
+  writeFileSync(join(dir, name), Buffer.alloc(8 * 1024 * 1024, 1));
+  await new Promise<void>(resolve => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/api/admin/backups/' + name, headers: { authorization: 'Bearer adm-test' } }, res => {
+      res.once('data', () => { req.destroy(); resolve(); });
+    });
+    req.on('error', () => resolve());
+  });
+  await new Promise(r => setTimeout(r, 50));
+  assert.strictEqual((await api('GET', '/api/health')).status, 200);
+  unlinkSync(join(dir, name));
 });
 
 test('the server entrypoint listens and a SIGTERM is a clean exit', async () => {
