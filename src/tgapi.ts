@@ -13,7 +13,8 @@ function connectError(e: any): boolean {
   return codes.some((x: string) => CONNECT_ERRORS.has(x));
 }
 
-/** Bot API call. Never throws: network failures come back as { ok: false }. Retries only when the connection could not be opened (nothing was sent). Buffer values become multipart uploads. */
+const TG_TIMEOUT_MS = 30_000;
+/** Bot API call. Never throws: network failures come back as { ok: false }. Retries only when the connection could not be opened (nothing was sent). A timeout is not retried: the request may already have been written. Buffer values become multipart uploads. */
 export async function tg(method: string, body: Record<string, unknown> = {}) {
   const hasBin = Object.values(body).some(v => v instanceof Uint8Array || isUpload(v));
   let init: RequestInit;
@@ -29,7 +30,7 @@ export async function tg(method: string, body: Record<string, unknown> = {}) {
   } else init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
   for (let attempt = 0; ; attempt++) {
     try {
-      const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, init);
+      const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, { ...init, signal: AbortSignal.timeout(TG_TIMEOUT_MS) });
       const j: any = await r.json().catch(() => ({ ok: false }));
       if (!j.ok) console.error(`[tg] ${method} failed: ${j.description || r.status}`);
       return j;

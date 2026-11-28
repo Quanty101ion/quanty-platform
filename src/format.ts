@@ -30,16 +30,20 @@ function plural(n: number, a: string, b: string, c: string) {
   if (m > 10 && m < 20) return c; if (k > 1 && k < 5) return b; if (k === 1) return a; return c;
 }
 
-export function pollHtml() {
+export function pollHtml(lang: 'ru' | 'en' = 'ru') {
   const { options, total } = pollResults();
-  if (!options.length) return '🗳 <b>Голосование</b>\n\nВариантов пока нет.';
+  const en = lang === 'en';
+  if (!options.length) return en ? '🗳 <b>Vote</b>\n\nNo options yet.' : '🗳 <b>Голосование</b>\n\nВариантов пока нет.';
   const max = Math.max(...options.map(o => o.votes));
+  const votesWord = (n: number) => en ? (n === 1 ? 'vote' : 'votes') : plural(n, 'голос', 'голоса', 'голосов');
   const lines = options.map((o, i) => {
     const pct = total ? Math.round((o.votes / total) * 100) : 0;
     const crown = max > 0 && o.votes === max ? ' 👑' : '';
-    return `${OPT_ICONS[i % OPT_ICONS.length]} <b>${h(o.title)}</b>${crown}\n<code>${bar(pct)}</code> <b>${pct}%</b> · ${o.votes} ${plural(o.votes, 'голос', 'голоса', 'голосов')}`;
+    return `${OPT_ICONS[i % OPT_ICONS.length]} <b>${h(o.title)}</b>${crown}\n<code>${bar(pct)}</code> <b>${pct}%</b> · ${o.votes} ${votesWord(o.votes)}`;
   });
-  return `🗳 <b>Какой арт Кванти будет следующим?</b>\n<i>Всего голосов: ${total}</i>\n\n${lines.join('\n\n')}`;
+  const title = en ? '🗳 <b>Which Quanty art should be next?</b>' : '🗳 <b>Какой арт Кванти будет следующим?</b>';
+  const totalLine = en ? `<i>Total votes: ${total}</i>` : `<i>Всего голосов: ${total}</i>`;
+  return `${title}\n${totalLine}\n\n${lines.join('\n\n')}`;
 }
 
 export function statusHtml() {

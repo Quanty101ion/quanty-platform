@@ -3,14 +3,14 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b0716">
 <title>Кванти — дашборд</title>
-<link rel="icon" href="/static/blackhole-sm.jpg">
-<meta property="og:title" content="Дашборд Кванти"><meta property="og:image" content="/static/blackhole.jpg">
+<link rel="icon" href="/static/quanty-px-sm.png">
+<meta property="og:title" content="Дашборд Кванти"><meta property="og:image" content="/static/quanty-px.png">
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
 <div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="stars"></div></div>
 <div class="app wide nonav">
   <header class="top">
-    <div class="avatar"><img src="/static/blackhole.jpg" alt="Кванти"></div>
+    <div class="avatar"><img src="/static/quanty-px.png" alt="Кванти"></div>
     <div class="grow"><h1>Дашборд Кванти</h1><small>Итоги голосования · <a href="/app">Mini App</a></small></div>
     <button class="ghost" id="adminBtn">Админ</button>
   </header>
@@ -21,6 +21,7 @@
         <span class="pill" id="totalPill">Всего голосов: —</span>
       </section>
       <section class="card"><h2><i data-px="stats"></i> Неделя в цифрах</h2><div id="stats"><div class="skel"></div></div></section>
+      <div id="voteCommunity"></div>
       <section class="card"><div class="poll" id="poll"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
         <div class="admin hidden">
           <h3>Управление</h3>
@@ -31,10 +32,14 @@
       </section>
     </div>
     <section class="card admin hidden"><h2><i data-px="idea"></i> Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></section>
+    <div class="admin hidden" id="adminCommunity"></div>
     <section class="card admin hidden"><h2><i data-px="laptop"></i> Ноутбук</h2><div id="status" style="margin-top:10px"></div></section>
     <section class="card admin hidden"><h2><i data-px="megaphone"></i> Канал</h2><p class="lead" id="chInfo">…</p>
       <div class="form"><button id="chVote"><i data-px="vote"></i> Опубликовать голосование</button><button id="chPin" class="ghost"><i data-px="pin"></i> Закрепить «Открыть Quanty»</button></div></section>
     <section class="card admin hidden"><h2><i data-px="calendar"></i> Очередь публикаций</h2><div id="sched"></div></section>
+    <section class="card admin hidden"><h2><i data-px="send"></i> Очередь на одобрение</h2><div id="pub"></div></section>
+    <section class="card admin hidden"><h2><i data-px="calendar"></i> Календарь артов</h2><div id="pubcal"></div></section>
+    <section class="card admin hidden"><h2><i data-px="stats"></i> Статистика публикаций</h2><div id="pubstats"></div></section>
     <section class="card admin hidden"><h2><i data-px="tasks"></i> Задачи</h2>
       <div class="form"><input id="taskTitle" placeholder="Новая задача"><button id="addTask">Добавить</button></div>
       <div id="tasks"></div>
@@ -43,7 +48,10 @@
   <p class="foot" id="updated"></p>
 </div>
 <script src="/static/icons.js"></script>
+<script src="/static/i18n.js"></script>
 <script src="/static/common.js"></script>
+<script src="/static/community.js"></script>
+<script>if (window.QI) QI.init();</script>
 <script>
 let token = localStorage.getItem('quantyAdmin') || '';
 const auth = () => ({ authorization: 'Bearer ' + token });
@@ -91,12 +99,15 @@ async function load() {
     if (s.error || t.error) return;
     loadChannel(); loadIdeas();
     if (!window.__sc) window.__sc = mountSchedule(document.getElementById('sched'), auth); else window.__sc.reload();
+    if (!window.__pub) window.__pub = mountPublishing({ inbox: document.getElementById('pub'), calendar: document.getElementById('pubcal'), stats: document.getElementById('pubstats') }, auth); else window.__pub.reload();
     renderStatus(document.getElementById('status'), s);
     renderTasks(document.getElementById('tasks'), t.tasks, { manage: true });
   }
   loadStats();
+  if (window.communityReload) communityReload();
   document.getElementById('updated').textContent = 'Обновлено: ' + fmtTime(new Date().toISOString());
 }
+startCommunity({ headers: auth, canVote: () => false, publicEl: () => document.getElementById('voteCommunity'), adminEl: () => token ? document.getElementById('adminCommunity') : null });
 setAdmin(token); setInterval(load, 20000);
 </script>
 </body></html>

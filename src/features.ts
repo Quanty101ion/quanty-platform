@@ -4,6 +4,7 @@
  */
 import { db, pollResults, addOption } from './db.ts';
 import { tg } from './tgapi.ts';
+import { awardXp } from './community.ts';
 import { h } from './format.ts';
 
 const TZ_OFFSET_MS = 5 * 3_600_000; // Asia/Yekaterinburg
@@ -111,6 +112,7 @@ export function addIdea(source: 'tg' | 'dc', userKey: string, userName: string, 
   const mine = (db.prepare('SELECT text FROM ideas WHERE user_key = ?').all(userKey) as any[]).map(r => String(r.text).toLowerCase());
   if (mine.includes(text.toLowerCase())) return { ok: false, error: 'Такая идея от тебя уже есть 🙂' };
   const id = Number(db.prepare('INSERT INTO ideas (source, user_key, user_name, text, created_at) VALUES (?, ?, ?, ?, ?)').run(source, userKey, userName.slice(0, 80), text, now).lastInsertRowid);
+  awardXp(userKey, 'idea_submitted', { eventKey: `idea:${id}`, name: userName, now });
   return { ok: true, id };
 }
 export const getIdea = (id: number) => db.prepare('SELECT * FROM ideas WHERE id = ?').get(id) as any;
@@ -124,6 +126,7 @@ export function decideIdea(id: number, accept: boolean): { idea: any; optionId: 
   let optionId: number | null = null;
   if (accept) optionId = addOption(idea.text.slice(0, 120), `Идея от ${idea.user_name || 'участника'}`);
   db.prepare('UPDATE ideas SET status = ?, option_id = ? WHERE id = ?').run(accept ? 'accepted' : 'rejected', optionId, id);
+  if (accept) awardXp(idea.user_key, 'idea_accepted', { eventKey: `idea:${id}` });
   return { idea: getIdea(id), optionId };
 }
 export const ideaOwnerHtml = (i: any) => `💡 <b>Новая идея арта</b> · #${i.id}\n«${h(i.text)}»\n\n👤 ${h(i.user_name || 'аноним')} · ${i.source === 'dc' ? 'Discord' : 'Telegram'}`;

@@ -7,6 +7,7 @@ mkdirSync(dir, { recursive: true });
 export const db = new DatabaseSync(join(dir, 'quanty.db'));
 db.exec(`
 PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS options (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
@@ -65,6 +66,15 @@ export function myVote(userKey: string): number | null {
   return r ? Number(r.option_id) : null;
 }
 
+type VoteHook = (userKey: string, optionId: number, userName: string, eventKey?: string) => void;
+const voteHooks: VoteHook[] = [];
+/** Subscribe to a successful vote. `eventKey` is set by multi-polls/contests so XP does not collide with the art poll. */
+export const onVoteCast = (f: VoteHook) => { voteHooks.push(f); };
+/** Notify onVoteCast listeners. Art-poll votes omit eventKey; other ballots pass their own idempotency key. */
+export function emitVoteCast(userKey: string, optionId: number, userName = '', eventKey?: string) {
+  for (const f of voteHooks) { try { f(userKey, optionId, userName, eventKey); } catch (e: any) { console.error('[vote] hook error', e?.message); } }
+}
+
 export function castVote(userKey: string, optionId: number, userName = ''): boolean {
   const o = db.prepare('SELECT id FROM options WHERE id = ? AND active = 1').get(optionId);
   if (!o) return false;
@@ -72,6 +82,7 @@ export function castVote(userKey: string, optionId: number, userName = ''): bool
     ON CONFLICT(user_key) DO UPDATE SET option_id = excluded.option_id, user_name = excluded.user_name, created_at = datetime('now')`)
     .run(userKey, optionId, userName);
   db.prepare('INSERT INTO vote_log (ts, user_key, option_id) VALUES (?, ?, ?)').run(Date.now(), userKey, optionId);
+  emitVoteCast(userKey, optionId, userName);
   return true;
 }
 

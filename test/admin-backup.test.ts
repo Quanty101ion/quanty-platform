@@ -19,15 +19,15 @@ process.env.BACKUP_ENABLED = '0';
 process.env.BACKUP_SEND_TELEGRAM = '0';
 process.env.BACKUP_KEEP = '2';
 delete process.env.BACKUP_DIR;
+process.env.PORT = '0';
 
 const { server } = await import('../src/server.ts');
 
-const port: number = await new Promise(resolve => {
-  server.listen(0, '127.0.0.1', () => {
-    const addr = server.address();
-    resolve(typeof addr === 'object' && addr ? addr.port : 0);
-  });
-});
+if (!server.listening) await new Promise(r => server.once('listening', r));
+const port: number = (() => {
+  const addr = server.address();
+  return typeof addr === 'object' && addr ? addr.port : 0;
+})();
 
 function sign(id: number) {
   const fields: Record<string, string> = { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id, first_name: 'Q' }) };
