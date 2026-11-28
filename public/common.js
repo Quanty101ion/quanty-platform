@@ -203,6 +203,7 @@ function mountPublishing(parts, getHeaders) {
   function card(r, mode) {
     const img = r.hasImage ? `<img data-art="${r.id}" alt="">` : '';
     const err = r.error ? `<div class="pub-note">${px('warn')} ${esc(r.error)}</div>` : '';
+    const uncertain = /перезапуск|проверь канал/.test(r.error || '');
     const force = r.error && /force=1/.test(r.error) ? `<button class="ghost small" data-pub="force" data-id="${r.id}">Опубликовать повторно</button>` : '';
     if (mode === 'cal') {
       return `<div class="cal-item"><div class="admin-row">${img ? `<img class="cal-thumb" data-art="${r.id}" alt="">` : ''}<span>#${r.id} · ${esc(r.when)}${r.note ? `<br><small class="muted">${esc(r.note)}</small>` : ''}${err}</span></div>
@@ -210,7 +211,7 @@ function mountPublishing(parts, getHeaders) {
     }
     const when = `<div class="form"><input type="datetime-local" data-move="${r.id}" aria-label="Когда опубликовать"><button class="ghost small" data-pub="schedule" data-id="${r.id}">${px('calendar')} В календарь</button></div>`;
     return `<div class="art">${img}<div class="pub-note">#${r.id}${r.note ? ' · ' + esc(r.note) : ''}${r.status === 'publishing' ? ' · публикуется' : ''}</div>${err}
-      <div class="acts"><button class="small" data-pub="approve" data-id="${r.id}">${px('check')} Одобрить</button><button class="danger small" data-pub="reject" data-id="${r.id}">${px('cross')} Отклонить</button>${force}</div>${when}</div>`;
+      <div class="acts"><button class="small" data-pub="approve" data-id="${r.id}" ${uncertain ? 'data-uncertain="1"' : ''}>${px('check')} Одобрить</button><button class="danger small" data-pub="reject" data-id="${r.id}">${px('cross')} Отклонить</button>${force}</div>${when}</div>`;
   }
   async function load(live) {
     revoke();
@@ -247,9 +248,10 @@ function mountPublishing(parts, getHeaders) {
         <div class="xrow"><input data-x="${a.id}" value="${esc(a.xUrl)}" placeholder="https://x.com/имя/status/123"><button class="small" data-pub="x" data-id="${a.id}">Сохранить</button></div></span></div>`).join('') : '<p class="muted">Публикаций пока нет.</p>';
     } catch (e) { $('pubStat').textContent = e.message; }
   }
-  async function act(name, id, body) {
+  async function act(name, id, uncertain) {
     if (name === 'approve' || name === 'force') {
-      if (!confirm(name === 'force' ? 'Опубликовать этот арт повторно?' : 'Опубликовать арт в Telegram и Discord?')) return;
+      const ask = uncertain ? 'Возможно, арт уже в канале. Опубликовать ещё раз?' : name === 'force' ? 'Опубликовать этот арт повторно?' : 'Опубликовать арт в Telegram и Discord?';
+      if (!confirm(ask)) return;
       await api('POST', '/api/admin/inbox/' + id + '/approve' + (name === 'force' ? '?force=1' : ''));
       toast(name === 'force' ? 'Опубликовано повторно' : 'Опубликовано');
     } else if (name === 'reject') {
@@ -292,7 +294,7 @@ function mountPublishing(parts, getHeaders) {
     root.addEventListener('click', e => {
       const b = e.target.closest('[data-pub]');
       if (!b || !root.contains(b)) return;
-      act(b.dataset.pub, b.dataset.id).catch(err => toast(err.message));
+      act(b.dataset.pub, b.dataset.id, b.dataset.uncertain === '1').catch(err => toast(err.message));
     });
   }
   load(false);

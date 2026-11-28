@@ -6,18 +6,21 @@
  */
 import { createHash } from 'node:crypto';
 import { db } from './db.ts';
-import { publishPlainArt, sniffImage, MAX_BYTES } from './publish.ts';
+import { hourlyLimitResetAt, publishPlainArt, sniffImage, MAX_BYTES } from './publish.ts';
 import { fmtLocal, parseLocalInput, TZ_NAME } from './schedule.ts';
 
 export const INBOX_CAP = 40;
 export const QUEUE_RETRY_MS = 60_000;
 export const QUEUE_MAX_ATTEMPTS = 5;
+export const MISSED_SLOT_MS = 24 * 60 * 60 * 1000;
+export const BLOB_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const STUCK_MS = 5 * 60_000;
+const CHANNEL_CHECK = 'проверь канал, автоповтора нет';
 
 export type InboxItem = {
   id: number; status: string; createdAt: number; runAt: number | null; when: string;
   mime: string; ext: string; note: string; error: string; attempts: number;
-  publishedId: number | null; hasImage: boolean; sha: string;
+  publishedId: number | null; hasImage: boolean; sha: string; nextTry: number;
 };
 
 function mapRow(r: any): InboxItem {
@@ -35,11 +38,12 @@ function mapRow(r: any): InboxItem {
     publishedId: r.published_id == null ? null : Number(r.published_id),
     hasImage: !!r.has_image,
     sha: String(r.sha || '').slice(0, 12),
+    nextTry: Number(r.next_try) || 0,
   };
 }
 
 export function listInbox(): { tz: string; pending: InboxItem[]; failed: InboxItem[]; scheduled: InboxItem[] } {
-  const rows = db.prepare(`SELECT id, created_at, sha, mime, ext, note, status, run_at, published_id, error, attempts,
+  const rows = db.prepare(`SELECT id, created_at, sha, mime, ext, note, status, run_at, published_id, error, attempts, next_try,
       CASE WHEN bytes IS NULL THEN 0 ELSE 1 END AS has_image
     FROM art_inbox WHERE status IN ('pending','scheduled','failed','publishing')
     ORDER BY COALESCE(run_at, created_at), id`).all() as any[];
@@ -123,12 +127,26 @@ async function publishFromInbox(id: number, opts: { force?: boolean; scheduler?:
     db.prepare(`UPDATE art_inbox SET status = 'scheduled', error = ?, next_try = ?, decided_at = NULL WHERE id = ?`).run(r.error, now + QUEUE_RETRY_MS, id);
     return { ok: false, status: r.status, error: r.error };
   }
-  if (opts.scheduler && (r.status === 429 || r.status === 502)) {
+  // A timeout or other network failure may mean the photo already left. Do not send it again.
+  if (r.uncertain) {
+    const error = /проверь канал/.test(r.error) ? r.error : `${r.error} — ${CHANNEL_CHECK}`;
+    db.prepare(`UPDATE art_inbox SET status = 'failed', error = ?, decided_at = ? WHERE id = ?`).run(error, now, id);
+    return { ok: false, status: r.status, error };
+  }
+  // Telegram flood wait: retry only this, and only after retry_after.
+  if (opts.scheduler && r.status === 429 && r.retryAfter) {
     const attempts = Number(cur.attempts) + 1;
+    const wait = r.retryAfter * 1000;
     if (attempts >= QUEUE_MAX_ATTEMPTS)
       db.prepare(`UPDATE art_inbox SET status = 'failed', attempts = ?, error = ?, decided_at = ? WHERE id = ?`).run(attempts, r.error, now, id);
     else
-      db.prepare(`UPDATE art_inbox SET status = 'scheduled', attempts = ?, error = ?, next_try = ?, decided_at = NULL WHERE id = ?`).run(attempts, r.error, now + QUEUE_RETRY_MS, id);
+      db.prepare(`UPDATE art_inbox SET status = 'scheduled', attempts = ?, error = ?, next_try = ?, decided_at = NULL WHERE id = ?`).run(attempts, r.error, now + wait, id);
+    return { ok: false, status: r.status, error: r.error };
+  }
+  // Our own 30/hour cap: wait until a slot frees, and do not burn attempts.
+  if (opts.scheduler && r.status === 429) {
+    const reset = Math.max(hourlyLimitResetAt(now), now + 1000);
+    db.prepare(`UPDATE art_inbox SET status = 'scheduled', error = ?, next_try = ?, decided_at = NULL WHERE id = ?`).run(r.error, reset, id);
     return { ok: false, status: r.status, error: r.error };
   }
   if (opts.scheduler) {
@@ -155,6 +173,10 @@ export async function runArtQueue(now = Date.now()): Promise<number> {
   ticking = true;
   let sent = 0;
   try {
+    db.prepare(`UPDATE art_inbox SET status = 'failed', error = 'просрочено', bytes = NULL, decided_at = ?
+      WHERE status = 'scheduled' AND run_at IS NOT NULL AND run_at < ?`).run(now, now - MISSED_SLOT_MS);
+    db.prepare(`UPDATE art_inbox SET bytes = NULL
+      WHERE status = 'failed' AND bytes IS NOT NULL AND COALESCE(decided_at, created_at) < ?`).run(now - BLOB_TTL_MS);
     const stuck = db.prepare(`SELECT id, sha, decided_at FROM art_inbox WHERE status = 'publishing' AND decided_at IS NOT NULL AND decided_at < ?`).all(now - STUCK_MS) as any[];
     for (const row of stuck) {
       const since = Number(row.decided_at) - 10_000;

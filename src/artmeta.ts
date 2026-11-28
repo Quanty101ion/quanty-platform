@@ -57,10 +57,11 @@ export function normalizeXUrl(raw: unknown): string | null {
   let u: URL;
   try { u = new URL(s); } catch { return null; }
   const host = u.hostname.toLowerCase();
-  if (u.protocol !== 'https:' || !X_HOSTS.has(host) || u.username || u.password) return null;
+  if (u.protocol !== 'https:' || !X_HOSTS.has(host) || u.username || u.password || u.port) return null;
   const path = u.pathname.replace(/\/+$/, '') || '/';
   if (!STATUS_PATH.test(path)) return null;
   u.hash = '';
+  u.search = '';
   u.hostname = host;
   u.pathname = path;
   return u.toString();

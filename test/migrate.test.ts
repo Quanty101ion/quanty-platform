@@ -26,6 +26,11 @@ await import('../src/publish.ts');
 
 const cols = () => (db.prepare('PRAGMA table_info(published_arts)').all() as { name: string }[]).map(c => c.name);
 
+test('sqlite waits for a busy database instead of failing at once', () => {
+  const row = db.prepare('PRAGMA busy_timeout').get() as any;
+  assert.strictEqual(Number(row.timeout ?? Object.values(row)[0]), 5000);
+});
+
 test('migration adds publishing columns and keeps existing rows', () => {
   for (const name of ['x_url', 'discord_message_id', 'tg_views', 'tg_reactions', 'discord_reactions', 'stats_at', 'source']) {
     assert.ok(cols().includes(name), name);

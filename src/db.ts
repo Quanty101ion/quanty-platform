@@ -7,6 +7,7 @@ mkdirSync(dir, { recursive: true });
 export const db = new DatabaseSync(join(dir, 'quanty.db'));
 db.exec(`
 PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS options (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,

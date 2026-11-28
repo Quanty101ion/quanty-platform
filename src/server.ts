@@ -10,11 +10,11 @@ import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
 import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
+import { readLimited } from './limit-body.ts';
 import { addToInbox, approveInbox, cancelInbox, inboxImage, listInbox, rejectInbox, scheduleInbox, startArtScheduler } from './artqueue.ts';
 import { publishStats, setArtXUrl } from './artmeta.ts';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { Readable } from 'node:stream';
 import { startDiscord } from './discord.ts';
 import { isTelegramOwner } from './auth.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
@@ -65,13 +65,16 @@ function canAccessOwnerData(req: IncomingMessage) {
 async function readPublishImage(req: IncomingMessage): Promise<{ bytes: Uint8Array } | { status: number; error: string }> {
   const ct = String(req.headers['content-type'] || '');
   if (ct.startsWith('multipart/form-data')) {
-    if (Number(req.headers['content-length'] || 0) > MAX_BYTES + 1024 * 1024) return { status: 413, error: 'Файл слишком большой' };
-    const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: Readable.toWeb(req) as any, duplex: 'half' } as any).formData();
+    const raw = await readLimited(req, MAX_BYTES + 1024 * 1024);
+    if ('status' in raw) return raw;
+    const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: new Uint8Array(raw.buf) }).formData();
     const f = fd.get('image');
     if (!(f instanceof Blob)) return { status: 400, error: 'Нужно поле image (файл)' };
     return { bytes: new Uint8Array(await f.arrayBuffer()) };
   }
-  const body = await readBody(req, 16 * 1024 * 1024);
+  const raw = await readLimited(req, 16 * 1024 * 1024);
+  if ('status' in raw) return raw;
+  const body = raw.buf.length ? JSON.parse(raw.buf.toString('utf8')) : {};
   if (body.image) return { bytes: new Uint8Array(Buffer.from(String(body.image).replace(/^data:image\/[\w+]+;base64,/, ''), 'base64')) };
   if (body.url) {
     let u: URL; try { u = new URL(String(body.url)); } catch { return { status: 400, error: 'Некорректный url' }; }
@@ -95,9 +98,11 @@ function imageFromBase64(raw: unknown): Uint8Array | null {
 /** One or more images for the approval inbox: multipart field "image" (repeatable) or JSON {image|images, note}. */
 async function readInboxUploads(req: IncomingMessage): Promise<{ files: { bytes: Uint8Array; filename: string }[]; note: string } | { status: number; error: string }> {
   const ct = String(req.headers['content-type'] || '');
+  const limit = MAX_INBOX_FILES * (MAX_BYTES + 256 * 1024);
+  const raw = await readLimited(req, limit);
+  if ('status' in raw) return raw;
   if (ct.startsWith('multipart/form-data')) {
-    if (Number(req.headers['content-length'] || 0) > MAX_INBOX_FILES * (MAX_BYTES + 256 * 1024)) return { status: 413, error: 'Слишком большой запрос' };
-    const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: Readable.toWeb(req) as any, duplex: 'half' } as any).formData();
+    const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: new Uint8Array(raw.buf) }).formData();
     const files: { bytes: Uint8Array; filename: string }[] = [];
     for (const part of fd.getAll('image')) {
       if (!(part instanceof Blob)) continue;
@@ -107,7 +112,11 @@ async function readInboxUploads(req: IncomingMessage): Promise<{ files: { bytes:
     const notePart = fd.get('note');
     return { files, note: typeof notePart === 'string' ? notePart : '' };
   }
-  const body = await readBody(req, MAX_INBOX_FILES * (MAX_BYTES + 256 * 1024));
+  let body: any = {};
+  if (raw.buf.length) {
+    try { body = JSON.parse(raw.buf.toString('utf8')); }
+    catch { return { status: 400, error: 'bad request' }; }
+  }
   const raws = body.images != null ? (Array.isArray(body.images) ? body.images : null) : body.image != null ? [body.image] : [];
   if (!raws) return { status: 400, error: 'images должен быть массивом' };
   if (raws.length > MAX_INBOX_FILES) return { status: 400, error: `Не больше ${MAX_INBOX_FILES} файлов за раз` };
@@ -120,7 +129,7 @@ function isPrivateAddress(a: string) {
   return v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80') || v.startsWith('::ffff:127.') || v.startsWith('::ffff:10.') || v.startsWith('::ffff:192.168.');
 }
 
-const server = createServer(async (req, res) => {
+export const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   const p = url.pathname; const m = req.method || 'GET';
   try {

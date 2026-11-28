@@ -56,7 +56,13 @@ export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null 
 
 export type PublishResult =
   | { ok: true; id: number; telegram: { messageId: number; url: string }; discord: DiscordResult }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; retryAfter?: number; uncertain?: boolean };
+
+/** When the oldest post in the current hour ages out, one hourly slot frees. */
+export function hourlyLimitResetAt(now = Date.now()): number {
+  const row = db.prepare('SELECT MIN(ts) AS ts FROM published_arts WHERE ts > ?').get(now - 3_600_000) as { ts: number | null } | undefined;
+  return row?.ts ? Number(row.ts) + 3_600_000 + 1 : now + 3_600_000;
+}
 
 let chain: Promise<unknown> = Promise.resolve();
 /** Serialised: concurrent calls are processed strictly one after another (TG -> Discord, then the next art). */
@@ -85,9 +91,17 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
   // 1) Telegram: photo only, no caption, no buttons
   const r = await callApi('sendPhoto', { chat_id: ch.id, photo: bytes });
   if (!r.ok) {
-    const error = `Telegram: ${r.description || 'sendPhoto failed'}`;
+    const desc = String(r.description || 'sendPhoto failed');
+    const error = `Telegram: ${desc}`;
+    if (Number(r.error_code) === 429) {
+      const retryAfter = Math.max(1, Math.min(3_600, Number(r.parameters?.retry_after) || 1));
+      logPublishError({ stage: 'telegram', status: 429, error, sha });
+      return { ok: false, status: 429, error, retryAfter };
+    }
+    // "network error:" is how tg() reports a failed fetch, including a timeout after the body may have been sent.
+    const uncertain = /^network error:/i.test(desc);
     logPublishError({ stage: 'telegram', status: 502, error, sha });
-    return { ok: false, status: 502, error };
+    return uncertain ? { ok: false, status: 502, error, uncertain: true } : { ok: false, status: 502, error };
   }
   const mid = Number(r.result.message_id);
   const url = postUrl(ch, mid);

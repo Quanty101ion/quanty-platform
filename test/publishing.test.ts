@@ -18,12 +18,14 @@ const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 7
 const webp = () => new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 1, 2]);
 let nextId = 3000;
 let tgFail: string | null = null;
+let sendPhotoResult: any = null;
 const calls: { method: string }[] = [];
 ch._setApi(async (method: string, body: any = {}) => {
   calls.push({ method });
   if (method === 'getChat') return { ok: true, result: { id: CH, type: 'channel', title: 'Quanty family', username: '', linked_chat_id: 1 } };
   if (method === 'getChatMember') return { ok: true, result: { status: 'administrator', can_post_messages: true, can_edit_messages: true } };
   if (method === 'sendPhoto') {
+    if (sendPhotoResult) return sendPhotoResult;
     if (tgFail) return { ok: false, description: tgFail };
     return { ok: true, result: { message_id: nextId++, photo: [{ file_id: 'f' }] } };
   }
@@ -41,6 +43,7 @@ test('dashboard exposes the approval queue, calendar and publish stats', () => {
   assert.match(html, /id="pubstats"/);
   assert.match(js, /function mountPublishing/);
   assert.match(js, /Одобрить/);
+  assert.match(js, /уже в канале/);
   assert.match(js, /Отклонить/);
   assert.match(js, /Перенести/);
   assert.match(js, /\/x-url/);
@@ -154,27 +157,76 @@ test('a row left in publishing by a restart is not sent again', async () => {
   assert.strictEqual(photos(), before);
 });
 
-test('scheduler retries telegram failures, then stops', async () => {
+test('a network error after send fails once and asks to check the channel; only telegram 429 waits retry_after', async () => {
   const added = queue.addToInbox(jpeg(4));
   assert.strictEqual(added.ok, true);
   if (!added.ok) return;
   const t0 = Date.now();
   queue.scheduleInbox(added.id, t0 + 1000, t0);
-  tgFail = 'timeout';
+  tgFail = 'network error: The operation was aborted due to timeout';
   const before = photos();
   await queue.runArtQueue(t0 + 2000);
-  assert.strictEqual((db.prepare('SELECT status, attempts FROM art_inbox WHERE id = ?').get(added.id) as any).attempts, 1);
-  await queue.runArtQueue(t0 + 3000);
-  assert.strictEqual((db.prepare('SELECT attempts FROM art_inbox WHERE id = ?').get(added.id) as any).attempts, 1);
-  for (let i = 1; i < queue.QUEUE_MAX_ATTEMPTS; i++) await queue.runArtQueue(t0 + 2000 + i * (queue.QUEUE_RETRY_MS + 1000));
-  const row = db.prepare('SELECT status, attempts FROM art_inbox WHERE id = ?').get(added.id) as any;
-  assert.strictEqual(row.status, 'failed');
-  assert.strictEqual(row.attempts, queue.QUEUE_MAX_ATTEMPTS);
-  assert.strictEqual(photos(), before + queue.QUEUE_MAX_ATTEMPTS);
-  const logged = Number((db.prepare(`SELECT COUNT(*) c FROM publish_errors WHERE stage = 'telegram' AND sha = ?`).get(
-    (db.prepare('SELECT sha FROM art_inbox WHERE id = ?').get(added.id) as any).sha) as any).c);
-  assert.strictEqual(logged, queue.QUEUE_MAX_ATTEMPTS);
+  await queue.runArtQueue(t0 + 2 * 60 * 60_000);
+  const net = db.prepare('SELECT status, attempts, error FROM art_inbox WHERE id = ?').get(added.id) as any;
+  assert.strictEqual(net.status, 'failed');
+  assert.strictEqual(net.attempts, 0);
+  assert.match(net.error, /проверь канал/);
+  assert.strictEqual(photos(), before + 1);
   tgFail = null;
+
+  const flood = queue.addToInbox(jpeg(41));
+  assert.strictEqual(flood.ok, true);
+  if (!flood.ok) return;
+  queue.scheduleInbox(flood.id, t0 + 1000, t0);
+  sendPhotoResult = { ok: false, error_code: 429, description: 'Too Many Requests', parameters: { retry_after: 30 } };
+  await queue.runArtQueue(t0 + 2000);
+  const held = db.prepare('SELECT status, attempts, next_try FROM art_inbox WHERE id = ?').get(flood.id) as any;
+  assert.strictEqual(held.status, 'scheduled');
+  assert.strictEqual(held.attempts, 1);
+  assert.strictEqual(held.next_try, t0 + 2000 + 30_000);
+  const sent = photos();
+  await queue.runArtQueue(t0 + 2000 + 10_000);
+  assert.strictEqual(photos(), sent);
+  db.prepare(`UPDATE art_inbox SET status = 'failed' WHERE id = ?`).run(flood.id);
+  sendPhotoResult = null;
+});
+
+test('hourly 429 defers next_try until a slot frees and does not burn attempts; a day-late slot is expired', async () => {
+  const added = queue.addToInbox(jpeg(42));
+  assert.strictEqual(added.ok, true);
+  if (!added.ok) return;
+  const t0 = Date.now();
+  const oldest = t0 - 60_000;
+  const ins = db.prepare('INSERT INTO published_arts (ts, sha, tg_url) VALUES (?, ?, ?)');
+  for (let i = 0; i < pub.LIMITS.perHour; i++) ins.run(oldest, 'cap' + i, '');
+  queue.scheduleInbox(added.id, t0 + 1000, t0);
+  await queue.runArtQueue(t0 + 2000);
+  const row = db.prepare('SELECT status, attempts, next_try, error FROM art_inbox WHERE id = ?').get(added.id) as any;
+  assert.strictEqual(row.status, 'scheduled');
+  assert.strictEqual(row.attempts, 0);
+  assert.match(row.error, /Лимит/);
+  assert.strictEqual(row.next_try, pub.hourlyLimitResetAt(t0 + 2000));
+  db.prepare(`DELETE FROM published_arts WHERE sha LIKE 'cap%'`).run();
+
+  const late = queue.addToInbox(jpeg(43));
+  assert.strictEqual(late.ok, true);
+  if (!late.ok) return;
+  queue.scheduleInbox(late.id, t0 + 5_000, t0);
+  db.prepare('UPDATE art_inbox SET run_at = ? WHERE id = ?').run(t0 - queue.MISSED_SLOT_MS - 1000, late.id);
+  const before = photos();
+  await queue.runArtQueue(t0 + 10_000);
+  const expired = db.prepare('SELECT status, error, bytes FROM art_inbox WHERE id = ?').get(late.id) as any;
+  assert.strictEqual(expired.status, 'failed');
+  assert.strictEqual(expired.error, 'просрочено');
+  assert.strictEqual(expired.bytes, null);
+  assert.strictEqual(photos(), before);
+
+  const stale = queue.addToInbox(jpeg(44));
+  assert.strictEqual(stale.ok, true);
+  if (!stale.ok) return;
+  db.prepare(`UPDATE art_inbox SET status = 'failed', decided_at = ? WHERE id = ?`).run(t0 - queue.BLOB_TTL_MS - 1000, stale.id);
+  await queue.runArtQueue(t0);
+  assert.strictEqual((db.prepare('SELECT bytes FROM art_inbox WHERE id = ?').get(stale.id) as any).bytes, null);
 });
 
 test('channel not linked keeps the calendar row without burning attempts', async () => {
@@ -201,7 +253,8 @@ test('x_url accepts an X status link and rejects anything else', () => {
   const ok = meta.setArtXUrl(id, 'https://x.com/Quanty/status/1234567890?s=20');
   assert.strictEqual(ok.ok, true);
   if (!ok.ok) return;
-  assert.strictEqual(ok.x_url, 'https://x.com/Quanty/status/1234567890?s=20');
+  assert.strictEqual(ok.x_url, 'https://x.com/Quanty/status/1234567890');
+  assert.strictEqual(meta.setArtXUrl(id, 'https://x.com:444/Quanty/status/1').ok, false);
   assert.strictEqual(meta.setArtXUrl(id, '').ok, true);
   assert.strictEqual((db.prepare('SELECT x_url FROM published_arts WHERE id = ?').get(id) as any).x_url, '');
   assert.strictEqual(meta.setArtXUrl(999999, 'https://x.com/Quanty/status/1').ok, false);
