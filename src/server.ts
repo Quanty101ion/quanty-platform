@@ -10,6 +10,7 @@ import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
 import { getChannel, publishVotePost, publishPinPost, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
+import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey } from './gallery.ts';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
@@ -59,29 +60,40 @@ function canAccessOwnerData(req: IncomingMessage) {
   return !!(user && isTelegramOwner(user.id));
 }
 
-/** Image from multipart (field "image"), JSON {url} or JSON {image: base64}. */
-async function readPublishImage(req: IncomingMessage): Promise<{ bytes: Uint8Array } | { status: number; error: string }> {
+const textField = (fd: FormData, key: string) => { const v = fd.get(key); return typeof v === 'string' ? v : undefined; };
+
+/** Image from multipart (field "image"), JSON {url} or JSON {image: base64}. Optional tags, x_url, author. */
+async function readPublishImage(req: IncomingMessage): Promise<{ bytes: Uint8Array; tags: string[]; xUrl: string; authorKey?: string } | { status: number; error: string }> {
   const ct = String(req.headers['content-type'] || '');
+  let bytes: Uint8Array | undefined;
+  let raw: any = {};
   if (ct.startsWith('multipart/form-data')) {
     if (Number(req.headers['content-length'] || 0) > MAX_BYTES + 1024 * 1024) return { status: 413, error: 'Файл слишком большой' };
     const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body: Readable.toWeb(req) as any, duplex: 'half' } as any).formData();
     const f = fd.get('image');
     if (!(f instanceof Blob)) return { status: 400, error: 'Нужно поле image (файл)' };
-    return { bytes: new Uint8Array(await f.arrayBuffer()) };
+    bytes = new Uint8Array(await f.arrayBuffer());
+    raw = { tags: textField(fd, 'tags'), x_url: textField(fd, 'x_url') ?? textField(fd, 'xUrl'), author: textField(fd, 'author') ?? textField(fd, 'authorKey') };
+  } else {
+    const body = await readBody(req, 16 * 1024 * 1024);
+    raw = body;
+    if (body.image) bytes = new Uint8Array(Buffer.from(String(body.image).replace(/^data:image\/[\w+]+;base64,/, ''), 'base64'));
+    else if (body.url) {
+      let u: URL; try { u = new URL(String(body.url)); } catch { return { status: 400, error: 'Некорректный url' }; }
+      if (u.protocol !== 'https:') return { status: 400, error: 'Только https-ссылки' };
+      const addrs = isIP(u.hostname) ? [{ address: u.hostname }] : await lookup(u.hostname, { all: true }).catch(() => []);
+      if (!addrs.length || addrs.some(a => isPrivateAddress(a.address))) return { status: 400, error: 'Адрес недоступен' };
+      const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(20_000) }).catch(() => null);
+      if (!r || !r.ok) return { status: 400, error: 'Не удалось скачать картинку по ссылке' };
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.length > MAX_BYTES) return { status: 413, error: 'Файл больше 10 МБ' };
+      bytes = buf;
+    } else return { status: 400, error: 'Передай multipart-поле image, либо JSON {url} / {image: base64}' };
   }
-  const body = await readBody(req, 16 * 1024 * 1024);
-  if (body.image) return { bytes: new Uint8Array(Buffer.from(String(body.image).replace(/^data:image\/[\w+]+;base64,/, ''), 'base64')) };
-  if (body.url) {
-    let u: URL; try { u = new URL(String(body.url)); } catch { return { status: 400, error: 'Некорректный url' }; }
-    if (u.protocol !== 'https:') return { status: 400, error: 'Только https-ссылки' };
-    const addrs = isIP(u.hostname) ? [{ address: u.hostname }] : await lookup(u.hostname, { all: true }).catch(() => []);
-    if (!addrs.length || addrs.some(a => isPrivateAddress(a.address))) return { status: 400, error: 'Адрес недоступен' };
-    const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(20_000) }).catch(() => null);
-    if (!r || !r.ok) return { status: 400, error: 'Не удалось скачать картинку по ссылке' };
-    const buf = new Uint8Array(await r.arrayBuffer());
-    return buf.length > MAX_BYTES ? { status: 413, error: 'Файл больше 10 МБ' } : { bytes: buf };
-  }
-  return { status: 400, error: 'Передай multipart-поле image, либо JSON {url} / {image: base64}' };
+  const meta = parsePublishMeta(raw);
+  if (!meta.ok) return { status: 400, error: meta.error };
+  if (!bytes) return { status: 400, error: 'Передай multipart-поле image, либо JSON {url} / {image: base64}' };
+  return { bytes, ...meta };
 }
 function isPrivateAddress(a: string) {
   if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(a) || /^172\.(1[6-9]|2\d|3[01])\./.test(a)) return true;
@@ -89,7 +101,7 @@ function isPrivateAddress(a: string) {
   return v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80') || v.startsWith('::ffff:127.') || v.startsWith('::ffff:10.') || v.startsWith('::ffff:192.168.');
 }
 
-const server = createServer(async (req, res) => {
+export const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   const p = url.pathname; const m = req.method || 'GET';
   try {
@@ -111,9 +123,27 @@ const server = createServer(async (req, res) => {
       if (tgMode !== 'full') return json(res, 503, { error: 'Нужен TELEGRAM_BOT_TOKEN' });
       const got = await readPublishImage(req);
       if ('error' in got) return json(res, got.status, { error: got.error });
-      const r = await publishPlainArt(got.bytes, { force: url.searchParams.get('force') === '1', notify: url.searchParams.get('notify') === '1' });
+      let { tags, xUrl, authorKey } = got;
+      if (!tags.length && url.searchParams.get('tags')) {
+        const t = normalizeTags(url.searchParams.get('tags'));
+        if (!t.ok) return json(res, 400, { error: t.error });
+        tags = t.tags;
+      }
+      if (!xUrl && url.searchParams.get('x_url')) {
+        const x = normalizeXUrl(url.searchParams.get('x_url'));
+        if (!x.ok) return json(res, 400, { error: x.error });
+        xUrl = x.xUrl;
+      }
+      if (!authorKey && url.searchParams.get('author')) {
+        authorKey = normalizeAuthorKey(url.searchParams.get('author'));
+        if (!authorKey) return json(res, 400, { error: 'Некорректный author' });
+      }
+      const r = await publishPlainArt(got.bytes, { force: url.searchParams.get('force') === '1', notify: url.searchParams.get('notify') === '1', tags, xUrl, authorKey });
       return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
     }
+
+    const gal = await handleGallery(m, url, telegramUser(req));
+    if (gal) return json(res, gal.status, gal.body);
 
     if (m === 'GET' && p === '/api/me') {
       const user = telegramUser(req);

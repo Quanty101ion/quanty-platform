@@ -29,6 +29,7 @@
 | `DISCORD_GUILD_ID` | необязательно: сервер для ролей (по умолчанию первый сервер бота) |
 | `PUBLIC_URL` | необязательно; по умолчанию `https://$RAILWAY_PUBLIC_DOMAIN` |
 | `DATA_DIR` | папка БД, по умолчанию `/data` в Docker |
+| `GALLERY_ART_OF_DAY_POST` | необязательно: `1` / `true` / `yes` — один раз в сутки постить арт дня в привязанный канал. Пусто — не постить |
 
 Если `TELEGRAM_BOT_TOKEN` задан, при старте сервис сам вызывает `setWebhook` (с `secret_token`), `setMyCommands` и `setChatMenuButton` (кнопка меню → Mini App). Без токена это делается один раз скриптом `scripts/telegram-setup.mjs` там, где токен есть.
 
@@ -42,6 +43,7 @@
 - Админ (`Authorization: Bearer <ADMIN_TOKEN>` или initData владельца): `POST /api/admin/options`, `DELETE /api/admin/options/:id`, `POST /api/admin/votes/reset`, `POST /api/admin/tasks`, `PATCH /api/admin/tasks/:id` `{status: todo|doing|done}`, `DELETE /api/admin/tasks/:id`
 
 - Сообщество (см. [docs/community.md](docs/community.md)): `GET /api/top?period=week|all` (публично, без id), `GET /api/profile`, `POST /api/link-code`, `POST /api/xp-optout` `{off}` — по initData
+- Галерея (см. [docs/gallery-api.md](docs/gallery-api.md)): `GET /api/gallery`, `GET /api/gallery/tags`, `GET /api/gallery/art-of-day`, `GET /api/gallery/:id`, `POST`/`DELETE /api/gallery/:id/like`, `POST /api/gallery/:id/share`
 
 ## Ноутбук
 

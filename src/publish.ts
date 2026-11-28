@@ -6,6 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { db } from './db.ts';
 import { getChannel, savePost, postUrl, callApi } from './channel.ts';
 import { emitArtPublished } from './features.ts';
+import { backfillPublishedArts, recordGalleryArt } from './gallery.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS published_arts (
@@ -17,6 +18,7 @@ CREATE TABLE IF NOT EXISTS published_arts (
   discord TEXT NOT NULL DEFAULT '',
   discord_error TEXT NOT NULL DEFAULT ''
 );`);
+backfillPublishedArts();
 
 export const MAX_BYTES = 10 * 1024 * 1024;
 export const LIMITS = { perHour: 30, dedupeMs: 24 * 3_600_000 };
@@ -44,19 +46,20 @@ export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null 
   return null;
 }
 
+export type PublishMeta = { force?: boolean; notify?: boolean; tags?: string[]; xUrl?: string; authorKey?: string };
 export type PublishResult =
-  | { ok: true; id: number; telegram: { messageId: number; url: string }; discord: DiscordResult }
+  | { ok: true; id: number; galleryId: number; telegram: { messageId: number; url: string }; discord: DiscordResult }
   | { ok: false; status: number; error: string };
 
 let chain: Promise<unknown> = Promise.resolve();
 /** Serialised: concurrent calls are processed strictly one after another (TG -> Discord, then the next art). */
-export function publishPlainArt(bytes: Uint8Array, opts: { force?: boolean; notify?: boolean } = {}): Promise<PublishResult> {
+export function publishPlainArt(bytes: Uint8Array, opts: PublishMeta = {}): Promise<PublishResult> {
   const run = chain.then(() => doPublish(bytes, opts), () => doPublish(bytes, opts));
   chain = run.catch(() => {});
   return run;
 }
 
-async function doPublish(bytes: Uint8Array, opts: { force?: boolean; notify?: boolean }): Promise<PublishResult> {
+async function doPublish(bytes: Uint8Array, opts: PublishMeta): Promise<PublishResult> {
   const img = sniffImage(bytes);
   if (!bytes.length || !img) return { ok: false, status: 400, error: 'Нужна картинка JPEG, PNG или WEBP' };
   if (bytes.length > MAX_BYTES) return { ok: false, status: 413, error: 'Файл больше 10 МБ (лимит Telegram)' };
@@ -78,7 +81,12 @@ async function doPublish(bytes: Uint8Array, opts: { force?: boolean; notify?: bo
   const url = postUrl(ch, mid);
   savePost(ch.id, mid, 'art_plain'); // no auto-comment under plain posts
   const id = Number(db.prepare('INSERT INTO published_arts (ts, sha, tg_message_id, tg_url) VALUES (?, ?, ?, ?)').run(now, sha, mid, url).lastInsertRowid);
-  console.log(`[publish] art #${id} -> telegram message ${mid}`);
+  const fileId = String(r.result?.photo?.at?.(-1)?.file_id || '');
+  const galleryId = recordGalleryArt({
+    publishedId: id, fileId, url, sha, createdAt: now,
+    tags: opts.tags, xUrl: opts.xUrl, authorKey: opts.authorKey,
+  });
+  console.log(`[publish] art #${id} -> gallery #${galleryId}, telegram message ${mid}`);
 
   // 2) Discord: same file, only after Telegram succeeded; never rolls Telegram back
   let discord: DiscordResult;
@@ -93,5 +101,5 @@ async function doPublish(bytes: Uint8Array, opts: { force?: boolean; notify?: bo
   console.log(`[publish] art #${id} -> discord ${discord.status}${discord.error ? ` (${discord.error})` : ''}`);
 
   if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });
-  return { ok: true, id, telegram: { messageId: mid, url }, discord };
+  return { ok: true, id, galleryId, telegram: { messageId: mid, url }, discord };
 }
