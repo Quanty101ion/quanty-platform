@@ -233,3 +233,15 @@ h2 .px,h3 .px,.badge .px,.pill .px,.tag .px,button .px{margin-right:2px}
 button .px{--px-a:#f3e8ff;--px-b:#4c1d95;--px-c:#ffffff}
 .nav button.active .px{--px-a:#ffffff;--px-b:#3b0764;--px-c:#f5d0fe}
 .badge .px{--px-a:#fbbf24;--px-b:#b45309;--px-c:#fff7d6}
+
+/* multi-polls, idea board, contests — same pixel cards */
+.block{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0 0 12px;background:rgba(12,6,24,.25)}
+.block h3{margin:0 0 6px;font-size:16px;color:var(--text);text-transform:none;letter-spacing:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.phase{font-size:11px;letter-spacing:.4px;text-transform:uppercase;border:1px solid var(--line2);border-radius:999px;padding:2px 8px;color:var(--muted)}
+.phase.go{color:var(--ok);border-color:rgba(52,211,153,.45)}
+.phase.wait{color:var(--warn);border-color:rgba(251,191,36,.4)}
+.chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:4px 0}
+.chk input{width:auto}
+.stack textarea,.block textarea{width:100%;min-height:64px;resize:vertical;font:inherit;color:inherit;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px}
+.opt.off{opacity:.45;cursor:not-allowed}
+.mini-meta{color:var(--muted);font-size:12.5px;margin:4px 0 8px}

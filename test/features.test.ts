@@ -203,5 +203,5 @@ test('Discord: /vote buttons with percentages and dc:<id> keys; owner-only /stat
   const cp: any = dl.crosspostPayload({ kind: 'art', caption: 'арт', url: 'https://t.me/x/1' }, true);
   assert.strictEqual(cp.embeds[0].image.url, 'attachment://art.jpg');
   assert.match(dl.inviteUrl('123'), /client_id=123&scope=bot%20applications\.commands&permissions=268553216/);
-  assert.deepStrictEqual(dl.COMMANDS.map(c => c.name), ['vote', 'idea', 'stats', 'status', 'tasks', 'rank', 'top', 'link', 'xp', 'setlevelchannel', 'setchannel']);
+  assert.deepStrictEqual(dl.COMMANDS.map(c => c.name), ['vote', 'idea', 'stats', 'status', 'tasks', 'rank', 'top', 'link', 'xp', 'setlevelchannel', 'setchannel', 'polls', 'poll', 'ideas', 'contest', 'entry']);
 });

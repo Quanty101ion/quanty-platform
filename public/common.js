@@ -182,6 +182,6 @@ function renderStats(el, s) {
 /* ---------- Ideas (admin list) ---------- */
 function renderIdeas(el, ideas) {
   if (!ideas.length) { el.innerHTML = '<p class="muted">Идей пока нет.</p>'; return; }
-  const st = { new: px('spark'), accepted: px('check'), rejected: px('trash') };
-  el.innerHTML = ideas.map(i => `<div class="admin-row"><span>${st[i.status] || ''} <b>#${i.id}</b> ${esc(i.text)}<br><small class="muted">${esc(i.user_name || 'аноним')} · ${i.source === 'dc' ? 'Discord' : 'Telegram'}</small></span>${i.status === 'new' ? `<button class="small" data-idea="${i.id}" data-act="accept">В голосование</button><button class="danger small" data-idea="${i.id}" data-act="reject">Отклонить</button>` : ''}</div>`).join('');
+  const st = { new: px('spark'), accepted: px('check'), rejected: px('trash'), closed: px('crown') };
+  el.innerHTML = ideas.map(i => `<div class="admin-row"><span>${st[i.status] || ''} <b>#${i.id}</b> ${esc(i.text)}${i.votes != null ? ` <small class="muted">· ${i.votes}</small>` : ''}<br><small class="muted">${esc(i.user_name || 'аноним')} · ${i.source === 'dc' ? 'Discord' : 'Telegram'}${i.status === 'closed' ? ' · голосование закрыто' : ''}</small></span>${i.status === 'new' ? `<button class="small" data-idea="${i.id}" data-act="accept">В голосование</button><button class="danger small" data-idea="${i.id}" data-act="reject">Отклонить</button>` : ''}${i.status === 'accepted' ? `<button class="ghost small" data-idea="${i.id}" data-act="close">Закрыть голосование</button>` : ''}</div>`).join('');
 }

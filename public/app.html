@@ -63,6 +63,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
     </div>
     <div class="card"><h2><i data-px="fire"></i> Топ <span class="pill" id="topToggle" role="button" tabindex="0" style="cursor:pointer">недели</span></h2><div id="top"><div class="skel"></div></div></div>
     <div class="card"><h2><i data-px="stats"></i> Неделя в цифрах</h2><div id="stats"><div class="skel"></div></div></div>
+    <div id="voteCommunity"></div>
     <div class="card idea"><h2><i data-px="idea"></i> Предложить идею арта</h2>
       <p class="lead">Придумал, каким должен быть следующий арт? Напиши — владелец увидит.</p>
       <textarea id="ideaText" maxlength="200" placeholder="Например: Кванти в космосе"></textarea>
@@ -81,6 +82,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <div style="margin-top:12px"><button class="danger small" id="resetVotes">Сбросить все голоса</button></div>
     </div>
     <div class="card"><h2><i data-px="idea"></i> Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
+    <div id="adminCommunity"></div>
     <div class="card"><h2><i data-px="megaphone"></i> Канал</h2>
       <p class="lead" id="chInfo">Загрузка…</p>
       <div class="form"><button id="chVote"><i data-px="vote"></i> Опубликовать голосование</button><button id="chPin" class="ghost"><i data-px="pin"></i> Закрепить «Открыть Quanty»</button></div>
@@ -102,6 +104,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
 </div></nav>
 
 <script src="/static/common.js"></script>
+<script src="/static/community.js"></script>
 <script>
 const tw = window.Telegram?.WebApp; const initData = tw?.initData || '';
 const root = document.documentElement;
@@ -197,6 +200,7 @@ async function load() {
   try {
     const p = await fetch('/api/poll', { headers: H }).then(r => r.json());
     setOwner(p.isOwner); drawPoll(p);
+    if (window.communityReload) communityReload();
     if (!isOwner) return;
     loadChannel(); loadIdeas();
     if (!window.__sc) window.__sc = mountSchedule(document.getElementById('sched'), () => H); else window.__sc.reload();
@@ -295,6 +299,7 @@ document.getElementById('linkBtn').onclick = async () => {
   if (r.code) { document.getElementById('linkOut').innerHTML = `В Discord введи <b>/link code:${esc(r.code)}</b> — код действует 10 минут`; hap('success'); } else toast('⚠️ Не получилось');
 };
 loadProfile(); loadTop(); setInterval(() => { loadTop(); loadProfile(); }, 60000);
+startCommunity({ headers: () => H, canVote: () => !!initData, publicEl: () => document.getElementById('voteCommunity'), adminEl: () => isOwner ? document.getElementById('adminCommunity') : null });
 loadStats(); loadSub(); setInterval(loadStats, 60000);
 setupButtons();
 CS?.getItem('tab', (err, v) => { if (!err && v && v !== 'vote') { const t = document.querySelector('#nav button[data-tab="' + v + '"]'); window.__wantTab = v; } });

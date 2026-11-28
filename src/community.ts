@@ -417,8 +417,9 @@ export function profileText(userId: string): string {
 }
 
 // ---------- built-in XP sources ----------
-// Votes: XP once per (user, option) - switching back and forth between options can't farm, and the daily cap applies.
-onVoteCast((userKey, optionId, userName) => { awardXp(userKey, 'vote', { eventKey: `option:${optionId}`, name: userName }); });
+// Votes: XP once per (user, eventKey). The art poll uses `option:<id>`; multi-polls and contests pass their own key
+// so a poll option id cannot collide with an art-poll option id. Daily cap still applies.
+onVoteCast((userKey, optionId, userName, eventKey) => { awardXp(userKey, 'vote', { eventKey: eventKey || `option:${optionId}`, name: userName }); });
 
 /** Telegram `message_reaction` on an art post (channel post or its discussion-group copy). Channel reactions are anonymous, so only attributable ones count. */
 export function telegramArtReaction(r: any, now = Date.now()): AwardResult | null {

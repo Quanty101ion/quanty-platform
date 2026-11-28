@@ -65,10 +65,14 @@ export function myVote(userKey: string): number | null {
   return r ? Number(r.option_id) : null;
 }
 
-type VoteHook = (userKey: string, optionId: number, userName: string) => void;
+type VoteHook = (userKey: string, optionId: number, userName: string, eventKey?: string) => void;
 const voteHooks: VoteHook[] = [];
-/** Called after every successful vote (Mini App, bot, channel, Discord). Used by community XP. */
+/** Subscribe to a successful vote. `eventKey` is set by multi-polls/contests so XP does not collide with the art poll. */
 export const onVoteCast = (f: VoteHook) => { voteHooks.push(f); };
+/** Notify onVoteCast listeners. Art-poll votes omit eventKey; other ballots pass their own idempotency key. */
+export function emitVoteCast(userKey: string, optionId: number, userName = '', eventKey?: string) {
+  for (const f of voteHooks) { try { f(userKey, optionId, userName, eventKey); } catch (e: any) { console.error('[vote] hook error', e?.message); } }
+}
 
 export function castVote(userKey: string, optionId: number, userName = ''): boolean {
   const o = db.prepare('SELECT id FROM options WHERE id = ? AND active = 1').get(optionId);
@@ -77,7 +81,7 @@ export function castVote(userKey: string, optionId: number, userName = ''): bool
     ON CONFLICT(user_key) DO UPDATE SET option_id = excluded.option_id, user_name = excluded.user_name, created_at = datetime('now')`)
     .run(userKey, optionId, userName);
   db.prepare('INSERT INTO vote_log (ts, user_key, option_id) VALUES (?, ?, ?)').run(Date.now(), userKey, optionId);
-  for (const f of voteHooks) { try { f(userKey, optionId, userName); } catch (e: any) { console.error('[vote] hook error', e?.message); } }
+  emitVoteCast(userKey, optionId, userName);
   return true;
 }
 
