@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -40,8 +40,9 @@ test('a checked backup is copied aside and the live database is left untouched',
   const r = run([backup, '--data-dir', data]);
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stdout, /Живая база не изменена/);
-  assert.match(r.stdout, /rm -f/);
+  assert.match(r.stdout, /RESTORE_ON_BOOT=1/);
   assert.match(r.stdout, /-wal/);
+  assert.deepStrictEqual(readdirSync(join(data, 'restore')), ['quanty.db'], 'no temp copy is left behind');
   assert.deepStrictEqual(readFileSync(join(data, 'quanty.db')), before);
   assert.strictEqual(statSync(join(data, 'quanty.db')).mtimeMs, mtime);
   const copy = new DatabaseSync(join(data, 'restore', 'quanty.db'), { readOnly: true });

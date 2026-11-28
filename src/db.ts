@@ -1,9 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { restoreOnBoot } from './restore-boot.ts';
 
 const dir = process.env.DATA_DIR || './data';
 mkdirSync(dir, { recursive: true });
+/** RESTORE_ON_BOOT=1: swap $DATA_DIR/restore/quanty.db in before the database is opened. */
+export const restoredOnBoot = restoreOnBoot(dir);
 export const db = new DatabaseSync(join(dir, 'quanty.db'));
 db.exec(`
 PRAGMA journal_mode=WAL;

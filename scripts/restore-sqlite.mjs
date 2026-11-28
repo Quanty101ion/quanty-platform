@@ -9,14 +9,14 @@
  * <data-dir>/quanty.db, delete the WAL, or restart the service. Those steps are
  * printed and stay manual, so a bad backup cannot replace the live file by itself.
  */
-import { closeSync, copyFileSync, constants, existsSync, mkdirSync, openSync, readSync, statSync, writeSync } from 'node:fs';
+import { closeSync, copyFileSync, constants, existsSync, linkSync, mkdirSync, openSync, readSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const HELP = `Использование: node scripts/restore-sqlite.mjs <файл-бэкапа> [--data-dir ./data]
 
 Скрипт только проверяет бэкап и кладёт копию в <data-dir>/restore/quanty.db.
-Живую базу quanty.db он не перезаписывает. Подмена файла — вручную, после остановки сервиса.`;
+Живую базу quanty.db он не перезаписывает. Подмену делает старт сервиса с RESTORE_ON_BOOT=1.`;
 
 function fail(message) {
   writeSync(2, message + '\n');
@@ -80,8 +80,22 @@ if (existsSync(dest)) {
 }
 
 mkdirSync(dirname(dest), { recursive: true });
-try { copyFileSync(source, dest, constants.COPYFILE_EXCL); }
-catch (e) { fail(`Не удалось скопировать в ${dest}: ${e?.message || e}`); }
+// Copy to a temp name first, then publish it with link()+unlink(): an interrupted copy never
+// leaves a half-written restore/quanty.db, and an existing copy is never overwritten.
+const tmp = `${dest}.tmp-${process.pid}`;
+try {
+  copyFileSync(source, tmp, constants.COPYFILE_EXCL);
+  const c = new DatabaseSync(tmp, { readOnly: true });
+  let ok;
+  try { ok = c.prepare('PRAGMA integrity_check').get()?.integrity_check === 'ok'; }
+  finally { c.close(); }
+  if (!ok) throw new Error('integrity_check копии не прошёл');
+  linkSync(tmp, dest);
+} catch (e) {
+  try { unlinkSync(tmp); } catch { /* not created */ }
+  fail(e?.code === 'EEXIST' ? `Копия уже есть: ${dest}` : `Не удалось скопировать в ${dest}: ${e?.message || e}`);
+}
+try { unlinkSync(tmp); } catch { /* already gone */ }
 
 if (existsSync(live) && statSync(live).ino === statSync(dest).ino && statSync(live).dev === statSync(dest).dev) {
   fail('Отказ: копия указывает на тот же файл, что и живая база');
@@ -92,12 +106,10 @@ console.log(`Бэкап проверен: ${source} (integrity_check ok, ${bytes
 console.log(`Копия для восстановления: ${dest}`);
 console.log(`Живая база не изменена: ${live}`);
 console.log('');
-console.log('Дальше только вручную, после остановки сервиса quanty-hub:');
-console.log('1. Останови сервис (не перезаписывай базу деплоем).');
-console.log('2. Сохрани текущие файлы:');
-console.log(`   cp -a ${live} ${live}.before-restore`);
-console.log('3. Удали журнал WAL, иначе SQLite смешает его с новой базой:');
-console.log(`   rm -f ${live}-wal ${live}-shm`);
-console.log('4. Подмени файл:');
-console.log(`   cp -a ${dest} ${live}`);
-console.log('5. Запусти сервис и проверь /api/health и данные.');
+console.log('Дальше (Railway): поставь переменную RESTORE_ON_BOOT=1 и перезапусти сервис quanty-hub.');
+console.log('При старте, до открытия базы, сервис проверит копию, сохранит текущую базу вместе с -wal/-shm');
+console.log(`как ${live}.before-restore-<время> и подставит копию. После старта убери RESTORE_ON_BOOT.`);
+console.log('');
+console.log('Вручную (только если сервис остановлен и диск доступен):');
+console.log(`   mv ${live} ${live}.before-restore; mv ${live}-wal ${live}.before-restore-wal 2>/dev/null; mv ${live}-shm ${live}.before-restore-shm 2>/dev/null`);
+console.log(`   mv ${dest} ${live}`);
