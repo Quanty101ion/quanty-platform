@@ -65,6 +65,11 @@ export function myVote(userKey: string): number | null {
   return r ? Number(r.option_id) : null;
 }
 
+type VoteHook = (userKey: string, optionId: number, userName: string) => void;
+const voteHooks: VoteHook[] = [];
+/** Called after every successful vote (Mini App, bot, channel, Discord). Used by community XP. */
+export const onVoteCast = (f: VoteHook) => { voteHooks.push(f); };
+
 export function castVote(userKey: string, optionId: number, userName = ''): boolean {
   const o = db.prepare('SELECT id FROM options WHERE id = ? AND active = 1').get(optionId);
   if (!o) return false;
@@ -72,6 +77,7 @@ export function castVote(userKey: string, optionId: number, userName = ''): bool
     ON CONFLICT(user_key) DO UPDATE SET option_id = excluded.option_id, user_name = excluded.user_name, created_at = datetime('now')`)
     .run(userKey, optionId, userName);
   db.prepare('INSERT INTO vote_log (ts, user_key, option_id) VALUES (?, ?, ?)').run(Date.now(), userKey, optionId);
+  for (const f of voteHooks) { try { f(userKey, optionId, userName); } catch (e: any) { console.error('[vote] hook error', e?.message); } }
   return true;
 }
 

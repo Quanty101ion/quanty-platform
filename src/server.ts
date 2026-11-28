@@ -15,6 +15,7 @@ import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { startDiscord } from './discord.ts';
 import { isTelegramOwner } from './auth.ts';
+import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
 
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
@@ -131,6 +132,29 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ...store.pollResults(), myVote: Number(optionId), isOwner: isTelegramOwner(user.id) });
     }
     if (m === 'GET' && p === '/api/stats') return json(res, 200, weekStats());
+    // ---------- community ----------
+    if (m === 'GET' && p === '/api/top') {
+      const period = url.searchParams.get('period') === 'all' ? 'all' : 'week';
+      const strip = ({ userKey, ...r }: any) => r; // never expose user ids publicly
+      return json(res, 200, { period, top: (period === 'all' ? allTimeTop(10) : weeklyTop(10)).map(strip) });
+    }
+    if (p === '/api/profile' || p === '/api/link-code' || p === '/api/xp-optout') {
+      const user = telegramUser(req);
+      if (!user) return json(res, 401, { error: 'Только из Telegram Mini App' });
+      const key = `tg:${user.id}`;
+      if (m === 'GET' && p === '/api/profile') {
+        const { userKey, ...prof } = getProfile(key);
+        return json(res, 200, { ...prof, rules: Object.fromEntries(Object.entries(XP_RULES).map(([k, r]) => [k, { xp: r.xp, title: r.title }])) });
+      }
+      if (m === 'POST' && p === '/api/link-code') return json(res, 200, { code: createLinkCode(key), ttlSec: 600 });
+      if (m === 'POST' && p === '/api/xp-optout') {
+        const { off } = await readBody(req);
+        if (typeof off !== 'boolean') return json(res, 400, { error: 'off должен быть true или false' });
+        setXpOptOut(key, off === true);
+        return json(res, 200, { optedOut: off === true });
+      }
+      return json(res, 405, { error: 'method not allowed' });
+    }
     if (p === '/api/subscription') {
       const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Только из Telegram Mini App' });
