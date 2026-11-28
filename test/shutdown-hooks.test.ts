@@ -40,9 +40,9 @@ function sign(id = 42) {
   return new URLSearchParams({ ...fields, hash: createHmac('sha256', secret).update(dc).digest('hex') }).toString();
 }
 
-test('Discord, publish-queue and channel timers are registered as shutdown hooks', () => {
+test('Discord, publish-queue, channel and votes-sweep timers are registered as shutdown hooks', () => {
   const names = shutdownHookNames();
-  for (const n of ['discord', 'artqueue', 'channel']) assert.ok(names.includes(n), `${n} in ${names.join(',')}`);
+  for (const n of ['discord', 'artqueue', 'channel', 'votes']) assert.ok(names.includes(n), `${n} in ${names.join(',')}`);
 });
 
 test('drain: hooks run first, a client hang-up does not end the drain early, repeated signals are ignored', async () => {

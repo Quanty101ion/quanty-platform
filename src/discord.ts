@@ -1,4 +1,4 @@
-import { COMMANDS, handleCommand, handleButton, crosspostPayload, crosspostChannelId, inviteUrl, setInviteUrl, levelChannelId, levelUpPayload, discordIdFor, kvGet, kvSet, isCommunityGuild } from './discord-logic.ts';
+import { COMMANDS, handleCommand, handleButton, handleSelect, crosspostPayload, crosspostChannelId, inviteUrl, setInviteUrl, levelChannelId, levelUpPayload, discordIdFor, kvGet, kvSet, isCommunityGuild } from './discord-logic.ts';
 import { awardXp, onLevelUp, rolePlan, lastWeekChampion, weekStart, rememberDiscordArt, isDiscordArt } from './community.ts';
 import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
@@ -125,7 +125,7 @@ export async function startDiscord() {
     const decision = checkBot('dc', String(i.user.id), String(i.channelId || i.user.id), fingerprint);
     if (decision.ok) return false;
     if (decision.notify) await i.reply({ content: TOO_FAST, flags: 64 });
-    else if (i.isButton()) await i.deferUpdate();
+    else if (i.isButton() || i.isStringSelectMenu?.()) await i.deferUpdate();
     else await i.reply({ content: '⏳', flags: 64 });
     return true;
   };
@@ -139,13 +139,21 @@ export async function startDiscord() {
           text: i.options.getString?.('text') ?? undefined, channelId: i.options.getChannel?.('channel')?.id, currentChannelId: i.channelId,
           targetUserId: i.options.getUser?.('user')?.id, targetName: i.options.getUser?.('user') ? (i.options.getUser('user').globalName || i.options.getUser('user').username) : undefined,
           period: i.options.getString?.('period') ?? undefined, code: i.options.getString?.('code') ?? undefined, mode: i.options.getString?.('mode') ?? undefined,
+          pollId: i.options.getInteger?.('id') ?? undefined, contestId: i.options.getInteger?.('contest') ?? undefined, title: i.options.getString?.('title') ?? undefined,
         }, { notifyIdea: notifyOwnerIdea });
         const { ephemeral, ...rest2 } = payload;
         await i.reply({ ...rest2, ...(ephemeral ? { flags: 64 } : {}) });
-      } else if (i.isButton()) {
-        if (await limited(i, String(i.customId || ''))) return;
-        const payload = handleButton(i.customId, i.user.id, i.user.globalName || i.user.username);
-        if (payload) await i.update(payload);
+      } else if (i.isButton() || i.isStringSelectMenu?.()) {
+        if (!isCommunityGuild(i.guildId, client.guilds.cache.first()?.id)) {
+          await i.reply({ content: 'Голосование в Discord доступно на сервере Кванти.', flags: 64 }).catch(() => {});
+          return;
+        }
+        if (await limited(i, `${String(i.customId || '')}${i.values?.length ? ':' + i.values.join(',') : ''}`)) return;
+        const name = i.user.globalName || i.user.username;
+        const payload = i.isButton() ? handleButton(i.customId, i.user.id, name) : handleSelect(i.customId, i.values || [], i.user.id, name);
+        if (!payload) return;
+        if (payload.ephemeral) await i.reply({ content: payload.content, flags: 64 });
+        else await i.update(payload);
       }
     } catch (e) { logError('discord', e); }
   });
