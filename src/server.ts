@@ -41,12 +41,12 @@ async function readBody(req: IncomingMessage, limit = 256 * 1024): Promise<any> 
   const s = raw.toString('utf8');
   return s ? JSON.parse(s) : {};
 }
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg' };
 async function sendFile(res: ServerResponse, name: string) {
   try {
     const data = await readFile(join(PUB, name));
     const ext = name.slice(name.lastIndexOf('.'));
-    res.writeHead(200, { 'content-type': TYPES[ext] || 'application/octet-stream', 'cache-control': ext === '.jpg' || ext === '.png' ? 'public, max-age=3600' : 'no-cache' });
+    res.writeHead(200, { 'content-type': TYPES[ext] || 'application/octet-stream', 'cache-control': ext === '.jpg' || ext === '.png' || ext === '.ogg' || ext === '.mp3' ? 'public, max-age=3600' : 'no-cache' });
     res.end(data);
   } catch { json(res, 404, { error: 'not found' }); }
 }

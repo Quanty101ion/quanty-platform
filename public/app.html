@@ -352,6 +352,7 @@ async function loadProfile() {
       <small class="muted" style="display:block;margin-top:6px">${t('prof.achievements', { got: got.length, total: p.achievements.length })}${p.linkedDiscord ? ' · ' + t('prof.linked') : ''}</small>`;
     paintXp(!p.optedOut);
     if (p.linkedDiscord) document.getElementById('linkBtn').style.display = 'none';
+    try { if (window.QSound && QSound.noteLevel(p.level)) hap('success'); } catch (e) {}
   } catch { profEl.textContent = t('prof.fail'); }
 }
 let topPeriod = 'week';

@@ -663,6 +663,12 @@
         }
         var body = normalizeLike(res.body);
         syncSame(a.id, body.liked, body.likes, false);
+        if (want && body.liked) {
+          try {
+            var snd = (deps.sound && deps.sound.play) ? deps.sound : root.QSound;
+            if (snd && snd.play) snd.play('like');
+          } catch (e) {}
+        }
       }).finally(function () { likeLock = false; });
     }
     function openLink(href) {
