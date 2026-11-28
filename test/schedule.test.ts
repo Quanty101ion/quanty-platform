@@ -3,6 +3,7 @@ import assert from 'node:assert';
 
 process.env.OWNER_TELEGRAM_ID = '6346641244';
 process.env.TELEGRAM_BOT_TOKEN = '777:TEST';
+process.env.MONITOR_ALERTS = '0';
 process.env.DATA_DIR = '/tmp/quanty-test-schedule-' + process.pid;
 
 const OWNER = 6346641244;

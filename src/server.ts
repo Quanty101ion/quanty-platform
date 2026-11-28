@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { timingSafeEqual } from 'node:crypto';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as store from './db.ts';
 import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, resolveIdea, tg } from './telegram.ts';
 import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addIdea, getIdea, listIdeas } from './features.ts';
@@ -15,6 +16,8 @@ import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { startDiscord } from './discord.ts';
 import { isTelegramOwner } from './auth.ts';
+import * as backups from './backup.ts';
+import { metrics, noteTelegramActivity, reportError, startMonitor } from './monitor.ts';
 
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
@@ -100,8 +103,13 @@ const server = createServer(async (req, res) => {
 
     if (m === 'POST' && p === '/tg/webhook') {
       if (!safeEq(String(req.headers['x-telegram-bot-api-secret-token'] || ''), WEBHOOK_SECRET)) return json(res, 401, { error: 'bad secret' });
+      noteTelegramActivity();
       const update = await readBody(req);
-      const reply = await handleUpdate(update, PUBLIC_URL).catch(e => { console.error('[tg] update error', e); return null; });
+      const reply = await handleUpdate(update, PUBLIC_URL).catch(e => {
+        console.error('[tg] update error', e);
+        reportError('telegram', `update: ${e?.message || e}`).catch(() => {});
+        return null;
+      });
       return json(res, 200, reply || { ok: true });
     }
 
@@ -181,6 +189,25 @@ const server = createServer(async (req, res) => {
         return json(res, 401, { error: 'Нужен ADMIN_TOKEN' });
       }
       if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });
+      if (m === 'GET' && p === '/api/admin/metrics') return json(res, 200, metrics());
+      if (m === 'GET' && p === '/api/admin/backups') return json(res, 200, backups.listBackups());
+      if (m === 'POST' && p === '/api/admin/backups') {
+        const r = await backups.createBackupNow();
+        return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+      }
+      const bfile = /^\/api\/admin\/backups\/([^/]+)$/.exec(p);
+      if (m === 'GET' && bfile) {
+        const info = backups.openBackup(bfile[1]);
+        if (!info) return json(res, 404, { error: 'Бэкап не найден' });
+        res.writeHead(200, {
+          'content-type': 'application/vnd.sqlite3',
+          'content-length': info.bytes,
+          'content-disposition': `attachment; filename="${info.name}"`,
+          'cache-control': 'no-store',
+        });
+        createReadStream(info.path).pipe(res);
+        return;
+      }
       if (m === 'POST' && p === '/api/admin/options') {
         const { title, description } = await readBody(req);
         if (!title || typeof title !== 'string') return json(res, 400, { error: 'title обязателен' });
@@ -251,13 +278,37 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`[http] listening on ${PORT}, public url: ${PUBLIC_URL || '(none)'}`);
+backups.setBackupFailureHook(message => { reportError('backup', message).catch(() => {}); });
+
+function startServices() {
   if (!ADMIN_TOKEN) console.warn('[http] ADMIN_TOKEN not set: admin API disabled');
   if (!WEBHOOK_SECRET) console.warn('[http] TELEGRAM_WEBHOOK_SECRET not set: Telegram webhook rejects all updates');
   if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');
-  setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => console.error('[tg] setup error', e));
+  setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {
+    console.error('[tg] setup error', e);
+    reportError('telegram', `setup: ${e?.message || e}`).catch(() => {});
+  });
   logChannelStatus();
   if (tgMode === 'full') startChannelScheduler();
   startDiscord().catch(e => console.error('[discord] start error', e));
-});
+  startMonitor();
+  backups.startBackupScheduler();
+}
+
+function isDirectRun() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try { return import.meta.url === pathToFileURL(resolve(entry)).href; }
+  catch { return false; }
+}
+
+if (isDirectRun()) {
+  server.listen(PORT, () => {
+    const addr = server.address();
+    const shown = typeof addr === 'object' && addr ? addr.port : PORT;
+    console.log(`[http] listening on ${shown}, public url: ${PUBLIC_URL || '(none)'}`);
+    startServices();
+  });
+}
+
+export { server };

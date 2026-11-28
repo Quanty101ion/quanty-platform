@@ -3,13 +3,16 @@ import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
 import { tg, TOKEN as TG_TOKEN } from './tgapi.ts';
 import { setDiscordSender } from './publish.ts';
+import { isShuttingDown, reportError, setDiscordStatus } from './monitor.ts';
 
 export const discordEnabled = () => !!process.env.DISCORD_BOT_TOKEN;
 
 /** Optional Discord bot. Starts only when DISCORD_BOT_TOKEN is set. Logic lives in discord-logic.ts. */
 export async function startDiscord() {
   const token = process.env.DISCORD_BOT_TOKEN;
-  if (!token) { console.log('[discord] disabled (no DISCORD_BOT_TOKEN)'); return; }
+  if (!token) { setDiscordStatus('disabled'); console.log('[discord] disabled (no DISCORD_BOT_TOKEN)'); return; }
+  setDiscordStatus('starting');
+  try {
   const d = await import('discord.js');
   const { Client, GatewayIntentBits, REST, Routes } = d as any;
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
@@ -18,9 +21,23 @@ export async function startDiscord() {
   const registerFor = async (guildId: string) => {
     console.log(`[discord] guild: "${client.guilds.cache.get(guildId)?.name}" (${guildId})`);
     try { await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: COMMANDS }); console.log(`[discord] commands registered in guild ${guildId}`); }
-    catch (e: any) { console.error(`[discord] command registration failed in ${guildId}: ${e?.message}`); }
+    catch (e: any) {
+      console.error(`[discord] command registration failed in ${guildId}: ${e?.message}`);
+      reportError('discord', `команды не зарегистрированы: ${e?.message || e}`).catch(() => {});
+    }
   };
+  client.on('error', (e: any) => {
+    const message = String(e?.message || e);
+    setDiscordStatus('error', message);
+    reportError('discord', message).catch(() => {});
+  });
+  client.on('shardDisconnect', () => {
+    if (isShuttingDown()) return;
+    setDiscordStatus('disconnected');
+    reportError('discord', 'соединение с Discord разорвано').catch(() => {});
+  });
   client.once('clientReady', async () => {
+    setDiscordStatus('ready');
     const link = inviteUrl(client.user.id);
     setInviteUrl(link);
     console.log(`[discord] logged in as ${client.user.tag}; invite: ${link}`);
@@ -74,4 +91,10 @@ export async function startDiscord() {
   });
 
   await client.login(token);
+  } catch (e: any) {
+    const message = String(e?.message || e);
+    setDiscordStatus('error', message);
+    console.error('[discord] start error', e);
+    await reportError('discord', `не удалось запустить: ${message}`).catch(() => {});
+  }
 }

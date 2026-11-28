@@ -7,6 +7,7 @@ export { tg };
 import { handleChannelUpdate, scheduleChannelRefresh } from './channel.ts';
 import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
+import { reportError } from './monitor.ts';
 
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
 const BOT_ID = process.env.TELEGRAM_BOT_ID || TOKEN.split(':')[0] || '';
@@ -249,7 +250,8 @@ async function setupProfile() {
 export async function setupTelegram(publicUrl: string, webhookSecret: string) {
   console.log(`[tg] mode: ${tgMode}`);
   if (!TOKEN || !publicUrl) { console.log('[tg] auto-setup skipped (needs TELEGRAM_BOT_TOKEN and public URL); run scripts/telegram-setup.mjs'); return; }
-  await tg('setWebhook', { url: `${publicUrl}/tg/webhook`, secret_token: webhookSecret, allowed_updates: ALLOWED_UPDATES, drop_pending_updates: false });
+  const wh = await tg('setWebhook', { url: `${publicUrl}/tg/webhook`, secret_token: webhookSecret, allowed_updates: ALLOWED_UPDATES, drop_pending_updates: false });
+  if (!wh.ok) await reportError('telegram', `setWebhook: ${wh.description || 'failed'}`).catch(() => {});
   await tg('setMyCommands', { commands: PUBLIC_COMMANDS });
   await tg('setMyCommands', { commands: PUBLIC_COMMANDS, language_code: 'ru' });
   const ownerId = ownerTelegramId();

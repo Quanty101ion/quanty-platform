@@ -1,5 +1,12 @@
 export const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 
+/** Named upload. A bare Uint8Array stays a JPEG (photos); this form is for other files, such as a SQLite backup. */
+export type TgUpload = { bytes: Uint8Array; filename: string; mime?: string };
+function isUpload(v: unknown): v is TgUpload {
+  return !!v && typeof v === 'object' && !(v instanceof Uint8Array)
+    && (v as TgUpload).bytes instanceof Uint8Array && typeof (v as TgUpload).filename === 'string';
+}
+
 const CONNECT_ERRORS = new Set(['ETIMEDOUT', 'ENETUNREACH', 'ECONNREFUSED', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
 function connectError(e: any): boolean {
   const c = e?.cause; const codes = [c?.code, ...(c?.errors || []).map((x: any) => x?.code)];
@@ -8,13 +15,14 @@ function connectError(e: any): boolean {
 
 /** Bot API call. Never throws: network failures come back as { ok: false }. Retries only when the connection could not be opened (nothing was sent). Buffer values become multipart uploads. */
 export async function tg(method: string, body: Record<string, unknown> = {}) {
-  const hasBin = Object.values(body).some(v => v instanceof Uint8Array);
+  const hasBin = Object.values(body).some(v => v instanceof Uint8Array || isUpload(v));
   let init: RequestInit;
   if (hasBin) {
     const fd = new FormData();
     for (const [k, v] of Object.entries(body)) {
       if (v == null) continue;
       if (v instanceof Uint8Array) fd.append(k, new Blob([v as any], { type: 'image/jpeg' }), `${k}.jpg`);
+      else if (isUpload(v)) fd.append(k, new Blob([v.bytes as any], { type: v.mime || 'application/octet-stream' }), v.filename);
       else fd.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
     }
     init = { method: 'POST', body: fd };

@@ -6,6 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { db } from './db.ts';
 import { getChannel, savePost, postUrl, callApi } from './channel.ts';
 import { emitArtPublished } from './features.ts';
+import { reportError } from './monitor.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS published_arts (
@@ -73,7 +74,11 @@ async function doPublish(bytes: Uint8Array, opts: { force?: boolean; notify?: bo
 
   // 1) Telegram: photo only, no caption, no buttons
   const r = await callApi('sendPhoto', { chat_id: ch.id, photo: bytes });
-  if (!r.ok) return { ok: false, status: 502, error: `Telegram: ${r.description || 'sendPhoto failed'}` };
+  if (!r.ok) {
+    const error = `Telegram: ${r.description || 'sendPhoto failed'}`;
+    await reportError('publish', error).catch(() => {});
+    return { ok: false, status: 502, error };
+  }
   const mid = Number(r.result.message_id);
   const url = postUrl(ch, mid);
   savePost(ch.id, mid, 'art_plain'); // no auto-comment under plain posts
@@ -91,6 +96,7 @@ async function doPublish(bytes: Uint8Array, opts: { force?: boolean; notify?: bo
   }
   db.prepare('UPDATE published_arts SET discord = ?, discord_error = ? WHERE id = ?').run(discord.status, discord.error || '', id);
   console.log(`[publish] art #${id} -> discord ${discord.status}${discord.error ? ` (${discord.error})` : ''}`);
+  if (discord.status === 'failed') await reportError('publish', `Discord: ${discord.error || 'cross-post failed'}`).catch(() => {});
 
   if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });
   return { ok: true, id, telegram: { messageId: mid, url }, discord };
