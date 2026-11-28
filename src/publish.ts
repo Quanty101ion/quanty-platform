@@ -8,6 +8,8 @@ import { redact } from './net.ts';
 import { db } from './db.ts';
 import { getChannel, savePost, postUrl, callApi } from './channel.ts';
 import { emitArtPublished } from './features.ts';
+import { migrate } from './migrate.ts';
+import { logPublishError } from './artmeta.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS published_arts (
@@ -17,14 +19,22 @@ CREATE TABLE IF NOT EXISTS published_arts (
   tg_message_id INTEGER,
   tg_url TEXT NOT NULL DEFAULT '',
   discord TEXT NOT NULL DEFAULT '',
-  discord_error TEXT NOT NULL DEFAULT ''
+  discord_error TEXT NOT NULL DEFAULT '',
+  x_url TEXT NOT NULL DEFAULT '',
+  discord_message_id TEXT NOT NULL DEFAULT '',
+  tg_views INTEGER,
+  tg_reactions INTEGER,
+  discord_reactions INTEGER,
+  stats_at INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'api'
 );`);
+migrate();
 
 export const MAX_BYTES = 10 * 1024 * 1024;
 export const LIMITS = { perHour: 30, dedupeMs: 24 * 3_600_000 };
 
 export type DiscordResult = { status: 'sent' | 'skipped' | 'failed'; error?: string };
-export type DiscordSender = (bytes: Uint8Array, filename: string) => Promise<{ status: 'sent' | 'skipped'; reason?: string }>;
+export type DiscordSender = (bytes: Uint8Array, filename: string) => Promise<{ status: 'sent' | 'skipped'; reason?: string; messageId?: string }>;
 let discordSender: DiscordSender = async () => ({ status: 'skipped', reason: 'Discord не подключён' });
 export const setDiscordSender = (f: DiscordSender) => { discordSender = f; };
 
@@ -44,17 +54,24 @@ export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null 
 
 export type PublishResult =
   | { ok: true; id: number; telegram: { messageId: number; url: string }; discord: DiscordResult }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; retryAfter?: number; uncertain?: boolean };
+
+/** When the oldest post in the current hour ages out, one hourly slot frees. */
+export function hourlyLimitResetAt(now = Date.now()): number {
+  const row = db.prepare('SELECT MIN(ts) AS ts FROM published_arts WHERE ts > ?').get(now - 3_600_000) as { ts: number | null } | undefined;
+  return row?.ts ? Number(row.ts) + 3_600_000 + 1 : now + 3_600_000;
+}
 
 let chain: Promise<unknown> = Promise.resolve();
 /** Serialised: concurrent calls are processed strictly one after another (TG -> Discord, then the next art). */
-export function publishPlainArt(bytes: Uint8Array, opts: { force?: boolean; notify?: boolean } = {}): Promise<PublishResult> {
+export type PublishOpts = { force?: boolean; notify?: boolean; source?: 'api' | 'queue' | 'schedule' };
+export function publishPlainArt(bytes: Uint8Array, opts: PublishOpts = {}): Promise<PublishResult> {
   const run = chain.then(() => doPublish(bytes, opts), () => doPublish(bytes, opts));
   chain = run.catch(() => {});
   return run;
 }
 
-async function doPublish(bytes: Uint8Array, opts: { force?: boolean; notify?: boolean }): Promise<PublishResult> {
+async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishResult> {
   const img = sniffImage(bytes);
   if (!bytes.length || !img) return { ok: false, status: 400, error: 'Нужна картинка JPEG, PNG или WEBP' };
   if (bytes.length > MAX_BYTES) return { ok: false, status: 413, error: 'Файл больше 10 МБ (лимит Telegram)' };
@@ -71,23 +88,39 @@ async function doPublish(bytes: Uint8Array, opts: { force?: boolean; notify?: bo
 
   // 1) Telegram: photo only, no caption, no buttons
   const r = await callApi('sendPhoto', { chat_id: ch.id, photo: bytes });
-  if (!r.ok) return { ok: false, status: 502, error: `Telegram: ${r.description || 'sendPhoto failed'}` };
+  if (!r.ok) {
+    const desc = String(r.description || 'sendPhoto failed');
+    const error = `Telegram: ${desc}`;
+    if (Number(r.error_code) === 429) {
+      const retryAfter = Math.max(1, Math.min(3_600, Number(r.parameters?.retry_after) || 1));
+      logPublishError({ stage: 'telegram', status: 429, error, sha });
+      return { ok: false, status: 429, error, retryAfter };
+    }
+    // "network error:" is how tg() reports a failed fetch, including a timeout after the body may have been sent.
+    const uncertain = /^network error:/i.test(desc);
+    logPublishError({ stage: 'telegram', status: 502, error, sha });
+    return uncertain ? { ok: false, status: 502, error, uncertain: true } : { ok: false, status: 502, error };
+  }
   const mid = Number(r.result.message_id);
   const url = postUrl(ch, mid);
   savePost(ch.id, mid, 'art_plain'); // no auto-comment under plain posts
-  const id = Number(db.prepare('INSERT INTO published_arts (ts, sha, tg_message_id, tg_url) VALUES (?, ?, ?, ?)').run(now, sha, mid, url).lastInsertRowid);
+  const source = opts.source === 'queue' || opts.source === 'schedule' ? opts.source : 'api';
+  const id = Number(db.prepare('INSERT INTO published_arts (ts, sha, tg_message_id, tg_url, source) VALUES (?, ?, ?, ?, ?)').run(now, sha, mid, url, source).lastInsertRowid);
   console.log(`[publish] art #${id} -> telegram message ${mid}`);
 
   // 2) Discord: same file, only after Telegram succeeded; never rolls Telegram back
   let discord: DiscordResult;
+  let discordMessageId = '';
   try {
     const d = await discordSender(bytes, `art.${img.ext}`);
+    if (d.messageId) discordMessageId = String(d.messageId).slice(0, 40);
     discord = d.status === 'sent' ? { status: 'sent' } : { status: 'skipped', error: d.reason };
   } catch (e: any) {
     discord = { status: 'failed', error: String(e?.message || e).slice(0, 200) };
     console.error(redact(`[publish] art #${id}: Discord cross-post failed (Telegram post kept): ${discord.error}`));
   }
-  db.prepare('UPDATE published_arts SET discord = ?, discord_error = ? WHERE id = ?').run(discord.status, discord.error || '', id);
+  db.prepare('UPDATE published_arts SET discord = ?, discord_error = ?, discord_message_id = ? WHERE id = ?').run(discord.status, discord.error || '', discordMessageId, id);
+  if (discord.status === 'failed') logPublishError({ stage: 'discord', status: 502, error: discord.error || 'discord failed', sha, artId: id });
   console.log(`[publish] art #${id} -> discord ${discord.status}${discord.error ? ` (${discord.error})` : ''}`);
 
   if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });

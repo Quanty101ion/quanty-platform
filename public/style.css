@@ -32,7 +32,7 @@ a{color:var(--accent)}
 /* header */
 .top{display:flex;align-items:center;gap:14px;padding:calc(18px + env(safe-area-inset-top)) 4px 14px}
 .avatar{position:relative;width:56px;height:56px;border-radius:50%;flex:none;padding:2px;background:conic-gradient(from 0deg,var(--accent),var(--pink),var(--accent2),var(--accent));animation:spin 9s linear infinite;box-shadow:var(--glow)}
-.avatar img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--bg);animation:spin 9s linear infinite reverse}
+.avatar img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--bg);image-rendering:pixelated;image-rendering:crisp-edges}
 @keyframes spin{to{transform:rotate(360deg)}}
 .top h1{margin:0;font-size:22px;letter-spacing:.2px;background:linear-gradient(90deg,var(--text),var(--accent) 70%,var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent}
 .top small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
@@ -186,15 +186,12 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
   .splash{transition-duration:.25s}
 }
 
-/* splash: slowly rotating black hole */
-.splash .ava img{animation:spl-spin 26s linear infinite;transform-origin:50% 50%}
+/* splash / header: pixel Quanty avatar stays upright (ring still spins) */
+.splash .ava img{image-rendering:pixelated;image-rendering:crisp-edges}
 @keyframes spl-spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.splash .ava img{animation:none}}
-.avatar img{animation:spl-spin 60s linear infinite}
-@media (prefers-reduced-motion:reduce){.avatar img{animation:none}}
 
 /* stats chart */
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px;margin:12px 0}
 .stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:10px 8px;text-align:center}
 .stat b{display:block;font-size:22px;background:linear-gradient(90deg,#c084fc,#f0abfc);-webkit-background-clip:text;background-clip:text;color:transparent}
 .stat small{color:var(--muted);font-size:11px}
@@ -204,6 +201,18 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
 .chart .col b{font-size:11px;color:var(--text,inherit)}
 @keyframes grow{from{transform:scaleY(0)}}
 .leader{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px}
+.art-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:8px}
+.art{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:8px;min-width:0}
+.art img,.cal-thumb{width:100%;height:120px;object-fit:cover;border-radius:10px;background:rgba(0,0,0,.25);display:block}
+.cal-thumb{width:54px;height:54px;flex:none}
+.cal-item{padding:8px 0;border-bottom:1px solid var(--line)}
+.cal-item .admin-row{border-bottom:0;padding:0}
+.cal-item .form{margin:8px 0 0}
+.art .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.art .form{margin:8px 0 0}
+.pub-note{font-size:12.5px;color:var(--muted);margin-top:4px;word-break:break-word}
+.xrow{display:flex;gap:6px;align-items:center;margin-top:6px}
+.xrow input{flex:1;min-width:0}
 /* switch + idea */
 .switch{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .switch .tg{position:relative;width:52px;height:30px;border-radius:99px;background:var(--card2);border:1px solid var(--line);cursor:pointer;flex:none;transition:.25s}
@@ -236,3 +245,12 @@ h2 .px,h3 .px,.badge .px,.pill .px,.tag .px,button .px{margin-right:2px}
 button .px{--px-a:#f3e8ff;--px-b:#4c1d95;--px-c:#ffffff}
 .nav button.active .px{--px-a:#ffffff;--px-b:#3b0764;--px-c:#f5d0fe}
 .badge .px{--px-a:#fbbf24;--px-b:#b45309;--px-c:#fff7d6}
+
+/* header social + language */
+.toplinks{display:flex;align-items:center;gap:6px;flex:none}
+.ico-btn,.lang{flex:none;height:36px;border-radius:12px;padding:0;display:inline-grid;place-items:center;cursor:pointer;background:var(--card2);border:1px solid var(--line);color:inherit;box-shadow:none}
+.ico-btn{width:36px}
+.ico-btn .px{width:18px;height:18px;margin:0;vertical-align:0}
+.lang{min-width:52px;padding:0 7px;font:700 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;gap:3px;grid-auto-flow:column;color:var(--muted)}
+.lang span.on{color:var(--text);text-shadow:0 0 8px rgba(168,85,247,.7)}
+@media (max-width:360px){.grow h1{font-size:18px}.toplinks{gap:4px}.lang{min-width:46px;padding:0 5px}}

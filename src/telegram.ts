@@ -7,6 +7,7 @@ export { tg };
 import { checkBot, duplicateUpdate } from './ratelimit.ts';
 import { logError } from './net.ts';
 import { handleChannelUpdate, scheduleChannelRefresh } from './channel.ts';
+import { profileText, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, isXpOptedOut } from './community.ts';
 import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
 
@@ -83,6 +84,10 @@ export const PUBLIC_COMMANDS = [
   { command: 'idea', description: 'Предложить идею арта' },
   { command: 'subscribe', description: 'Уведомлять о новых артах' },
   { command: 'unsubscribe', description: 'Отключить уведомления' },
+  { command: 'profile', description: 'Мой уровень, XP и достижения' },
+  { command: 'top', description: 'Топ недели (/top all — за всё время)' },
+  { command: 'link', description: 'Связать с Discord' },
+  { command: 'xp', description: 'Участвовать в XP: /xp on | /xp off' },
 ];
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'message_reaction', 'message_reaction_count'];
 export const OWNER_COMMANDS = [
@@ -97,8 +102,8 @@ export const OWNER_COMMANDS = [
   { command: 'cancel', description: 'Отменить пост из очереди: /cancel номер' },
   { command: 'linkchannel', description: 'Привязать канал: /linkchannel @username' },
 ];
-const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /status, /tasks, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel';
+const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel';
 
 const IDEA_PROMPT = '💡 Напиши идею арта';
 const ideaOwnerKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ В голосование', callback_data: `idea:${id}:ok`, style: 'success' }, { text: '🗑 Отклонить', callback_data: `idea:${id}:no`, style: 'danger' }]] });
@@ -166,7 +171,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
-        method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/blackhole.jpg`, caption, parse_mode: 'HTML',
+        method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty-px.png`, caption, parse_mode: 'HTML',
         ...(isPrivate ? { message_effect_id: EFFECT_CONFETTI } : {}),
         reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote', style: 'success' }]] },
       }, react('❤')];
@@ -174,6 +179,23 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     if (cmd === '/vote') return voteReply();
     if (cmd === '/status') return owner ? [typing(), html(statusHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:status' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/tasks') return owner ? [typing(), html(tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:tasks' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
+    if (cmd === '/profile' || cmd === '/rank' || cmd === '/me') {
+      return [html(`🏆 <b>Твой профиль</b>\n\n${h(profileText(`tg:${fromId}`))}${isXpOptedOut(`tg:${fromId}`) ? '\n\n🚫 XP выключен: /xp on' : ''}`)];
+    }
+    if (cmd === '/top') {
+      const all = payload === 'all';
+      const rows = all ? allTimeTop(10).map(r => `${r.place}. ${h(r.name)} — ур. ${r.level}, ${r.xp} XP`) : weeklyTop(10).map(r => `${r.place}. ${h(r.name)} — ${r.weekXp} XP`);
+      return [html(`${all ? '🏛 <b>Топ за всё время</b>' : '🔥 <b>Топ недели</b>'}\n\n${rows.join('\n') || 'Пока пусто — голосуй и предлагай идеи!'}${all ? '' : '\n\nЗа всё время: /top all'}`)];
+    }
+    if (cmd === '/link') {
+      if (!isPrivate) return [html('Напиши /link мне в личку 💜')];
+      const code = createLinkCode(`tg:${fromId}`);
+      return [html(`🔗 Код для Discord: <code>${code}</code>\nНа сервере введи <code>/link code:${code}</code> в течение 10 минут. Уровень и XP станут общими.`)];
+    }
+    if (cmd === '/xp') {
+      if (payload === 'off' || payload === 'on') { setXpOptOut(`tg:${fromId}`, payload === 'off'); return [html(payload === 'off' ? '🚫 XP выключен: ты не получаешь XP и не попадаешь в топы. Вернуть: /xp on' : '✅ XP снова включён.')]; }
+      return [html(`XP сейчас ${isXpOptedOut(`tg:${fromId}`) ? 'выключен' : 'включён'}. /xp off — выключить, /xp on — включить.`)];
+    }
     if (cmd.startsWith('/')) return [html(`🤔 ${owner ? UNKNOWN_OWNER : UNKNOWN_PUBLIC}`), react('🤔')];
   } else if (u.callback_query) {
     const q = u.callback_query;
@@ -289,7 +311,7 @@ export async function preparePollShare(userId: number, publicUrl: string): Promi
     user_id: userId,
     result: {
       type: 'article', id: 'quanty-poll-' + Date.now(), title: 'Голосование за следующий арт Кванти', description: 'Выбери, какой арт будет следующим 🦊',
-      thumbnail_url: `${publicUrl}/static/blackhole-sm.jpg`,
+      thumbnail_url: `${publicUrl}/static/quanty-px-sm.png`,
       input_message_content: { message_text: pollHtml(), parse_mode: 'HTML', link_preview_options: { is_disabled: true } },
       reply_markup: { inline_keyboard: [[{ text: '🗳 Проголосовать', url: `https://t.me/${BOT_USERNAME}?start=vote`, style: 'primary' }]] },
     },

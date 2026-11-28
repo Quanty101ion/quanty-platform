@@ -57,6 +57,13 @@ test('parseWhen understands Yekaterinburg times and rejects the past / nonsense'
   assert.strictEqual(sc.presetTime('+60', T), T + 3600e3);
   assert.strictEqual(sc.fmtLocal(T), '28.11.2026 17:00');
   assert.strictEqual(sc.parseLocalInput('2026-11-29T20:30'), local('2026-11-29T20:30'));
+  assert.strictEqual(sc.parseLocalInput('2024-02-29T00:00'), local('2024-02-29T00:00'));
+  assert.strictEqual(sc.parseLocalInput('2026-02-29T10:00'), null);
+  assert.strictEqual(sc.parseLocalInput('2026-02-31T10:00'), null);
+  assert.strictEqual(sc.parseLocalInput('2026-04-31T12:00'), null);
+  assert.strictEqual(sc.parseLocalInput('2026-13-01T00:00'), null);
+  assert.strictEqual(sc.parseLocalInput('2026-11-29T24:00'), null);
+  assert.strictEqual(sc.parseLocalInput('2026-11-29T23:60'), null);
 });
 
 test('fallback: /linkchannel @username verifies admin rights, saves the channel and finds the discussion group', async () => {
