@@ -5,6 +5,7 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import type { IncomingHttpHeaders } from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
 
@@ -168,13 +169,13 @@ export function fetchPublicHttps(url: URL, maxBytes: number, timeoutMs = netTime
         const all = typeof options === 'object' && options && 'all' in options ? !!(options as { all?: boolean }).all : false;
         lookup(hostname, { all: true, verbatim: true }).then(addrs => {
           if (!addrs.length || addrs.some(a => isPrivateAddress(a.address))) {
-            cb(Object.assign(new Error('blocked'), { code: 'EBLOCKED' }));
+            cb(Object.assign(new Error('blocked'), { code: 'EBLOCKED' }), '', 0);
             return;
           }
           const a = addrs[0];
           if (all) cb(null, [{ address: a.address, family: a.family }] as any);
           else cb(null, a.address, a.family);
-        }).catch(err => cb(err));
+        }).catch(err => cb(err, '', 0));
       },
     }, res => {
       const code = res.statusCode || 0;
@@ -222,7 +223,7 @@ export async function readLimited(stream: AsyncIterable<Uint8Array>, limit: numb
  * overwrites any value the client sent; the last X-Forwarded-For hop is Railway's own proxy,
  * so XFF is not used. Without a valid X-Real-IP (local runs) the socket peer is used.
  */
-export function clientIp(headers: { 'x-real-ip'?: string | string[] }, peer: string | undefined): string {
+export function clientIp(headers: IncomingHttpHeaders, peer: string | undefined): string {
   const raw = headers['x-real-ip'];
   const v = (Array.isArray(raw) ? raw[0] : raw || '').trim().replace(/^\[|\]$/g, '');
   if (v && isIP(v)) return v;

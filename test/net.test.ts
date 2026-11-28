@@ -77,6 +77,7 @@ test('production start command is node itself', async () => {
   const railway = await readFile(new URL('../railway.json', import.meta.url), 'utf8');
   assert.match(docker, /CMD \["node", "--disable-warning=ExperimentalWarning", "src\/server\.ts"\]/);
   assert.doesNotMatch(docker, /CMD \[.npm/);
+  assert.match(docker, /RUN npm ci --omit=dev/);
   assert.match(railway, /node --disable-warning=ExperimentalWarning src\/server\.ts/);
 });
 
