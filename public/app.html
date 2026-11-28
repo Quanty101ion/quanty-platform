@@ -4,13 +4,14 @@
 <title>Кванти — Mini App</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="/static/style.css">
-<style>main{grid-template-columns:1fr;padding:0 16px 24px}header{padding:16px}</style>
+<style>main{grid-template-columns:1fr;padding:0 16px 24px}header{padding:16px}.owner-only{display:none}.owner-only.show{display:flex}.owner-card.hidden{display:none}</style>
 </head><body>
 <header><div class="logo">🦊</div><div><h1>Кванти</h1><small id="hello">Mini App</small></div></header>
 <div class="tabs">
   <button data-tab="vote" class="active">🗳 Голосование</button>
-  <button data-tab="status">💻 Ноутбук</button>
-  <button data-tab="tasks">📋 Задачи</button>
+  <button data-tab="status" class="owner-only">💻 Ноутбук</button>
+  <button data-tab="tasks" class="owner-only">📋 Задачи</button>
+  <button data-tab="admin" class="owner-only">⚙️ Управление</button>
 </div>
 <main>
   <section class="card" id="tab-vote">
@@ -19,8 +20,17 @@
     <div id="voteBtns"></div><p class="err" id="voteErr"></p>
     <h2 style="margin-top:18px">Результаты</h2><div id="results"></div>
   </section>
-  <section class="card hidden" id="tab-status"><h2>Статус ноутбука</h2><div id="status"></div></section>
-  <section class="card hidden" id="tab-tasks"><h2>Задачи</h2><ul class="tasks" id="tasks"></ul></section>
+  <section class="card hidden owner-card" id="tab-status"><h2>Статус ноутбука</h2><div id="status"></div></section>
+  <section class="card hidden owner-card" id="tab-tasks"><h2>Задачи</h2><ul class="tasks" id="tasks"></ul></section>
+  <section class="card hidden owner-card" id="tab-admin">
+    <h2>Управление голосованием</h2>
+    <div class="form"><input id="optTitle" placeholder="Новый вариант"><input id="optDesc" placeholder="Описание"><button id="addOpt">Добавить</button></div>
+    <div id="optList"></div>
+    <button class="ghost small" id="resetVotes">Сбросить все голоса</button>
+    <h2 style="margin-top:18px">Задачи</h2>
+    <div class="form"><input id="taskTitle" placeholder="Новая задача"><button id="addTask">Добавить</button></div>
+    <ul class="tasks" id="adminTasks"></ul>
+  </section>
 </main>
 <script src="/static/common.js"></script>
 <script>
@@ -29,25 +39,46 @@ if (tw) { tw.ready(); tw.expand(); try { tw.setHeaderColor('#0f0a1a'); tw.setBac
 if (tw?.initDataUnsafe?.user) document.getElementById('hello').textContent = 'Привет, ' + tw.initDataUnsafe.user.first_name + '!';
 if (!initData) document.getElementById('voteHint').textContent = 'Открой это приложение из бота @Quanty101bot, чтобы проголосовать. Здесь видны только результаты.';
 const H = { 'x-telegram-init-data': initData };
+let isOwner = false;
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
-  ['vote', 'status', 'tasks'].forEach(t => document.getElementById('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+  ['vote', 'status', 'tasks', 'admin'].forEach(t => {
+    const el = document.getElementById('tab-' + t);
+    if (el) el.classList.toggle('hidden', t !== b.dataset.tab);
+  });
 });
+const A = (method, url, body) => fetch(url, { method, headers: { ...H, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || 'Ошибка ' + r.status); } return load(); });
+document.getElementById('addOpt').onclick = () => { const t = optTitle.value.trim(); if (t) A('POST', '/api/admin/options', { title: t, description: optDesc.value.trim() }); optTitle.value = optDesc.value = ''; };
+document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
+document.getElementById('addTask').onclick = () => { const t = taskTitle.value.trim(); if (t) A('POST', '/api/admin/tasks', { title: t }); taskTitle.value = ''; };
 function drawPoll(p) {
   renderBars(document.getElementById('results'), p);
   document.getElementById('voteBtns').innerHTML = initData ? p.options.map(o =>
     `<button class="voteopt ${p.myVote === o.id ? 'mine' : ''}" data-id="${o.id}">${p.myVote === o.id ? '✔ ' : ''}${esc(o.title)}</button>`).join('') : '';
   document.querySelectorAll('.voteopt').forEach(b => b.onclick = () => vote(Number(b.dataset.id)));
+  if (isOwner) document.getElementById('optList').innerHTML = p.options.map(o => `<div class="form"><span style="flex:1">${esc(o.title)}</span><button class="ghost small" onclick="confirm('Удалить вариант?')&&A('DELETE','/api/admin/options/${o.id}')">удалить</button></div>`).join('');
 }
 async function vote(id) {
   const r = await fetch('/api/vote', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ optionId: id }) });
   const j = await r.json(); document.getElementById('voteErr').textContent = r.ok ? '' : (j.error || 'Ошибка');
   if (r.ok) { drawPoll(j); tw?.HapticFeedback?.notificationOccurred('success'); }
 }
+function setOwner(v) {
+  isOwner = !!v;
+  document.querySelectorAll('.owner-only').forEach(e => e.classList.toggle('show', isOwner));
+}
 async function load() {
-  const [p, s, t] = await Promise.all([fetch('/api/poll', { headers: H }).then(r => r.json()), fetch('/api/status').then(r => r.json()), fetch('/api/tasks').then(r => r.json())]);
-  drawPoll(p); renderStatus(document.getElementById('status'), s);
-  document.getElementById('tasks').innerHTML = t.tasks.length ? t.tasks.map(x => `<li>${ICON[x.status] || '•'}<span class="t">${esc(x.title)}</span><span class="muted">${STATUS_RU[x.status] || ''}</span></li>`).join('') : '<li class="muted">Задач пока нет.</li>';
+  const p = await fetch('/api/poll', { headers: H }).then(r => r.json());
+  setOwner(p.isOwner);
+  drawPoll(p);
+  if (!isOwner) return;
+  const [s, t] = await Promise.all([fetch('/api/status', { headers: H }).then(r => r.json()), fetch('/api/tasks', { headers: H }).then(r => r.json())]);
+  renderStatus(document.getElementById('status'), s);
+  const rows = (list, manage) => list.length ? list.map(x => `<li>${ICON[x.status] || '•'}<span class="t">${esc(x.title)}</span>${manage
+    ? `<select onchange="A('PATCH','/api/admin/tasks/${x.id}',{status:this.value})">${['todo','doing','done'].map(st => `<option value="${st}" ${st===x.status?'selected':''}>${STATUS_RU[st]}</option>`).join('')}</select><button class="ghost small" onclick="confirm('Удалить задачу?')&&A('DELETE','/api/admin/tasks/${x.id}')">✕</button>`
+    : `<span class="muted">${STATUS_RU[x.status] || ''}</span>`}</li>`).join('') : '<li class="muted">Задач пока нет.</li>';
+  document.getElementById('tasks').innerHTML = rows(t.tasks, false);
+  document.getElementById('adminTasks').innerHTML = rows(t.tasks, true);
 }
 load(); setInterval(load, 30000);
 </script>

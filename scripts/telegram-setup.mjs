@@ -12,15 +12,23 @@ const call = async (method, body = {}) => {
   console.log(method, j.ok ? 'OK' : `FAIL: ${j.description}`);
   return j;
 };
-const commands = [
+const publicCommands = [
   { command: 'start', description: 'Открыть Mini App' },
   { command: 'vote', description: 'Голосовать за следующий арт' },
+];
+const ownerCommands = [
+  ...publicCommands,
   { command: 'status', description: 'Статус ноутбука' },
   { command: 'tasks', description: 'Список задач' },
 ];
+const ownerId = Number(process.env.OWNER_TELEGRAM_ID || 0);
 await call('setWebhook', { url: `${url}/tg/webhook`, secret_token: secret, allowed_updates: ['message', 'callback_query'] });
-await call('setMyCommands', { commands });
-await call('setMyCommands', { commands, language_code: 'ru' });
+await call('setMyCommands', { commands: publicCommands });
+await call('setMyCommands', { commands: publicCommands, language_code: 'ru' });
+if (ownerId) {
+  await call('setMyCommands', { commands: ownerCommands, scope: { type: 'chat', chat_id: ownerId } });
+  await call('setMyCommands', { commands: ownerCommands, language_code: 'ru', scope: { type: 'chat', chat_id: ownerId } });
+}
 await call('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Кванти', web_app: { url: `${url}/app` } } });
 const info = await call('getWebhookInfo');
 const { url: whUrl, pending_update_count, last_error_message, last_error_date } = info.result || {};

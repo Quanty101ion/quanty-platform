@@ -4,8 +4,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.ts';
-import { tgEnabled, tgMode, verifyInitData, handleUpdate, setupTelegram } from './telegram.ts';
+import { tgMode, verifyInitData, handleUpdate, setupTelegram } from './telegram.ts';
 import { startDiscord } from './discord.ts';
+import { isTelegramOwner } from './auth.ts';
 
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
@@ -38,6 +39,15 @@ async function sendFile(res: ServerResponse, name: string) {
   } catch { json(res, 404, { error: 'not found' }); }
 }
 const isAdmin = (req: IncomingMessage) => safeEq((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), ADMIN_TOKEN);
+function telegramUser(req: IncomingMessage) {
+  return verifyInitData(String(req.headers['x-telegram-init-data'] || ''));
+}
+/** Owner via verified Mini App initData, or dashboard admin via ADMIN_TOKEN. */
+function canAccessOwnerData(req: IncomingMessage) {
+  if (isAdmin(req)) return true;
+  const user = telegramUser(req);
+  return !!(user && isTelegramOwner(user.id));
+}
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
@@ -55,19 +65,29 @@ const server = createServer(async (req, res) => {
       return json(res, 200, reply || { ok: true });
     }
 
+    if (m === 'GET' && p === '/api/me') {
+      const user = telegramUser(req);
+      return json(res, 200, { owner: !!(user && isTelegramOwner(user.id)), user: user ? { id: user.id, name: user.name } : null });
+    }
     if (m === 'GET' && p === '/api/poll') {
-      const user = verifyInitData(String(req.headers['x-telegram-init-data'] || ''));
-      return json(res, 200, { ...store.pollResults(), myVote: user ? store.myVote(`tg:${user.id}`) : null });
+      const user = telegramUser(req);
+      return json(res, 200, { ...store.pollResults(), myVote: user ? store.myVote(`tg:${user.id}`) : null, isOwner: !!(user && isTelegramOwner(user.id)) });
     }
     if (m === 'POST' && p === '/api/vote') {
-      const user = verifyInitData(String(req.headers['x-telegram-init-data'] || ''));
+      const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Голосовать можно только из Telegram Mini App' });
       const { optionId } = await readBody(req);
       if (!store.castVote(`tg:${user.id}`, Number(optionId), user.name)) return json(res, 404, { error: 'Вариант не найден' });
-      return json(res, 200, { ...store.pollResults(), myVote: Number(optionId) });
+      return json(res, 200, { ...store.pollResults(), myVote: Number(optionId), isOwner: isTelegramOwner(user.id) });
     }
-    if (m === 'GET' && p === '/api/status') return json(res, 200, { ...store.laptopStatus(), offlineAfterSec: store.OFFLINE_AFTER_MS / 1000 });
-    if (m === 'GET' && p === '/api/tasks') return json(res, 200, { tasks: store.listTasks() });
+    if (m === 'GET' && p === '/api/status') {
+      if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });
+      return json(res, 200, { ...store.laptopStatus(), offlineAfterSec: store.OFFLINE_AFTER_MS / 1000 });
+    }
+    if (m === 'GET' && p === '/api/tasks') {
+      if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });
+      return json(res, 200, { tasks: store.listTasks() });
+    }
 
     if (m === 'POST' && p === '/api/heartbeat') {
       if (!safeEq(String(req.headers['x-laptop-key'] || ''), LAPTOP_KEY)) return json(res, 401, { error: 'bad key' });
@@ -76,8 +96,11 @@ const server = createServer(async (req, res) => {
     }
 
     if (p.startsWith('/api/admin/')) {
-      if (!isAdmin(req)) return json(res, 401, { error: 'Нужен ADMIN_TOKEN' });
-      if (m === 'GET' && p === '/api/admin/check') return json(res, 200, { ok: true });
+      if (m === 'GET' && p === '/api/admin/check') {
+        if (isAdmin(req)) return json(res, 200, { ok: true });
+        return json(res, 401, { error: 'Нужен ADMIN_TOKEN' });
+      }
+      if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });
       if (m === 'POST' && p === '/api/admin/options') {
         const { title, description } = await readBody(req);
         if (!title || typeof title !== 'string') return json(res, 400, { error: 'title обязателен' });

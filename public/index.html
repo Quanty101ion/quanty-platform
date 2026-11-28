@@ -4,7 +4,7 @@
 <title>Кванти — дашборд</title>
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
-<header><div class="logo">🦊</div><div><h1>Дашборд Кванти</h1><small>Голосование · ноутбук · задачи · <a href="/app" style="color:var(--accent)">Mini App</a></small></div>
+<header><div class="logo">🦊</div><div><h1>Дашборд Кванти</h1><small>Итоги голосования · <a href="/app" style="color:var(--accent)">Mini App</a></small></div>
 <div style="margin-left:auto"><button class="ghost" id="adminBtn">🔑 Админ</button></div></header>
 <main>
   <section class="card"><h2>🗳 Итоги голосования</h2><div id="results"></div>
@@ -14,9 +14,9 @@
       <button class="ghost small" id="resetVotes">Сбросить все голоса</button>
     </div>
   </section>
-  <section class="card"><h2>💻 Ноутбук</h2><div id="status"></div></section>
-  <section class="card"><h2>📋 Задачи</h2>
-    <div class="admin hidden form"><input id="taskTitle" placeholder="Новая задача"><button id="addTask">Добавить</button></div>
+  <section class="card admin hidden" id="statusCard"><h2>💻 Ноутбук</h2><div id="status"></div></section>
+  <section class="card admin hidden" id="tasksCard"><h2>📋 Задачи</h2>
+    <div class="form"><input id="taskTitle" placeholder="Новая задача"><button id="addTask">Добавить</button></div>
     <ul class="tasks" id="tasks"></ul>
   </section>
 </main>
@@ -25,7 +25,7 @@
 <script>
 let token = localStorage.getItem('quantyAdmin') || '';
 const A = (method, url, body) => fetch(url, { method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-  .then(async r => { if (r.status === 401) { alert('Неверный ADMIN_TOKEN'); setAdmin(''); } return r; }).then(load);
+  .then(async r => { if (r.status === 401 || r.status === 403) { alert('Неверный ADMIN_TOKEN'); setAdmin(''); } return r; }).then(load);
 function setAdmin(t) { token = t; t ? localStorage.setItem('quantyAdmin', t) : localStorage.removeItem('quantyAdmin');
   document.querySelectorAll('.admin').forEach(e => e.classList.toggle('hidden', !t)); document.getElementById('adminBtn').textContent = t ? '🚪 Выйти' : '🔑 Админ'; load(); }
 document.getElementById('adminBtn').onclick = async () => {
@@ -38,12 +38,15 @@ document.getElementById('addOpt').onclick = () => { const t = optTitle.value.tri
 document.getElementById('resetVotes').onclick = () => confirm('Сбросить все голоса?') && A('POST', '/api/admin/votes/reset');
 document.getElementById('addTask').onclick = () => { const t = taskTitle.value.trim(); if (t) A('POST', '/api/admin/tasks', { title: t }); taskTitle.value = ''; };
 async function load() {
-  const [p, s, t] = await Promise.all(['/api/poll', '/api/status', '/api/tasks'].map(u => fetch(u).then(r => r.json())));
-  renderBars(document.getElementById('results'), p); renderStatus(document.getElementById('status'), s);
+  const p = await fetch('/api/poll').then(r => r.json());
+  renderBars(document.getElementById('results'), p);
   document.getElementById('optList').innerHTML = token ? p.options.map(o => `<div class="form"><span style="flex:1">${esc(o.title)}</span><button class="ghost small" onclick="confirm('Удалить вариант?')&&A('DELETE','/api/admin/options/${o.id}')">удалить</button></div>`).join('') : '';
-  document.getElementById('tasks').innerHTML = t.tasks.length ? t.tasks.map(x => `<li>${ICON[x.status] || '•'}<span class="t">${esc(x.title)}</span>${token
-    ? `<select onchange="A('PATCH','/api/admin/tasks/${x.id}',{status:this.value})">${['todo', 'doing', 'done'].map(s => `<option value="${s}" ${s === x.status ? 'selected' : ''}>${STATUS_RU[s]}</option>`).join('')}</select><button class="ghost small" onclick="confirm('Удалить задачу?')&&A('DELETE','/api/admin/tasks/${x.id}')">✕</button>`
-    : `<span class="muted">${STATUS_RU[x.status] || ''}</span>`}</li>`).join('') : '<li class="muted">Задач пока нет.</li>';
+  if (token) {
+    const auth = { authorization: 'Bearer ' + token };
+    const [s, t] = await Promise.all([fetch('/api/status', { headers: auth }).then(r => r.json()), fetch('/api/tasks', { headers: auth }).then(r => r.json())]);
+    renderStatus(document.getElementById('status'), s);
+    document.getElementById('tasks').innerHTML = t.tasks.length ? t.tasks.map(x => `<li>${ICON[x.status] || '•'}<span class="t">${esc(x.title)}</span><select onchange="A('PATCH','/api/admin/tasks/${x.id}',{status:this.value})">${['todo', 'doing', 'done'].map(st => `<option value="${st}" ${st === x.status ? 'selected' : ''}>${STATUS_RU[st]}</option>`).join('')}</select><button class="ghost small" onclick="confirm('Удалить задачу?')&&A('DELETE','/api/admin/tasks/${x.id}')">✕</button></li>`).join('') : '<li class="muted">Задач пока нет.</li>';
+  }
   document.getElementById('updated').textContent = 'Обновлено: ' + fmtTime(new Date().toISOString());
 }
 setAdmin(token); setInterval(load, 30000);

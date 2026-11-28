@@ -1,5 +1,6 @@
 import { castVote, pollResults } from './db.ts';
 import { pollText, statusText, tasksText } from './format.ts';
+import { isDiscordOwner } from './auth.ts';
 
 /** Optional Discord bot. Starts only when DISCORD_BOT_TOKEN is set. */
 export async function startDiscord() {
@@ -32,8 +33,13 @@ export async function startDiscord() {
     try {
       if (i.isChatInputCommand()) {
         if (i.commandName === 'vote') await i.reply({ content: pollText(), components: buttons() });
-        else if (i.commandName === 'status') await i.reply(statusText());
-        else if (i.commandName === 'tasks') await i.reply(tasksText());
+        else if (i.commandName === 'status' || i.commandName === 'tasks') {
+          if (!isDiscordOwner(i.user.id)) {
+            await i.reply({ content: 'Не знаю такую команду. Есть: /vote', ephemeral: true });
+            return;
+          }
+          await i.reply(i.commandName === 'status' ? statusText() : tasksText());
+        }
       } else if (i.isButton() && i.customId.startsWith('vote:')) {
         const ok = castVote(`dc:${i.user.id}`, Number(i.customId.slice(5)), i.user.username);
         await i.update({ content: pollText() + (ok ? '' : '\n\n(вариант не найден)'), components: buttons() });

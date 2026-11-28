@@ -1,6 +1,7 @@
 import { createHmac, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
 import { pollResults, castVote } from './db.ts';
 import { pollText, statusText, tasksText } from './format.ts';
+import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
@@ -60,20 +61,40 @@ function voteKeyboard() {
 type Call = { method: string } & Record<string, unknown>;
 
 /** Build the bot's answers for an update. The first call can be returned in the webhook HTTP response. */
+export const PUBLIC_COMMANDS = [
+  { command: 'start', description: 'Открыть Mini App' },
+  { command: 'vote', description: 'Голосовать за следующий арт' },
+];
+export const OWNER_COMMANDS = [
+  ...PUBLIC_COMMANDS,
+  { command: 'status', description: 'Статус ноутбука' },
+  { command: 'tasks', description: 'Список задач' },
+];
+const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks';
+
 export function buildReplies(u: any, publicUrl: string): Call[] {
   if (u.message?.text) {
     const chat_id = u.message.chat.id;
+    const fromId = u.message.from?.id ?? chat_id;
+    const owner = isTelegramOwner(fromId);
     const cmd = u.message.text.split(/[\s@]/)[0].toLowerCase();
-    console.log(`[tg] command ${cmd} from chat ${chat_id}`);
+    console.log(`[tg] command ${cmd} from user ${fromId} chat ${chat_id}${owner ? ' (owner)' : ''}`);
     if (cmd === '/start') return [{
       method: 'sendMessage', chat_id,
-      text: 'Привет! Я бот Кванти 🦊\n\nЗдесь можно проголосовать за следующий арт, посмотреть статус ноутбука и задачи.\n\nКоманды: /vote, /status, /tasks',
+      text: owner
+        ? 'Привет! Я бот Кванти 🦊\n\nЗдесь можно проголосовать за следующий арт, посмотреть статус ноутбука и задачи.\n\nКоманды: /vote, /status, /tasks'
+        : 'Привет! Я бот Кванти 🦊\n\nЗдесь можно проголосовать за следующий арт Кванти.\n\nКоманда: /vote',
       reply_markup: { inline_keyboard: [[{ text: '🚀 Открыть Mini App', web_app: { url: `${publicUrl}/app` } }]] },
     }];
     if (cmd === '/vote') return [{ method: 'sendMessage', chat_id, text: pollText() + '\n\nВыбери вариант:', reply_markup: voteKeyboard() }];
-    if (cmd === '/status') return [{ method: 'sendMessage', chat_id, text: statusText() }];
-    if (cmd === '/tasks') return [{ method: 'sendMessage', chat_id, text: tasksText() }];
-    if (cmd.startsWith('/')) return [{ method: 'sendMessage', chat_id, text: 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks' }];
+    if (cmd === '/status') return owner
+      ? [{ method: 'sendMessage', chat_id, text: statusText() }]
+      : [{ method: 'sendMessage', chat_id, text: UNKNOWN_PUBLIC }];
+    if (cmd === '/tasks') return owner
+      ? [{ method: 'sendMessage', chat_id, text: tasksText() }]
+      : [{ method: 'sendMessage', chat_id, text: UNKNOWN_PUBLIC }];
+    if (cmd.startsWith('/')) return [{ method: 'sendMessage', chat_id, text: owner ? UNKNOWN_OWNER : UNKNOWN_PUBLIC }];
   } else if (u.callback_query) {
     const q = u.callback_query;
     const m = /^vote:(\d+)$/.exec(q.data || '');
@@ -103,18 +124,16 @@ export async function setupTelegram(publicUrl: string, webhookSecret: string) {
   console.log(`[tg] mode: ${tgMode}`);
   if (!TOKEN || !publicUrl) { console.log('[tg] auto-setup skipped (needs TELEGRAM_BOT_TOKEN and public URL); run scripts/telegram-setup.mjs'); return; }
   await tg('setWebhook', { url: `${publicUrl}/tg/webhook`, secret_token: webhookSecret, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false });
-  await tg('setMyCommands', { commands: [
-    { command: 'start', description: 'Открыть Mini App' },
-    { command: 'vote', description: 'Голосовать за следующий арт' },
-    { command: 'status', description: 'Статус ноутбука' },
-    { command: 'tasks', description: 'Список задач' },
-  ], language_code: 'ru' });
-  await tg('setMyCommands', { commands: [
-    { command: 'start', description: 'Открыть Mini App' },
-    { command: 'vote', description: 'Голосовать за следующий арт' },
-    { command: 'status', description: 'Статус ноутбука' },
-    { command: 'tasks', description: 'Список задач' },
-  ] });
+  await tg('setMyCommands', { commands: PUBLIC_COMMANDS });
+  await tg('setMyCommands', { commands: PUBLIC_COMMANDS, language_code: 'ru' });
+  const ownerId = ownerTelegramId();
+  if (ownerId) {
+    await tg('setMyCommands', { commands: OWNER_COMMANDS, scope: { type: 'chat', chat_id: ownerId } });
+    await tg('setMyCommands', { commands: OWNER_COMMANDS, language_code: 'ru', scope: { type: 'chat', chat_id: ownerId } });
+    console.log(`[tg] owner commands scoped to chat ${ownerId}`);
+  } else {
+    console.warn('[tg] OWNER_TELEGRAM_ID not set: /status and /tasks hidden for everyone');
+  }
   await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Кванти', web_app: { url: `${publicUrl}/app` } } });
   console.log('[tg] webhook, commands and menu button configured');
 }

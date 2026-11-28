@@ -19,6 +19,8 @@
 | `TELEGRAM_BOT_TOKEN` | необязательно: токен бота. С ним — полный режим (HMAC initData, прямые вызовы API, авто-setWebhook при старте) |
 | `TELEGRAM_BOT_ID` | id бота (публичная часть токена до `:`). Без токена бот работает в режиме webhook-reply: отвечает телом ответа на webhook, initData проверяется по Ed25519-подписи Telegram |
 | `TELEGRAM_WEBHOOK_SECRET` | `secret_token` webhook, проверяется по заголовку `X-Telegram-Bot-Api-Secret-Token` |
+| `OWNER_TELEGRAM_ID` | Telegram id владельца (Quanty). `/status`, `/tasks` и управление голосованием только для него |
+| `OWNER_DISCORD_ID` | необязательно: Discord id владельца; без него /status и /tasks в Discord никому не отвечают |
 | `ADMIN_TOKEN` | секрет для управления в дашборде (кнопка «Админ») и `/api/admin/*` |
 | `LAPTOP_KEY` | ключ для `POST /api/heartbeat` |
 | `DISCORD_BOT_TOKEN` | необязательно, включает Discord-бота (`/vote`, `/status`, `/tasks`) |
@@ -32,8 +34,9 @@
 - `GET /api/health`
 - `GET /api/poll` — варианты и голоса (с заголовком `X-Telegram-Init-Data` ещё и `myVote`)
 - `POST /api/vote` `{optionId}` — только из Mini App, initData проверяется по HMAC-SHA256; один голос на пользователя (повторный голос меняет выбор)
-- `GET /api/status`, `GET /api/tasks`
-- Админ (`Authorization: Bearer <ADMIN_TOKEN>`): `POST /api/admin/options`, `DELETE /api/admin/options/:id`, `POST /api/admin/votes/reset`, `POST /api/admin/tasks`, `PATCH /api/admin/tasks/:id` `{status: todo|doing|done}`, `DELETE /api/admin/tasks/:id`
+- `GET /api/me` — `{ owner, user }` по initData
+- `GET /api/status`, `GET /api/tasks` — только владелец (проверенный initData) или `Authorization: Bearer ADMIN_TOKEN`; иначе 403
+- Админ (`Authorization: Bearer <ADMIN_TOKEN>` или initData владельца): `POST /api/admin/options`, `DELETE /api/admin/options/:id`, `POST /api/admin/votes/reset`, `POST /api/admin/tasks`, `PATCH /api/admin/tasks/:id` `{status: todo|doing|done}`, `DELETE /api/admin/tasks/:id`
 
 ## Ноутбук
 
@@ -46,3 +49,7 @@ npm install
 ADMIN_TOKEN=x LAPTOP_KEY=y DATA_DIR=./data npm start   # http://localhost:8080
 npm test
 ```
+
+## Доступ
+
+Голосовать и смотреть итоги могут все. Статус ноутбука, задачи и управление голосованием — только владелец: в боте по `OWNER_TELEGRAM_ID`, в Mini App по проверенному `initData`, на веб-дашборде после ввода `ADMIN_TOKEN`.
