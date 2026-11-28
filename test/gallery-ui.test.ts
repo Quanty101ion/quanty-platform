@@ -304,6 +304,8 @@ test('Mini App wires the gallery tab without hiding it from non-owners, and keep
   assert.match(code, /on \? 'POST' : 'DELETE'/);
   const sound = read('sound.js');
   assert.match(sound, /button, \[role=switch\]/);
+  assert.match(code, /play\('like'\)/);
+  assert.match(html, /QSound\.noteLevel\(p\.level\)/);
 });
 
 test('gallery strings come from i18n.js: every key used exists in RU and EN, no hardcoded RU in the UI code', async () => {

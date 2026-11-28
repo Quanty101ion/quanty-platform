@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 
 const code = readFileSync(new URL('../public/sound.js', import.meta.url), 'utf8');
 const sandbox: any = {}; // no window/document: only createSound / bindSoundUI are exported
@@ -179,4 +179,147 @@ test('muted: pointerdown still unlocks but stays silent', () => {
   const f = fakeEnv({ stored: '1' }); const s = createSound(f.env); const { doc, win } = fakeDoc(); bindSoundUI(s, doc, win);
   doc.fire('pointerdown', { target: btn() });
   assert.strictEqual(f.created.length, 0); assert.ok(s.isUnlocked());
+});
+
+
+// ---------- file clips: like / level_up (ogg + mp3 fallback) ----------
+function fakeAudioEnv(opts: { stored?: string; canOgg?: boolean; play?: () => any } = {}) {
+  const base = fakeEnv({ stored: opts.stored });
+  const made: any[] = [];
+  class FakeAudio {
+    src = '';
+    preload = '';
+    volume = 1;
+    muted = false;
+    currentTime = 0;
+    paused = true;
+    plays = 0;
+    loads = 0;
+    child: any[] = [];
+    constructor() { made.push(this); }
+    canPlayType(t: string) {
+      if (opts.canOgg === false) return '';
+      if (/ogg/.test(t)) return 'probably';
+      if (/mpeg|mp3/.test(t)) return 'probably';
+      return '';
+    }
+    load() { this.loads++; }
+    play() {
+      this.plays++;
+      this.paused = false;
+      if (opts.play) return opts.play();
+      return Promise.resolve();
+    }
+    pause() { this.paused = true; }
+    appendChild(n: any) { this.child.push(n); return n; }
+  }
+  const tags: any[] = [];
+  const document = {
+    createElement: (tag: string) => {
+      if (tag === 'audio') return new FakeAudio();
+      const el: any = { tag, src: '', type: '' };
+      tags.push(el);
+      return el;
+    }
+  };
+  return { ...base, made, tags, env: { ...base.env, Audio: FakeAudio, document } };
+}
+
+test('like and level_up files exist next to other static assets', () => {
+  const dir = new URL('../public/', import.meta.url);
+  for (const name of ['like.ogg', 'like.mp3', 'level_up.ogg', 'level_up.mp3']) {
+    const f = new URL(name, dir);
+    assert.ok(existsSync(f), name);
+    assert.ok(statSync(f).size > 100, name + ' is not empty');
+  }
+});
+
+test('file clips preload as <audio> with ogg then mp3 sources, volume 0.4, before any gesture', () => {
+  const f = fakeAudioEnv();
+  const s = createSound(f.env);
+  const { clips, fileVol } = s._state();
+  assert.strictEqual(fileVol, 0.4);
+  assert.ok(clips.like && clips.level_up);
+  assert.strictEqual(clips.like.preload, 'auto');
+  assert.strictEqual(clips.like.volume, 0.4);
+  assert.ok(clips.like.loads >= 1);
+  const srcs = (el: any) => el.child.map((c: any) => [c.src, c.type]);
+  assert.deepStrictEqual(srcs(clips.like), [['/static/like.ogg', 'audio/ogg'], ['/static/like.mp3', 'audio/mpeg']]);
+  assert.deepStrictEqual(srcs(clips.level_up), [['/static/level_up.ogg', 'audio/ogg'], ['/static/level_up.mp3', 'audio/mpeg']]);
+  s.play('like');
+  assert.strictEqual(clips.like.plays, 0, 'no play before a gesture');
+  assert.strictEqual(s.isUnlocked(), false);
+});
+
+test('without document, src falls back to mp3 when ogg is not playable', () => {
+  const f = fakeAudioEnv({ canOgg: false });
+  delete (f.env as any).document;
+  const s = createSound(f.env);
+  const { clips } = s._state();
+  assert.strictEqual(clips.like.src, '/static/like.mp3');
+  const f2 = fakeAudioEnv({ canOgg: true });
+  delete (f2.env as any).document;
+  const s2 = createSound(f2.env);
+  assert.strictEqual(s2._state().clips.like.src, '/static/like.ogg');
+});
+
+test('play("like") after a gesture starts the clip at volume 0.4; mute and missing names stay silent; errors are swallowed', () => {
+  let rejectPlay = false;
+  const f = fakeAudioEnv({ play: () => rejectPlay ? Promise.reject(new Error('autoplay')) : Promise.resolve() });
+  const s = createSound(f.env);
+  s.gesture();
+  const like = s._state().clips.like;
+  const primed = like.plays;          // primeClips may call play() once
+  like.currentTime = 1.2;
+  s.play('like');
+  assert.strictEqual(like.plays, primed + 1);
+  assert.strictEqual(like.volume, 0.4);
+  assert.strictEqual(like.muted, false);
+  assert.strictEqual(like.currentTime, 0);
+  s.setMuted(true);
+  const n = like.plays;
+  s.play('like'); s.play('level_up');
+  assert.strictEqual(like.plays, n);
+  s.setMuted(false);
+  rejectPlay = true;
+  s.play('like');                     // must not throw
+  s.play('nope');
+  assert.strictEqual(like.plays, n + 1);
+});
+
+test('play before the first gesture is queued and flushed on unlock; muted play is not queued', () => {
+  const f = fakeAudioEnv({ stored: '1' });
+  const s = createSound(f.env);
+  s.play('like');
+  assert.deepStrictEqual(s._state().pending, []);
+  s.gesture();                        // primeClips may call play() muted; the like was not queued
+  assert.deepStrictEqual(s._state().pending, []);
+  const f2 = fakeAudioEnv();
+  const s2 = createSound(f2.env);
+  s2.play('level_up');
+  assert.deepStrictEqual(s2._state().pending, ['level_up']);
+  assert.strictEqual(s2._state().clips.level_up.plays, 0);
+  s2.gesture();
+  assert.deepStrictEqual(s2._state().pending, []);
+  assert.ok(s2._state().clips.level_up.plays >= 1);
+});
+
+test('noteLevel: first reading is silent and stored; a later increase plays level_up; same or lower level does not', () => {
+  const f = fakeAudioEnv();
+  const s = createSound(f.env);
+  s.gesture();
+  const el = s._state().clips.level_up;
+  const n = el.plays;
+  assert.strictEqual(s.noteLevel(3), false);
+  assert.strictEqual(f.mem.quantyLevel, '3');
+  assert.strictEqual(el.plays, n);
+  assert.strictEqual(s.noteLevel(3), false);
+  assert.strictEqual(el.plays, n);
+  assert.strictEqual(s.noteLevel(4), true);
+  assert.strictEqual(el.plays, n + 1);
+  assert.strictEqual(f.mem.quantyLevel, '4');
+  assert.strictEqual(s.noteLevel(2), false);   // not a rise
+  assert.strictEqual(el.plays, n + 1);
+  assert.strictEqual(s.noteLevel(0), false);   // invalid
+  assert.strictEqual(s.noteLevel(Number.NaN), false);
 });
