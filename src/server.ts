@@ -1,18 +1,17 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.ts';
-import { tgEnabled, verifyInitData, handleUpdate, setupTelegram } from './telegram.ts';
+import { tgEnabled, tgMode, verifyInitData, handleUpdate, setupTelegram } from './telegram.ts';
 import { startDiscord } from './discord.ts';
 
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
 const LAPTOP_KEY = process.env.LAPTOP_KEY || '';
-const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET
-  || (process.env.TELEGRAM_BOT_TOKEN ? createHash('sha256').update('wh:' + process.env.TELEGRAM_BOT_TOKEN).digest('hex').slice(0, 48) : '');
+const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
 const PUB = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 function safeEq(a: string, b: string) {
@@ -44,7 +43,7 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   const p = url.pathname; const m = req.method || 'GET';
   try {
-    if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgEnabled, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
+    if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
@@ -52,9 +51,8 @@ const server = createServer(async (req, res) => {
     if (m === 'POST' && p === '/tg/webhook') {
       if (!safeEq(String(req.headers['x-telegram-bot-api-secret-token'] || ''), WEBHOOK_SECRET)) return json(res, 401, { error: 'bad secret' });
       const update = await readBody(req);
-      json(res, 200, { ok: true });
-      handleUpdate(update, PUBLIC_URL).catch(e => console.error('[tg] update error', e));
-      return;
+      const reply = await handleUpdate(update, PUBLIC_URL).catch(e => { console.error('[tg] update error', e); return null; });
+      return json(res, 200, reply || { ok: true });
     }
 
     if (m === 'GET' && p === '/api/poll') {
@@ -111,6 +109,7 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`[http] listening on ${PORT}, public url: ${PUBLIC_URL || '(none)'}`);
   if (!ADMIN_TOKEN) console.warn('[http] ADMIN_TOKEN not set: admin API disabled');
+  if (!WEBHOOK_SECRET) console.warn('[http] TELEGRAM_WEBHOOK_SECRET not set: Telegram webhook rejects all updates');
   if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');
   setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => console.error('[tg] setup error', e));
   startDiscord().catch(e => console.error('[discord] start error', e));

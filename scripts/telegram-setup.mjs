@@ -1,0 +1,27 @@
+// One-off Telegram setup (setWebhook, setMyCommands, setChatMenuButton) for when the
+// bot token is NOT stored in Railway. Run where TELEGRAM_BOT_TOKEN is in the environment:
+//   PUBLIC_URL=https://<domain> TELEGRAM_WEBHOOK_SECRET=<secret> node scripts/telegram-setup.mjs
+// The token is never printed.
+const token = process.env.TELEGRAM_BOT_TOKEN;
+const url = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
+const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+if (!token || !url || !secret) { console.error('Need TELEGRAM_BOT_TOKEN, PUBLIC_URL, TELEGRAM_WEBHOOK_SECRET'); process.exit(1); }
+const call = async (method, body = {}) => {
+  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json();
+  console.log(method, j.ok ? 'OK' : `FAIL: ${j.description}`);
+  return j;
+};
+const commands = [
+  { command: 'start', description: 'Открыть Mini App' },
+  { command: 'vote', description: 'Голосовать за следующий арт' },
+  { command: 'status', description: 'Статус ноутбука' },
+  { command: 'tasks', description: 'Список задач' },
+];
+await call('setWebhook', { url: `${url}/tg/webhook`, secret_token: secret, allowed_updates: ['message', 'callback_query'] });
+await call('setMyCommands', { commands });
+await call('setMyCommands', { commands, language_code: 'ru' });
+await call('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Кванти', web_app: { url: `${url}/app` } } });
+const info = await call('getWebhookInfo');
+const { url: whUrl, pending_update_count, last_error_message, last_error_date } = info.result || {};
+console.log(JSON.stringify({ url: whUrl, pending_update_count, last_error_message, last_error_date }));

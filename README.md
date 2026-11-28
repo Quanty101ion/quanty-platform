@@ -16,14 +16,16 @@
 
 | Имя | Назначение |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` | токен бота из BotFather |
+| `TELEGRAM_BOT_TOKEN` | необязательно: токен бота. С ним — полный режим (HMAC initData, прямые вызовы API, авто-setWebhook при старте) |
+| `TELEGRAM_BOT_ID` | id бота (публичная часть токена до `:`). Без токена бот работает в режиме webhook-reply: отвечает телом ответа на webhook, initData проверяется по Ed25519-подписи Telegram |
+| `TELEGRAM_WEBHOOK_SECRET` | `secret_token` webhook, проверяется по заголовку `X-Telegram-Bot-Api-Secret-Token` |
 | `ADMIN_TOKEN` | секрет для управления в дашборде (кнопка «Админ») и `/api/admin/*` |
 | `LAPTOP_KEY` | ключ для `POST /api/heartbeat` |
 | `DISCORD_BOT_TOKEN` | необязательно, включает Discord-бота (`/vote`, `/status`, `/tasks`) |
 | `PUBLIC_URL` | необязательно; по умолчанию `https://$RAILWAY_PUBLIC_DOMAIN` |
 | `DATA_DIR` | папка БД, по умолчанию `/data` в Docker |
 
-При старте сервис сам вызывает `setWebhook` (с `secret_token`), `setMyCommands` и `setChatMenuButton` (кнопка меню → Mini App).
+Если `TELEGRAM_BOT_TOKEN` задан, при старте сервис сам вызывает `setWebhook` (с `secret_token`), `setMyCommands` и `setChatMenuButton` (кнопка меню → Mini App). Без токена это делается один раз скриптом `scripts/telegram-setup.mjs` там, где токен есть.
 
 ## API
 

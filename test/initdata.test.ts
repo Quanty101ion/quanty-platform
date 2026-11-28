@@ -21,3 +21,19 @@ test('tampered initData rejected', () => {
 test('expired initData rejected', () => {
   assert.strictEqual(verifyInitData(sign({ auth_date: '1000', user: JSON.stringify({ id: 1 }) })), null);
 });
+
+test('Ed25519 signature path (no token)', async () => {
+  const { generateKeyPairSync, sign: edSign } = await import('node:crypto');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex');
+  const { execFileSync } = await import('node:child_process');
+  const fields: Record<string, string> = { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 7, first_name: 'E' }) };
+  const dc = '999:WebAppData\n' + Object.entries(fields).map(([k, v]) => `${k}=${v}`).sort().join('\n');
+  const sig = edSign(null, Buffer.from(dc), privateKey).toString('base64url');
+  const good = new URLSearchParams({ ...fields, hash: 'x', signature: sig }).toString();
+  const bad = good.replace('%22id%22%3A7', '%22id%22%3A8');
+  const code = `const { verifyInitData } = await import('./src/telegram.ts'); console.log(JSON.stringify([verifyInitData(process.argv[1]), verifyInitData(process.argv[2])]));`;
+  const out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code, good, bad], {
+    env: { PATH: process.env.PATH, TELEGRAM_BOT_ID: '999', TELEGRAM_PUBKEY_HEX: raw, DATA_DIR: '/tmp/quanty-test-ed' }, encoding: 'utf8' });
+  assert.deepStrictEqual(JSON.parse(out), [{ id: 7, name: 'E' }, null]);
+});

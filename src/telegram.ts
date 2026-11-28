@@ -1,9 +1,15 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
 import { pollResults, castVote } from './db.ts';
 import { pollText, statusText, tasksText } from './format.ts';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
-export const tgEnabled = !!TOKEN;
+/** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
+const BOT_ID = process.env.TELEGRAM_BOT_ID || TOKEN.split(':')[0] || '';
+/** full: token available (HMAC + direct API calls); reply-only: answers via webhook response, Ed25519 initData. */
+export const tgMode = TOKEN ? 'full' : BOT_ID ? 'webhook-reply' : 'off';
+export const tgEnabled = tgMode !== 'off';
+const TG_PUBKEY_HEX = process.env.TELEGRAM_PUBKEY_HEX || (process.env.TELEGRAM_TEST_ENV ? '40055058a4ee38156a06562e52eece92a771bcd8346a8c4615cb7376eddf72ec' : 'e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d');
+const TG_PUBKEY = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(TG_PUBKEY_HEX, 'hex')]), format: 'der', type: 'spki' });
 
 export async function tg(method: string, body: Record<string, unknown> = {}) {
   const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
@@ -14,17 +20,30 @@ export async function tg(method: string, body: Record<string, unknown> = {}) {
   return j;
 }
 
-/** Validate Telegram WebApp initData (HMAC-SHA256, key = HMAC("WebAppData", bot_token)). */
+/**
+ * Validate Telegram WebApp initData.
+ * With the bot token: HMAC-SHA256 (key = HMAC("WebAppData", bot_token)) over the data-check-string.
+ * Without it: Ed25519 `signature` with Telegram's public key over "<bot_id>:WebAppData\n" + data-check-string.
+ */
 export function verifyInitData(initData: string, maxAgeSec = 86400): { id: number; name: string } | null {
-  if (!TOKEN || !initData) return null;
+  if (!initData || !BOT_ID) return null;
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
-  if (!hash) return null;
-  params.delete('hash');
-  const dataCheck = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
-  const secret = createHmac('sha256', 'WebAppData').update(TOKEN).digest();
-  const calc = createHmac('sha256', secret).update(dataCheck).digest('hex');
-  if (calc.length !== hash.length || !timingSafeEqual(Buffer.from(calc), Buffer.from(hash))) return null;
+  const signature = params.get('signature');
+  let valid = false;
+  if (TOKEN && hash) {
+    const p2 = new URLSearchParams(params); p2.delete('hash');
+    const dc = [...p2.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+    const secret = createHmac('sha256', 'WebAppData').update(TOKEN).digest();
+    const calc = createHmac('sha256', secret).update(dc).digest('hex');
+    valid = calc.length === hash.length && timingSafeEqual(Buffer.from(calc), Buffer.from(hash));
+  }
+  if (!valid && signature) {
+    const p2 = new URLSearchParams(params); p2.delete('hash'); p2.delete('signature');
+    const dc = `${BOT_ID}:WebAppData\n` + [...p2.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+    try { valid = verify(null, Buffer.from(dc), TG_PUBKEY, Buffer.from(signature, 'base64url')); } catch { valid = false; }
+  }
+  if (!valid) return null;
   const authDate = Number(params.get('auth_date') || 0);
   if (!authDate || Date.now() / 1000 - authDate > maxAgeSec) return null;
   try {
@@ -38,43 +57,51 @@ function voteKeyboard() {
   return { inline_keyboard: pollResults().options.map(o => [{ text: `${o.title} (${o.votes})`, callback_data: `vote:${o.id}` }]) };
 }
 
-export async function handleUpdate(u: any, publicUrl: string) {
+type Call = { method: string } & Record<string, unknown>;
+
+/** Build the bot's answers for an update. The first call can be returned in the webhook HTTP response. */
+export function buildReplies(u: any, publicUrl: string): Call[] {
   if (u.message?.text) {
-    const chatId = u.message.chat.id;
+    const chat_id = u.message.chat.id;
     const cmd = u.message.text.split(/[\s@]/)[0].toLowerCase();
-    const appUrl = `${publicUrl}/app`;
-    console.log(`[tg] command ${cmd} from chat ${chatId}`);
-    if (cmd === '/start') {
-      await tg('sendMessage', {
-        chat_id: chatId,
-        text: 'Привет! Я бот Кванти 🦊\n\nЗдесь можно проголосовать за следующий арт, посмотреть статус ноутбука и задачи.\n\nКоманды: /vote, /status, /tasks',
-        reply_markup: { inline_keyboard: [[{ text: '🚀 Открыть Mini App', web_app: { url: appUrl } }]] },
-      });
-    } else if (cmd === '/vote') {
-      await tg('sendMessage', { chat_id: chatId, text: pollText() + '\n\nВыбери вариант:', reply_markup: voteKeyboard() });
-    } else if (cmd === '/status') {
-      await tg('sendMessage', { chat_id: chatId, text: statusText() });
-    } else if (cmd === '/tasks') {
-      await tg('sendMessage', { chat_id: chatId, text: tasksText() });
-    } else if (cmd.startsWith('/')) {
-      await tg('sendMessage', { chat_id: chatId, text: 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks' });
-    }
+    console.log(`[tg] command ${cmd} from chat ${chat_id}`);
+    if (cmd === '/start') return [{
+      method: 'sendMessage', chat_id,
+      text: 'Привет! Я бот Кванти 🦊\n\nЗдесь можно проголосовать за следующий арт, посмотреть статус ноутбука и задачи.\n\nКоманды: /vote, /status, /tasks',
+      reply_markup: { inline_keyboard: [[{ text: '🚀 Открыть Mini App', web_app: { url: `${publicUrl}/app` } }]] },
+    }];
+    if (cmd === '/vote') return [{ method: 'sendMessage', chat_id, text: pollText() + '\n\nВыбери вариант:', reply_markup: voteKeyboard() }];
+    if (cmd === '/status') return [{ method: 'sendMessage', chat_id, text: statusText() }];
+    if (cmd === '/tasks') return [{ method: 'sendMessage', chat_id, text: tasksText() }];
+    if (cmd.startsWith('/')) return [{ method: 'sendMessage', chat_id, text: 'Не знаю такую команду. Есть: /start, /vote, /status, /tasks' }];
   } else if (u.callback_query) {
     const q = u.callback_query;
     const m = /^vote:(\d+)$/.exec(q.data || '');
     if (m) {
       const name = [q.from.first_name, q.from.last_name].filter(Boolean).join(' ');
       const ok = castVote(`tg:${q.from.id}`, Number(m[1]), name);
-      await tg('answerCallbackQuery', { callback_query_id: q.id, text: ok ? 'Голос учтён ✅' : 'Вариант не найден' });
-      if (ok && q.message) {
-        await tg('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text: pollText() + '\n\nВыбери вариант:', reply_markup: voteKeyboard() });
-      }
+      console.log(`[tg] vote ${m[1]} by user ${q.from.id}: ${ok}`);
+      const title = pollResults().options.find(o => o.id === Number(m[1]))?.title || '';
+      const calls: Call[] = [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: ok ? `Голос за «${title}» учтён ✅` : 'Вариант не найден' }];
+      if (ok && q.message) calls.push({ method: 'editMessageText', chat_id: q.message.chat.id, message_id: q.message.message_id, text: pollText() + '\n\nВыбери вариант:', reply_markup: voteKeyboard() });
+      return calls;
     }
   }
+  return [];
+}
+
+/** Handle an update; returns the body for the webhook HTTP response (a Bot API call when the token is not configured). */
+export async function handleUpdate(u: any, publicUrl: string): Promise<Call | null> {
+  const calls = buildReplies(u, publicUrl);
+  if (!calls.length) return null;
+  if (!TOKEN) return calls[0];
+  for (const { method, ...body } of calls) await tg(method, body);
+  return null;
 }
 
 export async function setupTelegram(publicUrl: string, webhookSecret: string) {
-  if (!tgEnabled || !publicUrl) { console.log('[tg] disabled (no token or public URL)'); return; }
+  console.log(`[tg] mode: ${tgMode}`);
+  if (!TOKEN || !publicUrl) { console.log('[tg] auto-setup skipped (needs TELEGRAM_BOT_TOKEN and public URL); run scripts/telegram-setup.mjs'); return; }
   await tg('setWebhook', { url: `${publicUrl}/tg/webhook`, secret_token: webhookSecret, allowed_updates: ['message', 'callback_query'], drop_pending_updates: false });
   await tg('setMyCommands', { commands: [
     { command: 'start', description: 'Открыть Mini App' },
