@@ -5,6 +5,7 @@
  */
 import { db } from './db.ts';
 import { h } from './format.ts';
+import { logError } from './net.ts';
 
 export const TZ_NAME = 'Asia/Yekaterinburg';
 const TZ_OFFSET_MS = 5 * 3_600_000;
@@ -172,7 +173,7 @@ export async function runDue(ctx: Ctx, now = Date.now()): Promise<number> {
         const url = ctx.postUrl(ch, mid);
         await notify(`✅ Опубликован пост #${row.id}: ${url}`);
         try { ctx.onPublished?.({ kind: 'art', caption: row.caption, fileId: res.result.photo?.at(-1)?.file_id ?? (row.photo_blob ? undefined : row.photo_file_id), bytes: row.photo_blob ? new Uint8Array(row.photo_blob) : undefined, url }); }
-        catch (e) { console.error('[schedule] onPublished error', e); }
+        catch (e) { logError('schedule', e); }
       } else {
         const attempts = row.attempts + 1;
         const err = String(res.description || 'sendPhoto failed').slice(0, 300);
@@ -188,9 +189,12 @@ export async function runDue(ctx: Ctx, now = Date.now()): Promise<number> {
 let timer: NodeJS.Timeout | null = null;
 export function startScheduler(ctx: Ctx, everyMs = 20_000) {
   if (timer) return;
-  timer = setInterval(() => runDue(ctx).catch(e => console.error('[schedule] tick error', e)), everyMs);
+  timer = setInterval(() => runDue(ctx).catch(e => logError('schedule', e)), everyMs);
   timer.unref?.();
-  runDue(ctx).catch(e => console.error('[schedule] tick error', e));
+  runDue(ctx).catch(e => logError('schedule', e));
+}
+export function stopScheduler() {
+  if (timer) { clearInterval(timer); timer = null; }
 }
 
 // ---------- owner dialogue (DM) ----------

@@ -2,9 +2,28 @@ import { COMMANDS, handleCommand, handleButton, handleSelect, crosspostPayload, 
 import { awardXp, onLevelUp, rolePlan, lastWeekChampion, weekStart, rememberDiscordArt, isDiscordArt } from './community.ts';
 import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
-import { tg, TOKEN as TG_TOKEN } from './tgapi.ts';
+import { tg, TOKEN as TG_TOKEN, uploadTimeoutMs } from './tgapi.ts';
 import { setDiscordSender } from './publish.ts';
 import { setDiscordEngagement } from './artmeta.ts';
+import { checkBot } from './ratelimit.ts';
+import { fetchWithTimeout, logError, retryConnect } from './net.ts';
+import { onShutdown } from './shutdown.ts';
+
+const TOO_FAST = 'Слишком часто. Подожди немного.';
+let discordClient: { destroy: () => Promise<void> | void } | null = null;
+let championTimer: ReturnType<typeof setInterval> | null = null;
+let discordStopped = false;
+
+/** Stop the gateway client and its timers. Safe to call before/while startDiscord() runs. */
+export async function stopDiscord() {
+  discordStopped = true;
+  if (championTimer) { clearInterval(championTimer); championTimer = null; }
+  const c = discordClient;
+  discordClient = null;
+  if (!c) return;
+  try { await c.destroy(); } catch (e) { logError('discord', e); }
+}
+onShutdown(stopDiscord, 'discord');
 
 export const discordEnabled = () => !!process.env.DISCORD_BOT_TOKEN;
 
@@ -13,19 +32,27 @@ export async function startDiscord() {
   const token = process.env.DISCORD_BOT_TOKEN;
   if (!token) { console.log('[discord] disabled (no DISCORD_BOT_TOKEN)'); return; }
   const d = await import('discord.js');
+  if (discordStopped) return;
   const { Client, GatewayIntentBits, REST, Routes } = d as any;
   const { Partials } = d as any;
+  // One REST timeout for all calls; art cross-posts upload files up to 10 MB, so use the upload timeout (~60 s).
+  const timeout = uploadTimeoutMs();
+  // discord.js REST retries timeouts and 5xx on its own, including message sends: a timed-out
+  // post may already be in the channel. No hidden retries here; callers decide.
+  const retries = 0;
   // GuildMessages: count activity for XP (message content is NOT read, no privileged intent needed). Reactions: XP for reactions on art posts.
   const client = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions],
     partials: [Partials.Message, Partials.Channel, Partials.Reaction, Partials.User],
+    rest: { timeout, retries },
   });
-  const rest = new REST({ version: '10' }).setToken(token);
+  discordClient = client;
+  const rest = new REST({ version: '10', timeout, retries }).setToken(token);
 
   const registerFor = async (guildId: string) => {
     console.log(`[discord] guild: "${client.guilds.cache.get(guildId)?.name}" (${guildId})`);
     try { await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: COMMANDS }); console.log(`[discord] commands registered in guild ${guildId}`); }
-    catch (e: any) { console.error(`[discord] command registration failed in ${guildId}: ${e?.message}`); }
+    catch (e) { logError('discord', e); }
   };
   client.once('clientReady', async () => {
     const link = inviteUrl(client.user.id);
@@ -34,7 +61,9 @@ export async function startDiscord() {
     console.log(`[discord] guilds: ${client.guilds.cache.size}${client.guilds.cache.size ? '' : ' (bot is not on any server yet - use the invite link)'}`);
     for (const g of client.guilds.cache.values()) await registerFor(g.id);
     rotateChampion().catch(e => console.error('[discord] champion rotation failed', e?.message));
-    setInterval(() => rotateChampion().catch(e => console.error('[discord] champion rotation failed', e?.message)), 60 * 60_000).unref?.();
+    if (championTimer) clearInterval(championTimer);
+    championTimer = setInterval(() => rotateChampion().catch(e => console.error('[discord] champion rotation failed', e?.message)), 60 * 60_000);
+    championTimer.unref?.();
   });
 
   // ---------- community: XP, level roles, champion ----------
@@ -92,9 +121,19 @@ export async function startDiscord() {
   });
   client.on('guildCreate', (g: any) => registerFor(g.id));
 
+  const limited = async (i: any, fingerprint: string) => {
+    const decision = checkBot('dc', String(i.user.id), String(i.channelId || i.user.id), fingerprint);
+    if (decision.ok) return false;
+    if (decision.notify) await i.reply({ content: TOO_FAST, flags: 64 });
+    else if (i.isButton() || i.isStringSelectMenu?.()) await i.deferUpdate();
+    else await i.reply({ content: '⏳', flags: 64 });
+    return true;
+  };
   client.on('interactionCreate', async (i: any) => {
     try {
       if (i.isChatInputCommand()) {
+        const text = i.options.getString?.('text') ?? '';
+        if (await limited(i, `${i.commandName}:${text}`)) return;
         const payload = await handleCommand({
           name: i.commandName, userId: i.user.id, userName: i.user.globalName || i.user.username,
           text: i.options.getString?.('text') ?? undefined, channelId: i.options.getChannel?.('channel')?.id, currentChannelId: i.channelId,
@@ -109,13 +148,14 @@ export async function startDiscord() {
           await i.reply({ content: 'Голосование в Discord доступно на сервере Кванти.', flags: 64 }).catch(() => {});
           return;
         }
+        if (await limited(i, `${String(i.customId || '')}${i.values?.length ? ':' + i.values.join(',') : ''}`)) return;
         const name = i.user.globalName || i.user.username;
         const payload = i.isButton() ? handleButton(i.customId, i.user.id, name) : handleSelect(i.customId, i.values || [], i.user.id, name);
         if (!payload) return;
-        if (payload.ephemeral) await i.reply({ content: payload.content, flags: 64 });
+        if ('ephemeral' in payload && payload.ephemeral) await i.reply({ content: payload.content, flags: 64 });
         else await i.update(payload);
       }
-    } catch (e) { console.error('[discord] interaction error', e); }
+    } catch (e) { logError('discord', e); }
   });
 
   // cross-post published arts to the channel chosen with /setchannel
@@ -127,8 +167,11 @@ export async function startDiscord() {
     if (!bytes && info.fileId && TG_TOKEN) {
       try {
         const f = await tg('getFile', { file_id: info.fileId });
-        if (f.ok) { const r = await fetch(`https://api.telegram.org/file/bot${TG_TOKEN}/${f.result.file_path}`); if (r.ok) bytes = new Uint8Array(await r.arrayBuffer()); }
-      } catch (e) { console.error('[discord] image download failed'); }
+        if (f.ok) {
+          const r = await retryConnect(() => fetchWithTimeout(`https://api.telegram.org/file/bot${TG_TOKEN}/${f.result.file_path}`, {}, uploadTimeoutMs()));
+          if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
+        }
+      } catch (e) { logError('discord', e); }
     }
     const ch = await client.channels.fetch(channelId);
     if (!ch?.isTextBased?.()) return;

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { db } from './db.ts';
 import { hourlyLimitResetAt, publishPlainArt, sniffImage, MAX_BYTES } from './publish.ts';
 import { fmtLocal, parseLocalInput, TZ_NAME } from './schedule.ts';
+import { onShutdown } from './shutdown.ts';
 
 export const INBOX_CAP = 40;
 export const QUEUE_RETRY_MS = 60_000;
@@ -204,7 +205,10 @@ export function startArtScheduler(everyMs?: number) {
   console.log(`[artqueue] scheduler every ${ms}ms (${TZ_NAME})`);
   tick();
 }
-export function _stopArtScheduler() {
+/** Stops the publish-queue timer (PR #5). Registered as a shutdown hook. */
+export function stopArtScheduler() {
   if (timer) clearInterval(timer);
   timer = null;
 }
+export const _stopArtScheduler = stopArtScheduler;
+onShutdown(stopArtScheduler, 'artqueue');

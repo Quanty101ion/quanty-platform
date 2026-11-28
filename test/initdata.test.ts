@@ -21,6 +21,29 @@ test('tampered initData rejected', () => {
 test('expired initData rejected', () => {
   assert.strictEqual(verifyInitData(sign({ auth_date: '1000', user: JSON.stringify({ id: 1 }) })), null);
 });
+test('future initData and non-integer user id are rejected', () => {
+  const future = String(Math.floor(Date.now() / 1000) + 3600);
+  assert.strictEqual(verifyInitData(sign({ auth_date: future, user: JSON.stringify({ id: 1, first_name: 'Q' }) })), null);
+  assert.strictEqual(verifyInitData(sign({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 1.5, first_name: 'Q' }) })), null);
+  assert.strictEqual(verifyInitData(sign({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 'nope', first_name: 'Q' }) })), null);
+});
+test('malformed hash does not throw', () => {
+  const fields = { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 1, first_name: 'Q' }) };
+  const raw = new URLSearchParams({ ...fields, hash: 'é'.repeat(64) }).toString();
+  assert.strictEqual(verifyInitData(raw), null);
+});
+test('empty TELEGRAM_BOT_TOKEN warns without naming other variables', async () => {
+  const { warnMissingBotToken } = await import('../src/telegram.ts');
+  const prev = process.env.TELEGRAM_BOT_TOKEN;
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  const lines: string[] = [];
+  const orig = console.warn;
+  console.warn = (m?: unknown) => { lines.push(String(m ?? '')); };
+  try { warnMissingBotToken(); }
+  finally { console.warn = orig; if (prev != null) process.env.TELEGRAM_BOT_TOKEN = prev; }
+  assert.ok(lines.some(l => l.includes('TELEGRAM_BOT_TOKEN is empty')));
+  assert.ok(lines.every(l => !l.includes('TELEGRAM_BOT TOKEN')));
+});
 
 test('Ed25519 signature path (no token)', async () => {
   const { generateKeyPairSync, sign: edSign } = await import('node:crypto');
