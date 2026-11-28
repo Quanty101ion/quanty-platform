@@ -1,3 +1,6 @@
+import { secretEquals } from './net.ts';
+export { secretEquals };
+
 export function ownerTelegramId(): number | null {
   const n = Number(process.env.OWNER_TELEGRAM_ID || 0);
   return Number.isInteger(n) && n > 0 ? n : null;

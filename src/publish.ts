@@ -2,7 +2,9 @@
  * Publish an approved art: photo WITHOUT caption -> Telegram channel first, then the very same file to the
  * Discord channel chosen with /setchannel. One at a time. A Discord failure never rolls back the Telegram post.
  */
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { secretEquals } from './auth.ts';
+import { redact } from './net.ts';
 import { db } from './db.ts';
 import { getChannel, savePost, postUrl, callApi } from './channel.ts';
 import { emitArtPublished } from './features.ts';
@@ -41,11 +43,7 @@ export const setDiscordSender = (f: DiscordSender) => { discordSender = f; };
 export function isPublishAuth(authorization: string | undefined, env = process.env): boolean {
   const given = String(authorization || '').replace(/^Bearer\s+/i, '');
   if (!given) return false;
-  return [env.ADMIN_TOKEN, env.PUBLISH_KEY].some(k => {
-    if (!k) return false;
-    const a = Buffer.from(given), b = Buffer.from(k);
-    return a.length === b.length && timingSafeEqual(a, b);
-  });
+  return secretEquals(given, env.ADMIN_TOKEN) || secretEquals(given, env.PUBLISH_KEY);
 }
 
 export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null {
@@ -121,7 +119,7 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
     discord = d.status === 'sent' ? { status: 'sent' } : { status: 'skipped', error: d.reason };
   } catch (e: any) {
     discord = { status: 'failed', error: String(e?.message || e).slice(0, 200) };
-    console.error(`[publish] art #${id}: Discord cross-post failed (Telegram post kept): ${discord.error}`);
+    console.error(redact(`[publish] art #${id}: Discord cross-post failed (Telegram post kept): ${discord.error}`));
   }
   db.prepare('UPDATE published_arts SET discord = ?, discord_error = ?, discord_message_id = ? WHERE id = ?').run(discord.status, discord.error || '', discordMessageId, id);
   if (discord.status === 'failed') logPublishError({ stage: 'discord', status: 502, error: discord.error || 'discord failed', sha, artId: id });

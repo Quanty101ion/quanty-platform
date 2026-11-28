@@ -17,7 +17,8 @@ const queue = await import('../src/artqueue.ts');
 const { db } = await import('../src/db.ts');
 const pub = await import('../src/publish.ts');
 
-if (!server.listening) await new Promise(r => server.once('listening', r));
+// server.ts listens only when run as the entry point (start()); tests listen on an ephemeral port.
+if (!server.listening) await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
 await new Promise(r => setImmediate(r));
 const port = (server.address() as AddressInfo).port;
 const base = `http://127.0.0.1:${port}`;

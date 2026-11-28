@@ -23,7 +23,8 @@ process.env.PORT = '0';
 
 const { server } = await import('../src/server.ts');
 
-if (!server.listening) await new Promise(r => server.once('listening', r));
+// server.ts listens only when run as the entry point (start()); tests listen on an ephemeral port.
+if (!server.listening) await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
 const port: number = (() => {
   const addr = server.address();
   return typeof addr === 'object' && addr ? addr.port : 0;
@@ -129,8 +130,8 @@ test('the server entrypoint listens and a SIGTERM is a clean exit', async () => 
     if (child.exitCode != null) break;
     await new Promise(r => setTimeout(r, 40));
   }
-  assert.ok(listenPort > 0, 'server did not listen: ' + logs);
   try {
+    assert.ok(listenPort > 0, 'server did not listen: ' + logs);
     const health = await fetch(`http://127.0.0.1:${listenPort}/api/health`);
     assert.strictEqual(health.status, 200);
     const denied = await fetch(`http://127.0.0.1:${listenPort}/api/admin/metrics`);
