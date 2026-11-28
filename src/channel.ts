@@ -12,6 +12,7 @@ import * as sched from './schedule.ts';
 import { emitArtPublished, type ArtInfo } from './features.ts';
 import './notify.ts';
 import { pollHtml, h, OPT_ICONS } from './format.ts';
+import { bilingual } from './i18n.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { BOT_USERNAME } from './brand.ts';
 
@@ -88,9 +89,15 @@ export function channelVoteKeyboard() {
   rows.push([{ text: '🚀 Открыть Mini App', url: miniAppLink() }]);
   return { inline_keyboard: rows };
 }
-export const votePostText = () => `${pollHtml()}\n\n👇 <b>Голосуй кнопками ниже</b> — результаты обновляются сразу.`;
+export const votePostText = () => bilingual(
+  `${pollHtml('ru')}\n\n👇 <b>Голосуй кнопками ниже</b> — результаты обновляются сразу.`,
+  `${pollHtml('en')}\n\n👇 <b>Vote with the buttons below</b> — results update instantly.`,
+);
 const pinKeyboard = () => ({ inline_keyboard: [[{ text: '🚀 Открыть Quanty', url: miniAppLink() }]] });
-const PIN_TEXT = '💜 <b>Quanty</b>\n\nГолосуй за следующий арт, смотри новинки и результаты — всё в одном Mini App.\n\n👇 Жми кнопку';
+export const pinPostText = () => bilingual(
+  '💜 <b>Quanty</b>\n\nГолосуй за следующий арт, смотри новинки и результаты — всё в одном Mini App.\n\n👇 Жми кнопку',
+  '💜 <b>Quanty</b>\n\nVote for the next art, see new works and results — all in one Mini App.\n\n👇 Tap the button',
+);
 const hashOf = (...parts: unknown[]) => createHash('sha1').update(JSON.stringify(parts)).digest('hex');
 
 // ---------- posts registry ----------
@@ -115,7 +122,7 @@ export async function publishVotePost(): Promise<PublishResult> {
   const r = await api('sendMessage', { chat_id: ch.id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: markup });
   if (!r.ok) return { ok: false, error: r.description || 'sendMessage failed' };
   const id = Number(r.result.message_id);
-  savePost(ch.id, id, 'poll', hashOf(text, markup));
+  savePost(ch.id, id, 'poll', 'v2:' + hashOf(text, markup));
   emitArtPublished({ kind: 'vote', caption: '', url: postUrl(ch, id) });
   return { ok: true, messageId: id, url: postUrl(ch, id) };
 }
@@ -131,7 +138,7 @@ export async function publishNativePoll(pollId: number): Promise<PublishResult> 
 
 export async function publishPinPost(): Promise<PublishResult> {
   const ch = precheck(); if (typeof ch === 'string') return { ok: false, error: ch };
-  const r = await api('sendMessage', { chat_id: ch.id, text: PIN_TEXT, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: pinKeyboard() });
+  const r = await api('sendMessage', { chat_id: ch.id, text: pinPostText(), parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: pinKeyboard() });
   if (!r.ok) return { ok: false, error: r.description || 'sendMessage failed' };
   const id = Number(r.result.message_id);
   savePost(ch.id, id, 'pin');
@@ -155,9 +162,11 @@ export async function refreshChannelPosts(): Promise<number> {
   const text = votePostText(), markup = channelVoteKeyboard();
   for (const row of rows) {
     const isPoll = row.kind === 'poll';
-    const hash = isPoll ? hashOf(text, markup) : hashOf(markup);
+    // Legacy (pre-bilingual) poll posts: refresh buttons only, never rewrite the published body.
+    const legacy = isPoll && !String(row.last_hash).startsWith('v2:');
+    const hash = legacy ? 'legacy:' + hashOf(markup) : isPoll ? 'v2:' + hashOf(text, markup) : hashOf(markup);
     if (hash === row.last_hash) continue;
-    const r = isPoll
+    const r = (isPoll && !legacy)
       ? await api('editMessageText', { chat_id: row.chat_id, message_id: row.message_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: markup })
       : await api('editMessageReplyMarkup', { chat_id: row.chat_id, message_id: row.message_id, reply_markup: markup });
     const desc = String(r.description || '');
@@ -337,7 +346,11 @@ async function onDiscussionMessage(m: any, now: number): Promise<boolean> {
       const isPoll = post.kind === 'poll';
       const r = await api('sendMessage', {
         chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
-        text: isPoll ? '🗳 <b>Голосуй прямо здесь</b> — результаты общие с каналом и Mini App 💜' : post.kind === 'art' ? '🎨 Новый арт! Голосуй за следующий в Mini App 👇' : '💜 Открывай Quanty — голосование и новинки внутри 👇',
+        text: isPoll
+          ? bilingual('🗳 <b>Голосуй прямо здесь</b> — результаты общие с каналом и Mini App 💜', '🗳 <b>Vote right here</b> — results are shared with the channel and the Mini App 💜')
+          : post.kind === 'art'
+            ? bilingual('🎨 Новый арт! Голосуй за следующий в Mini App 👇', '🎨 New art! Vote for the next one in the Mini App 👇')
+            : bilingual('💜 Открывай Quanty — голосование и новинки внутри 👇', '💜 Open Quanty — votes and new works are inside 👇'),
         reply_markup: isPoll ? channelVoteKeyboard() : pinKeyboard(),
       });
       if (r.ok && isPoll) savePost(m.chat.id, Number(r.result.message_id), 'comment', hashOf(channelVoteKeyboard()));
