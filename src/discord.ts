@@ -2,6 +2,7 @@ import { COMMANDS, handleCommand, handleButton, crosspostPayload, crosspostChann
 import { onArtPublished } from './features.ts';
 import { notifyOwnerIdea } from './telegram.ts';
 import { tg, TOKEN as TG_TOKEN } from './tgapi.ts';
+import { setDiscordSender } from './publish.ts';
 
 export const discordEnabled = () => !!process.env.DISCORD_BOT_TOKEN;
 
@@ -59,6 +60,17 @@ export async function startDiscord() {
     const ch = await client.channels.fetch(channelId);
     if (!ch?.isTextBased?.()) return;
     await ch.send({ ...crosspostPayload(info, !!bytes), ...(bytes ? { files: [{ attachment: Buffer.from(bytes), name: 'art.jpg' }] } : {}) });
+  });
+
+  // plain art cross-post (used by POST /api/publish-art): the same file, no text
+  setDiscordSender(async (bytes, filename) => {
+    const channelId = crosspostChannelId();
+    if (!channelId) return { status: 'skipped', reason: 'канал для кросспоста не выбран (/setchannel)' };
+    if (!client.isReady?.()) throw new Error('Discord ещё не подключился');
+    const ch = await client.channels.fetch(channelId);
+    if (!ch?.isTextBased?.()) throw new Error('выбранный канал не текстовый или недоступен');
+    await ch.send({ files: [{ attachment: Buffer.from(bytes), name: filename }] });
+    return { status: 'sent' };
   });
 
   await client.login(token);

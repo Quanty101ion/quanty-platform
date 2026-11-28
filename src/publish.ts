@@ -1,0 +1,97 @@
+/**
+ * Publish an approved art: photo WITHOUT caption -> Telegram channel first, then the very same file to the
+ * Discord channel chosen with /setchannel. One at a time. A Discord failure never rolls back the Telegram post.
+ */
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { db } from './db.ts';
+import { getChannel, savePost, postUrl, callApi } from './channel.ts';
+import { emitArtPublished } from './features.ts';
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS published_arts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  sha TEXT NOT NULL,
+  tg_message_id INTEGER,
+  tg_url TEXT NOT NULL DEFAULT '',
+  discord TEXT NOT NULL DEFAULT '',
+  discord_error TEXT NOT NULL DEFAULT ''
+);`);
+
+export const MAX_BYTES = 10 * 1024 * 1024;
+export const LIMITS = { perHour: 30, dedupeMs: 24 * 3_600_000 };
+
+export type DiscordResult = { status: 'sent' | 'skipped' | 'failed'; error?: string };
+export type DiscordSender = (bytes: Uint8Array, filename: string) => Promise<{ status: 'sent' | 'skipped'; reason?: string }>;
+let discordSender: DiscordSender = async () => ({ status: 'skipped', reason: 'Discord не подключён' });
+export const setDiscordSender = (f: DiscordSender) => { discordSender = f; };
+
+/** Bearer check for the publish endpoint: ADMIN_TOKEN or the dedicated PUBLISH_KEY (scoped to this endpoint only). */
+export function isPublishAuth(authorization: string | undefined, env = process.env): boolean {
+  const given = String(authorization || '').replace(/^Bearer\s+/i, '');
+  if (!given) return false;
+  return [env.ADMIN_TOKEN, env.PUBLISH_KEY].some(k => {
+    if (!k) return false;
+    const a = Buffer.from(given), b = Buffer.from(k);
+    return a.length === b.length && timingSafeEqual(a, b);
+  });
+}
+
+export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null {
+  if (b.length > 12 && b[0] === 0xff && b[1] === 0xd8) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (b.length > 12 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { ext: 'png', mime: 'image/png' };
+  if (b.length > 12 && String.fromCharCode(...b.slice(0, 4)) === 'RIFF' && String.fromCharCode(...b.slice(8, 12)) === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+  return null;
+}
+
+export type PublishResult =
+  | { ok: true; id: number; telegram: { messageId: number; url: string }; discord: DiscordResult }
+  | { ok: false; status: number; error: string };
+
+let chain: Promise<unknown> = Promise.resolve();
+/** Serialised: concurrent calls are processed strictly one after another (TG -> Discord, then the next art). */
+export function publishPlainArt(bytes: Uint8Array, opts: { force?: boolean; notify?: boolean } = {}): Promise<PublishResult> {
+  const run = chain.then(() => doPublish(bytes, opts), () => doPublish(bytes, opts));
+  chain = run.catch(() => {});
+  return run;
+}
+
+async function doPublish(bytes: Uint8Array, opts: { force?: boolean; notify?: boolean }): Promise<PublishResult> {
+  const img = sniffImage(bytes);
+  if (!bytes.length || !img) return { ok: false, status: 400, error: 'Нужна картинка JPEG, PNG или WEBP' };
+  if (bytes.length > MAX_BYTES) return { ok: false, status: 413, error: 'Файл больше 10 МБ (лимит Telegram)' };
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  const now = Date.now();
+  if (!opts.force) {
+    const dup = db.prepare('SELECT id FROM published_arts WHERE sha = ? AND ts > ? ORDER BY id DESC LIMIT 1').get(sha, now - LIMITS.dedupeMs) as any;
+    if (dup) return { ok: false, status: 409, error: `Этот файл уже публиковался (#${dup.id}). Для повтора добавь ?force=1` };
+  }
+  if (Number((db.prepare('SELECT COUNT(*) c FROM published_arts WHERE ts > ?').get(now - 3_600_000) as any).c) >= LIMITS.perHour)
+    return { ok: false, status: 429, error: `Лимит: ${LIMITS.perHour} публикаций в час` };
+  const ch = getChannel();
+  if (!ch || !ch.canPost) return { ok: false, status: 409, error: 'Канал не привязан или у бота нет права публикации' };
+
+  // 1) Telegram: photo only, no caption, no buttons
+  const r = await callApi('sendPhoto', { chat_id: ch.id, photo: bytes });
+  if (!r.ok) return { ok: false, status: 502, error: `Telegram: ${r.description || 'sendPhoto failed'}` };
+  const mid = Number(r.result.message_id);
+  const url = postUrl(ch, mid);
+  savePost(ch.id, mid, 'art_plain'); // no auto-comment under plain posts
+  const id = Number(db.prepare('INSERT INTO published_arts (ts, sha, tg_message_id, tg_url) VALUES (?, ?, ?, ?)').run(now, sha, mid, url).lastInsertRowid);
+  console.log(`[publish] art #${id} -> telegram message ${mid}`);
+
+  // 2) Discord: same file, only after Telegram succeeded; never rolls Telegram back
+  let discord: DiscordResult;
+  try {
+    const d = await discordSender(bytes, `art.${img.ext}`);
+    discord = d.status === 'sent' ? { status: 'sent' } : { status: 'skipped', error: d.reason };
+  } catch (e: any) {
+    discord = { status: 'failed', error: String(e?.message || e).slice(0, 200) };
+    console.error(`[publish] art #${id}: Discord cross-post failed (Telegram post kept): ${discord.error}`);
+  }
+  db.prepare('UPDATE published_arts SET discord = ?, discord_error = ? WHERE id = ?').run(discord.status, discord.error || '', id);
+  console.log(`[publish] art #${id} -> discord ${discord.status}${discord.error ? ` (${discord.error})` : ''}`);
+
+  if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });
+  return { ok: true, id, telegram: { messageId: mid, url }, discord };
+}

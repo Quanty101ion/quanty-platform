@@ -37,6 +37,7 @@ type Api = (method: string, body?: Record<string, unknown>) => Promise<any>;
 let api: Api = tg;
 let rng: () => number = Math.random;
 export const _setApi = (f: Api) => { api = f; };
+export const callApi: Api = (m, b) => api(m, b);
 export const _setRng = (f: () => number) => { rng = f; };
 
 // ---------- config in kv ----------
