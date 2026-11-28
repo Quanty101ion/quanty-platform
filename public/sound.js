@@ -1,9 +1,12 @@
-/* 8-bit loading sound for the Mini App splash (WebAudio, no files). Low volume, starts only after the first user gesture. */
+/* 8-bit sound for the Mini App (WebAudio, no files). Low volume. Starts only after a user gesture.
+   Unlock: AudioContext is created/resumed inside the very first pointerdown/touchstart (capture) together with a silent buffer.
+   Clicks play on pointerdown (not click), and every sound re-checks ctx.state and resumes first. */
 (function (root) {
   function createSound(env) {
-    var AC = env.AudioContext, store = env.storage, cloud = env.cloud, setT = env.setTimeout || setTimeout;
+    var AC = env.AudioContext, store = env.storage, cloud = env.cloud;
     var MAX_VOL = 0.06;            // master gain cap (very quiet)
     var STEP = 4;                  // one blip per 4% of loading
+    var LEAD = 0.005;              // schedule slightly ahead of ctx.currentTime
     var ctx = null, master = null, muted = false, gestured = false, active = true, lastStep = -1, listeners = [];
 
     function notify() { listeners.forEach(function (f) { try { f(muted); } catch (e) {} }); }
@@ -20,12 +23,20 @@
       return !!ctx;
     }
     function apply() { if (master) { try { master.gain.value = muted ? 0 : MAX_VOL; } catch (e) {} } }
-    function running() { return !!ctx && !muted && ctx.state !== 'closed'; }
+    /** iOS / Android WebView unlock: a one-sample silent buffer started inside the gesture. */
+    function silent() {
+      try { var b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0); } catch (e) {}
+    }
+    function resume() {
+      if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+      try { var p = ctx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+    }
 
-    /** Short square-wave blip. */
+    /** Short square-wave blip. Resumes a suspended/interrupted context first and schedules a few ms ahead. */
     function blip(freq, dur, vol) {
-      if (!running()) return;
-      var t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+      if (!ctx || muted || ctx.state === 'closed') return;
+      if (ctx.state !== 'running') resume();
+      var t = ctx.currentTime + LEAD, o = ctx.createOscillator(), g = ctx.createGain();
       o.type = 'square'; o.frequency.setValueAtTime(freq, t);
       g.gain.setValueAtTime(0.0001, t);
       g.gain.linearRampToValueAtTime(vol, t + 0.004);
@@ -34,13 +45,15 @@
     }
 
     var api = {
-      /** First user gesture: allows audio. */
+      /** Call inside a user gesture (pointerdown/touchstart/touchend/click/keydown). Idempotent; retries the unlock until the context runs. */
       gesture: function () {
-        if (gestured) { if (ctx && ctx.state === 'suspended') try { ctx.resume(); } catch (e) {} return; }
-        gestured = true;
-        if (ensure() && ctx.state === 'suspended') try { ctx.resume(); } catch (e) {}
-        notify();
+        var first = !gestured; gestured = true;
+        if (!ensure()) return;
+        if (ctx.state !== 'running') { resume(); silent(); }
+        else if (first) silent();
+        if (first) notify();
       },
+      resume: resume,
       /** Loading progress 0..100: a blip every STEP %, pitch rises from A3 to A5 towards 100%. */
       progress: function (pct) {
         if (!active || !gestured || muted || !ctx) return;
@@ -55,15 +68,45 @@
       isMuted: function () { return muted; },
       isUnlocked: function () { return gestured; },
       setMuted: function (m) { muted = !!m; apply(); persist(); notify(); },
-      toggle: function () { api.gesture(); api.setMuted(!muted); return muted; },
+      toggle: function () { api.gesture(); api.setMuted(!muted); if (!muted) api.click(); return muted; },
       onChange: function (f) { listeners.push(f); },
-      _state: function () { return { ctx: ctx, master: master }; },
+      _state: function () { return { ctx: ctx, master: master }; }
     };
     return api;
   }
 
+  var CLICKABLE = 'button, [role=switch], [role=button], .opt, a[href], select, label.switch';
+
+  /** Delegated listeners on `doc` (capture): unlock + click blip on pointerdown, resume when the app comes back. */
+  function bindSoundUI(S, doc, win) {
+    var last = -1e9;
+    var nowMs = function () { return win.performance && win.performance.now ? win.performance.now() : Date.now(); };
+    function pressed(target) {
+      var t = target && target.closest ? target.closest(CLICKABLE) : null;
+      if (!t || t.disabled || (t.getAttribute && t.getAttribute('aria-disabled') === 'true')) return false;
+      return true;
+    }
+    function onDown(e) {
+      S.gesture();                                   // create/resume before anything else, still inside the gesture
+      if (!pressed(e.target)) return;
+      var n = nowMs(); if (n - last < 80) return;    // pointerdown + touchstart + mousedown fire for one tap: play once
+      last = n; S.click();
+    }
+    var opts = { capture: true, passive: true };
+    ['pointerdown', 'touchstart', 'mousedown'].forEach(function (ev) { doc.addEventListener(ev, onDown, opts); });
+    // iOS only treats touchend/click as activation: keep retrying the unlock there until the context is running
+    ['touchend', 'click'].forEach(function (ev) { doc.addEventListener(ev, function () { S.gesture(); }, opts); });
+    doc.addEventListener('keydown', function (e) {
+      S.gesture();
+      if ((e.key === 'Enter' || e.key === ' ') && pressed(e.target)) { var n = nowMs(); if (n - last >= 80) { last = n; S.click(); } }
+    }, opts);
+    doc.addEventListener('visibilitychange', function () { if (!doc.hidden) S.resume(); });
+    if (win.addEventListener) { win.addEventListener('pageshow', function () { S.resume(); }); win.addEventListener('focus', function () { S.resume(); }); }
+  }
+
   root.createSound = createSound;
-  if (typeof module !== 'undefined' && module.exports) module.exports = { createSound: createSound };
+  root.bindSoundUI = bindSoundUI;
+  if (typeof module !== 'undefined' && module.exports) module.exports = { createSound: createSound, bindSoundUI: bindSoundUI };
 
   var doc = root.document;
   if (doc && typeof root.addEventListener === 'function') {
@@ -71,12 +114,7 @@
     try { if (tw && tw.CloudStorage && tw.isVersionAtLeast && tw.isVersionAtLeast('6.9')) cloud = tw.CloudStorage; } catch (e) {}
     var store = null; try { store = root.localStorage; } catch (e) {}
     var S = root.QSound = createSound({ AudioContext: root.AudioContext || root.webkitAudioContext, storage: store, cloud: cloud });
-    var unlock = function () { S.gesture(); ['pointerdown', 'touchstart', 'keydown', 'click'].forEach(function (e) { doc.removeEventListener(e, unlock, true); }); };
-    ['pointerdown', 'touchstart', 'keydown', 'click'].forEach(function (e) { doc.addEventListener(e, unlock, true); });
-    doc.addEventListener('click', function (e) {
-      var t = e.target && e.target.closest ? e.target.closest('button, [role=switch], .opt, a[href], select') : null;
-      if (t && !t.disabled) S.click();
-    });
-    doc.addEventListener('visibilitychange', function () { var c = S._state().ctx; if (!c) return; try { doc.hidden ? c.suspend() : c.resume(); } catch (e) {} });
+    bindSoundUI(S, doc, root);
+    try { tw && tw.onEvent && tw.onEvent('activated', function () { S.resume(); }); } catch (e) {}
   }
 })(typeof window !== 'undefined' ? window : globalThis);

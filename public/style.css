@@ -133,7 +133,8 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
 .nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;padding:8px 14px calc(8px + env(safe-area-inset-bottom));pointer-events:none}
 .nav .in{pointer-events:auto;display:flex;gap:4px;width:100%;max-width:560px;padding:6px;border-radius:22px;background:var(--card);border:1px solid var(--line2);box-shadow:0 10px 34px rgba(8,3,20,.55),var(--glow);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 .nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 2px 7px;border-radius:16px;background:transparent;color:var(--muted);box-shadow:none;font-size:11px;font-weight:650;filter:none}
-.nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;transition:transform .25s}
+.nav button .px{width:24px;height:24px;transition:transform .25s}
+.nav button:not(.active) .px{opacity:.78}
 .nav button.active{color:#fff;background:linear-gradient(135deg,var(--accent2),var(--accent) 60%,var(--pink));box-shadow:0 6px 16px rgba(124,58,237,.45)}
 .nav button.active svg{transform:translateY(-1px) scale(1.1)}
 .hidden{display:none!important}
@@ -216,3 +217,22 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
 .snd{flex:none;width:36px;height:36px;border-radius:50%;padding:0;display:inline-grid;place-items:center;font-size:16px;line-height:1;cursor:pointer;background:var(--card2);border:1px solid var(--line);color:inherit;box-shadow:none}
 .splash .sndrow{display:flex;align-items:center;gap:10px;color:#9f8bd0;font-size:11px;letter-spacing:.05em}
 .splash .snd{background:rgba(124,58,237,.18);border-color:rgba(168,85,247,.45)}
+
+/* ---- pixel 8-bit icons (public/icons.js) ---- */
+:root{--px-a:#c084fc;--px-b:#5b21b6;--px-c:#ffffff}
+[data-scheme=light]{--px-a:#7c3aed;--px-b:#3b0f8c;--px-c:#f5d0fe}
+.px{width:1.15em;height:1.15em;vertical-align:-.2em;flex:none;shape-rendering:crispEdges;image-rendering:pixelated;overflow:visible}
+.px .pa{fill:var(--px-a)}.px .pb{fill:var(--px-b)}.px .pc{fill:var(--px-c)}
+h2 .px,h3 .px,.badge .px,.pill .px,.tag .px,button .px{margin-right:2px}
+.opt .ico .px{width:26px;height:26px;margin:0;vertical-align:0;filter:drop-shadow(0 0 6px rgba(168,85,247,.55))}
+.empty .em .px{width:44px;height:44px;margin:0;vertical-align:0;filter:drop-shadow(0 0 10px rgba(168,85,247,.5))}
+.crown .px{width:16px;height:16px;margin:0;--px-a:#fbbf24;--px-b:#b45309;--px-c:#fff7d6;filter:drop-shadow(0 0 5px rgba(251,191,36,.7))}
+.leader .px{--px-a:#fbbf24;--px-b:#b45309;--px-c:#fff7d6}
+.snd .px{width:20px;height:20px;margin:0;vertical-align:0}
+.task .ti .px{width:16px;height:16px;margin:0;vertical-align:-3px}
+.task.done .ti .px{--px-a:#4ade80;--px-b:#166534}
+.task.doing .ti .px{--px-a:#fbbf24;--px-b:#b45309}
+.toast .px{width:16px;height:16px;margin-right:4px}
+button .px{--px-a:#f3e8ff;--px-b:#4c1d95;--px-c:#ffffff}
+.nav button.active .px{--px-a:#ffffff;--px-b:#3b0764;--px-c:#f5d0fe}
+.badge .px{--px-a:#fbbf24;--px-b:#b45309;--px-c:#fff7d6}
