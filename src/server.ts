@@ -260,7 +260,19 @@ export const server = createServer(async (req, res) => {
     }
 
     // initData is verified inside gallery, and only on routes that need the user (not on image/thumb).
-    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req), client: clientIp(req.headers, req.socket.remoteAddress) });
+    let galleryBody: unknown;
+    if ((m === 'POST' || m === 'PUT') && /^\/api\/gallery\/\d+\/(reactions|comments)$/.test(p)) {
+      try {
+        galleryBody = await readBody(req, 8 * 1024);
+      } catch (e: any) {
+        const status = e?.statusCode === 413 ? 413 : 400;
+        return json(res, status, { error: status === 413 ? 'Слишком большой запрос' : 'Некорректный JSON' });
+      }
+      if (galleryBody == null || typeof galleryBody !== 'object' || Array.isArray(galleryBody)) {
+        return json(res, 400, { error: 'Некорректный JSON' });
+      }
+    }
+    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req), client: clientIp(req.headers, req.socket.remoteAddress), body: galleryBody });
     if (gal) {
       if (gal.file) { res.writeHead(gal.status, { ...gal.file.headers, ...gal.headers }); res.end(gal.file.bytes); return; }
       return json(res, gal.status, gal.body, gal.headers);

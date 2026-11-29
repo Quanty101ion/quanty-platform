@@ -278,7 +278,8 @@ button.aotd img{width:112px;height:112px;object-fit:cover;border-radius:14px;dis
 .gview{position:fixed;inset:0;z-index:80;background:var(--bg);color:var(--text);touch-action:none}
 .gview[hidden]{display:none!important}
 .gstage{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;touch-action:none}
-.gstage img{width:auto;height:auto;max-width:100%;max-height:calc(100% - 148px);object-fit:contain;transform-origin:center center;user-select:none;-webkit-user-drag:none;will-change:transform}
+.gstage img{width:auto;height:auto;max-width:100%;max-height:calc(100% - 210px);object-fit:contain;transform-origin:center center;user-select:none;-webkit-user-drag:none;will-change:transform}
+.gview.talk .gstage img{max-height:32vh}
 .gstage img.anim{transition:transform .22s ease}
 .gbar{position:absolute;left:0;right:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 12px;pointer-events:none}
 .gbar > *{pointer-events:auto}
@@ -301,7 +302,31 @@ button.glike.pop .gcount{animation:gpop .42s ease}
 button.glike.pop .gheart::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:1px;background:#fb7185;animation:gburst .48s ease-out;pointer-events:none}
 @keyframes gpop{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
 @keyframes gburst{0%{opacity:1;box-shadow:0 0 0 0 #fb7185}100%{opacity:0;box-shadow:-14px -16px 0 0 #fb7185,16px -12px 0 0 #fda4af,12px 14px 0 0 #fb7185,-16px 8px 0 0 #ffe4e6}}
-.gcell:focus-visible,.gtag:focus-visible,.gseg button:focus-visible,.gview button:focus-visible,.aotd:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.gmeta{display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.grchips{display:inline-flex;gap:4px;align-items:center;font-size:11px;line-height:1}
+.gsocial{position:absolute;left:0;right:0;bottom:calc(68px + env(safe-area-inset-bottom));z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 12px;pointer-events:none}
+.gsocial > *{pointer-events:auto}
+.greacts{display:flex;flex-wrap:wrap;gap:6px}
+button.greact{min-height:44px;min-width:44px;border-radius:999px;padding:4px 10px;background:var(--card);border:1px solid var(--line2);color:var(--text);box-shadow:none;font-weight:750;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+button.greact.on{background:rgba(168,85,247,.22);border-color:var(--accent)}
+button.gcomments-btn{min-height:44px;border-radius:999px;padding:6px 12px;background:var(--card);border:1px solid var(--line2);color:var(--text);box-shadow:none;display:inline-flex;align-items:center;gap:6px;font-weight:750}
+.gcomments{position:absolute;left:0;right:0;bottom:0;z-index:4;max-height:min(68vh,520px);display:flex;flex-direction:column;gap:8px;background:var(--bg);border-top:1px solid var(--line2);border-radius:18px 18px 0 0;padding:10px 12px calc(12px + env(safe-area-inset-bottom));touch-action:pan-y;box-shadow:0 -12px 40px rgba(0,0,0,.35)}
+.gview.talk .gsocial,.gview.talk .gbar.bot{visibility:hidden}
+.gcomments[hidden]{display:none!important}
+.gcomments-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.gcomments-bar b{font-size:15px}
+.gcomments-list{overflow:auto;flex:1;min-height:72px;max-height:36vh;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}
+.gcmt{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.gcmt b{display:block;font-size:12px;color:var(--muted);font-weight:700}
+.gcmt p{margin:2px 0 6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.gcomment-form{display:flex;gap:8px;align-items:flex-end}
+.gcomment-form textarea{flex:1;min-height:44px;max-height:96px;resize:vertical;font:inherit;font-size:16px;color:inherit;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+@media (max-width:420px){
+  .gcomment-form{flex-wrap:wrap}
+  .gcomment-form textarea,.gcomment-form button{flex:1 1 100%}
+  .gsocial{gap:4px}
+}
+.gcell:focus-visible,.gtag:focus-visible,.gseg button:focus-visible,.gview button:focus-visible,.aotd:focus-visible,.gcomment-form textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){button.glike.pop .gheart,button.glike.pop .gcount,button.glike.pop .gheart::after{animation:none}}
 /* multi-polls, idea board, contests — same pixel cards */
 .block{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0 0 12px;background:rgba(12,6,24,.25)}
