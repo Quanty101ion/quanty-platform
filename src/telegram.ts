@@ -36,7 +36,19 @@ export function warnMissingBotToken() {
   if (!process.env.TELEGRAM_BOT_TOKEN) console.warn('[tg] TELEGRAM_BOT_TOKEN is empty: direct Bot API calls and HMAC initData are off');
 }
 
-export function verifyInitData(initData: string, maxAgeSec = 86400): { id: number; name: string } | null {
+export type WebAppUser = { id: number; name: string; photoUrl?: string };
+
+/** Telegram userpic only. Anything else (http, data, credentials) is dropped. */
+function webAppPhoto(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 500) return undefined;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password) return undefined;
+    return url.href;
+  } catch { return undefined; }
+}
+
+export function verifyInitData(initData: string, maxAgeSec = 86400): WebAppUser | null {
   try {
     if (!initData || initData.length > 16_384 || !BOT_ID) return null;
     const params = new URLSearchParams(initData);
@@ -63,7 +75,8 @@ export function verifyInitData(initData: string, maxAgeSec = 86400): { id: numbe
     const id = typeof u?.id === 'number' ? u.id : typeof u?.id === 'string' && /^\d+$/.test(u.id) ? Number(u.id) : NaN;
     if (!Number.isSafeInteger(id) || id <= 0) return null;
     const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || String(id);
-    return { id, name: String(name).slice(0, 120) };
+    const photoUrl = webAppPhoto(u.photo_url);
+    return photoUrl ? { id, name: String(name).slice(0, 120), photoUrl } : { id, name: String(name).slice(0, 120) };
   } catch { return null; }
 }
 

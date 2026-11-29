@@ -65,10 +65,6 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <span class="pill" id="totalPill">Всего голосов: —</span>
     </div>
     <div class="card"><div class="poll" id="poll"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><p class="err" id="voteErr"></p></div>
-    <div class="card" id="profCard"><h2><i data-px="crown"></i> <span data-i18n="prof.title">Мой профиль</span></h2><div id="prof"><div class="skel"></div></div>
-      <div class="switch" style="margin-top:12px"><div><b data-i18n="prof.xp">Участвовать в XP</b><p class="lead" style="margin:2px 0 0" data-i18n="prof.xpLead">Уровни, достижения и топы</p></div><div class="tg on" id="xpTg" role="switch" aria-checked="true" tabindex="0"></div></div>
-      <div class="form" style="margin-top:10px"><button class="ghost small" id="linkBtn" type="button" data-i18n="prof.link">Связать с Discord</button></div><p class="lead" id="linkOut" style="margin:6px 0 0"></p>
-    </div>
     <div class="card"><h2><i data-px="fire"></i> <span data-i18n="top.title">Топ</span> <span class="pill" id="topToggle" role="button" tabindex="0" style="cursor:pointer">недели</span></h2><div id="top"><div class="skel"></div></div></div>
     <div class="card"><h2><i data-px="stats"></i> <span data-i18n="stats.title">Неделя в цифрах</span></h2><div id="stats"><div class="skel"></div></div></div>
     <div id="voteCommunity"></div>
@@ -79,6 +75,35 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <div class="form"><button id="ideaSend" data-i18n="idea.send">Отправить идею</button></div>
     </div>
     <div class="card"><div class="switch"><div><h2><i data-px="bell"></i> <span data-i18n="sub.title">Уведомления</span></h2><p class="lead" style="margin:4px 0 0" data-i18n="sub.lead">О новых артах и голосованиях</p></div><div class="tg" id="subTg" role="switch" aria-checked="false" tabindex="0"></div></div></div>
+  </section>
+
+  <section class="tab" id="tab-profile" aria-label="Профиль" data-i18n-aria="nav.profile">
+    <div class="card hero" id="profCard">
+      <div class="prof-head">
+        <div class="avatar user"><img id="profPhoto" alt="" src="/static/quanty-px-64.png"></div>
+        <div class="prof-id">
+          <h2 id="profName" data-i18n="prof.guest">Гость</h2>
+          <p class="lead" id="profHandle"></p>
+        </div>
+      </div>
+      <div id="prof"><div class="skel"></div></div>
+      <div id="profTools">
+        <div class="switch" style="margin-top:12px"><div><b data-i18n="prof.xp">Участвовать в XP</b><p class="lead" style="margin:2px 0 0" data-i18n="prof.xpLead">Уровни, достижения и топы</p></div><div class="tg on" id="xpTg" role="switch" aria-checked="true" tabindex="0"></div></div>
+        <div class="form" style="margin-top:10px"><button class="ghost small" id="linkBtn" type="button" data-i18n="prof.link">Связать с Discord</button></div>
+        <p class="lead" id="linkOut" style="margin:6px 0 0"></p>
+      </div>
+    </div>
+    <div class="card" id="achCard">
+      <h2><i data-px="spark"></i> <span data-i18n="prof.achTitle">Достижения</span></h2>
+      <p class="lead" id="achLead"></p>
+      <div class="ach-grid" id="achGrid"></div>
+    </div>
+    <div class="card" id="likesCard">
+      <h2><i data-px="heart"></i> <span data-i18n="prof.likes">Лайки</span></h2>
+      <div class="ggrid" id="likeGrid"></div>
+      <div class="form" style="margin-top:10px"><button type="button" class="ghost small" id="likeMore" hidden data-i18n="prof.more">Ещё</button></div>
+      <p class="err" id="likeErr"></p>
+    </div>
   </section>
 
   <section class="tab" id="tab-gallery" aria-label="Галерея" data-i18n-aria="gallery.title">
@@ -134,6 +159,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
 <nav class="nav" id="nav"><div class="in">
   <button data-tab="vote" class="active"><i data-px="vote"></i><span data-i18n="nav.vote">Голосование</span></button>
   <button data-tab="gallery"><i data-px="gallery"></i><span data-i18n="nav.gallery">Галерея</span></button>
+  <button data-tab="profile"><i data-px="crown"></i><span data-i18n="nav.profile">Профиль</span></button>
   <button data-tab="status" class="owner hidden"><i data-px="laptop"></i><span data-i18n="nav.status">Ноутбук</span></button>
   <button data-tab="tasks" class="owner hidden"><i data-px="tasks"></i><span data-i18n="nav.tasks">Задачи</span></button>
   <button data-tab="admin" class="owner hidden"><i data-px="gear"></i><span data-i18n="nav.admin">Управление</span></button>
@@ -223,6 +249,7 @@ function show(tab) {
   syncChrome();
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (tab === 'gallery' && gallery) gallery.show();
+  if (tab === 'profile') loadLikes(true);
 }
 try { if (ver('6.1')) tw.BackButton.onClick(() => { hap('sel'); if (gallery && gallery.isOpen()) gallery.close(); else show('vote'); }); } catch {}
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { hap('sel'); show(b.dataset.tab); });
@@ -272,7 +299,7 @@ function setOwner(v) {
   document.querySelectorAll('#nav .owner').forEach(b => b.classList.toggle('hidden', !isOwner));
   document.getElementById('nav').classList.remove('hidden');
   document.getElementById('app').classList.remove('nonav');
-  if (!isOwner && cur !== 'vote' && cur !== 'gallery') show('vote');
+  if (!isOwner && cur !== 'vote' && cur !== 'gallery' && cur !== 'profile') show('vote');
 }
 async function load() {
   try {
@@ -338,23 +365,87 @@ async function toggleSub() {
 subTg.onclick = toggleSub; subTg.onkeydown = e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleSub());
 // ---------- community: profile, top ----------
 const profEl = document.getElementById('prof'), xpTg = document.getElementById('xpTg');
+const ACH_PX = {
+  first_like: 'heart_on', likes_given_10: 'heart', likes_given_50: 'spark',
+  first_vote: 'vote', votes_10: 'check', first_idea: 'idea', idea_accepted: 'flower',
+  published: 'megaphone', streak_3: 'fire', streak_7: 'calendar', likes_10: 'heart',
+  chatter_50: 'discord', art_fan: 'gallery', linked: 'share', level_5: 'spark', level_10: 'crown'
+};
 const paintXp = on => { xpTg.classList.toggle('on', on); xpTg.setAttribute('aria-checked', on); };
+const achText = (code, fallback, suffix) => { const k = 'ach.' + code + (suffix || ''); const s = t(k); return s === k ? fallback : s; };
+function profileGuest() {
+  document.getElementById('profName').textContent = t('prof.guest');
+  document.getElementById('profHandle').textContent = '';
+  document.getElementById('profPhoto').src = '/static/quanty-px-64.png';
+  document.getElementById('profTools').hidden = true;
+  profEl.innerHTML = '<p class="lead">' + t('prof.need') + '</p>';
+  document.getElementById('achLead').textContent = '';
+  document.getElementById('achGrid').innerHTML = '';
+  document.getElementById('likeGrid').innerHTML = '<p class="lead">' + t('prof.need') + '</p>';
+  document.getElementById('likeMore').hidden = true;
+  document.getElementById('likeErr').textContent = '';
+}
 async function loadProfile() {
-  if (!initData) { document.getElementById('profCard').style.display = 'none'; return; }
+  if (!initData) { profileGuest(); return; }
+  document.getElementById('profTools').hidden = false;
   try {
-    const p = await fetch('/api/profile', { headers: H }).then(r => r.json());
+    const r = await fetch('/api/profile', { headers: H });
+    const p = await r.json();
+    if (!r.ok) throw new Error(p.error || '');
     const span = Math.max(1, p.levelTo - p.levelFrom), done = p.xp - p.levelFrom;
-    const got = p.achievements.filter(a => a.unlocked);
+    const list = p.achievements || [];
+    const got = list.filter(a => a.unlocked);
+    const pct = Math.max(0, Math.min(100, Number(p.pct) || 0));
+    const streak = p.streak || { current: 0, best: 0 };
+    const photo = (typeof p.photoUrl === 'string' && /^https:\/\//.test(p.photoUrl)) ? p.photoUrl : '';
+    const img = document.getElementById('profPhoto');
+    img.src = photo || '/static/quanty-px-64.png';
+    img.alt = p.name || '';
+    document.getElementById('profName').textContent = p.name || t('prof.guest');
+    document.getElementById('profHandle').textContent = t('prof.streak', { n: streak.current }) + (streak.best > streak.current ? ' · ' + t('prof.streakBest', { n: streak.best }) : '');
     profEl.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:6px"><b style="font-size:22px">${t('prof.level', { n: p.level })}</b><span class="muted">${p.xp} XP · ${t('prof.week', { n: p.weekXp })}</span></div>
-      <div style="height:10px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden;margin:8px 0 4px"><div style="height:100%;width:${p.pct}%;background:linear-gradient(90deg,#a855f7,#ec4899)"></div></div>
-      <small class="muted">${t('prof.until', { done, span, n: p.level + 1 })}</small>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">${p.achievements.map(a => `<span class="pill" title="${esc(a.desc)}" style="opacity:${a.unlocked ? 1 : .35}">${px(a.unlocked ? 'spark' : 'square')} ${esc(a.title)}</span>`).join('')}</div>
-      <small class="muted" style="display:block;margin-top:6px">${t('prof.achievements', { got: got.length, total: p.achievements.length })}${p.linkedDiscord ? ' · ' + t('prof.linked') : ''}</small>`;
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <small class="muted">${t('prof.until', { done, span, n: p.level + 1 })}</small>`;
+    document.getElementById('achLead').textContent = t('prof.achievements', { got: got.length, total: list.length }) + (p.linkedDiscord ? ' · ' + t('prof.linked') : '');
+    document.getElementById('achGrid').innerHTML = list.map(a => `<div class="ach${a.unlocked ? '' : ' off'}"><span>${px(ACH_PX[a.code] || (a.unlocked ? 'spark' : 'square'))}</span><span><b>${esc(achText(a.code, a.title))}</b><small>${esc(achText(a.code, a.desc, '.d'))}</small></span></div>`).join('');
     paintXp(!p.optedOut);
-    if (p.linkedDiscord) document.getElementById('linkBtn').style.display = 'none';
+    document.getElementById('linkBtn').style.display = p.linkedDiscord ? 'none' : '';
     try { if (window.QSound && QSound.noteLevel(p.level)) hap('success'); } catch (e) {}
   } catch { profEl.textContent = t('prof.fail'); }
 }
+let likePage = 0, likeArts = [], likeMore = false, likesLoading = false;
+function paintLikes() {
+  const grid = document.getElementById('likeGrid'), btn = document.getElementById('likeMore');
+  if (!initData) { profileGuest(); return; }
+  if (!likeArts.length) { grid.innerHTML = '<p class="lead">' + t('prof.likesEmpty') + '</p>'; btn.hidden = true; return; }
+  grid.innerHTML = likeArts.map(a => `<button type="button" class="gcell" data-art="${esc(a.id)}"><img src="${esc(a.thumb)}" alt="${esc(a.title || t('prof.likedArt'))}" loading="lazy"></button>`).join('');
+  btn.hidden = !likeMore;
+}
+async function loadLikes(reset) {
+  if (!initData) { profileGuest(); return; }
+  if (likesLoading) return;
+  if (!reset && likePage && !likeMore) return;
+  const page = reset ? 1 : likePage + 1;
+  likesLoading = true;
+  document.getElementById('likeErr').textContent = '';
+  try {
+    const r = await fetch('/api/profile/likes?page=' + page, { headers: H });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || '');
+    likeArts = (reset || page === 1) ? (j.arts || []) : likeArts.concat(j.arts || []);
+    likePage = j.page || page;
+    likeMore = !!j.hasMore;
+    paintLikes();
+  } catch { document.getElementById('likeErr').textContent = t('prof.likesFail'); }
+  finally { likesLoading = false; }
+}
+document.getElementById('likeGrid').addEventListener('click', e => {
+  const b = e.target.closest('[data-art]');
+  if (!b || !gallery || !gallery.open) return;
+  hap('sel');
+  gallery.open(b.dataset.art);
+});
+document.getElementById('likeMore').onclick = () => { hap('sel'); loadLikes(false); };
 let topPeriod = 'week';
 async function loadTop() {
   try {
@@ -405,7 +496,7 @@ load = async function () {
     firstLoad = false;
     const want = window.__wantTab;
     const known = want && document.querySelector('#nav button[data-tab="' + want + '"]');
-    const allowed = known && !known.classList.contains('hidden') && (want === 'gallery' || want === 'vote' || isOwner);
+    const allowed = known && !known.classList.contains('hidden') && (want === 'gallery' || want === 'vote' || want === 'profile' || isOwner);
     if (allowed && want !== cur) show(want);
     hideSplash();
   }
@@ -414,6 +505,7 @@ if (window.QI) QI.onChange(function () {
   paintLangBtn(); paintHello(); paintTopToggle(); QI.apply();
   if (lastPoll) drawPoll(lastPoll);
   loadStats(); loadSub(); loadProfile(); loadTop();
+  if (initData && likeArts.length) paintLikes();
   if (isOwner) { loadChannel(); loadIdeas(); if (window.__sc) window.__sc.reload(); }
   try { if (tw?.MainButton?.isVisible) tw.MainButton.setText(t('share.btn')); } catch (e) {}
   if (gallery && gallery.relabel) gallery.relabel();

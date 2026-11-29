@@ -14,6 +14,15 @@ test('valid initData accepted', () => {
   const s = sign({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 42, first_name: 'Q' }) });
   assert.deepStrictEqual(verifyInitData(s), { id: 42, name: 'Q' });
 });
+test('https photo_url is returned and other photo urls are dropped', () => {
+  const now = String(Math.floor(Date.now() / 1000));
+  const ok = sign({ auth_date: now, user: JSON.stringify({ id: 42, first_name: 'Q', photo_url: 'https://t.me/i/userpic/320/abc.jpg' }) });
+  assert.deepStrictEqual(verifyInitData(ok), { id: 42, name: 'Q', photoUrl: 'https://t.me/i/userpic/320/abc.jpg' });
+  const http = sign({ auth_date: now, user: JSON.stringify({ id: 42, first_name: 'Q', photo_url: 'http://evil.test/a.jpg' }) });
+  assert.deepStrictEqual(verifyInitData(http), { id: 42, name: 'Q' });
+  const creds = sign({ auth_date: now, user: JSON.stringify({ id: 42, first_name: 'Q', photo_url: 'https://user:pass@t.me/a.jpg' }) });
+  assert.deepStrictEqual(verifyInitData(creds), { id: 42, name: 'Q' });
+});
 test('tampered initData rejected', () => {
   const s = sign({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 42, first_name: 'Q' }) });
   assert.strictEqual(verifyInitData(s.replace('42', '43')), null);

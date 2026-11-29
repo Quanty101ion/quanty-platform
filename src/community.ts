@@ -91,24 +91,125 @@ export function levelProgress(xp: number) {
 
 export type Achievement = { code: string; title: string; icon: string; desc: string };
 export const ACHIEVEMENTS: Achievement[] = [
-  { code: 'first_vote',    icon: '🗳', title: 'Первый голос',     desc: 'Проголосовать впервые' },
-  { code: 'votes_10',      icon: '📮', title: 'Избиратель',       desc: '10 голосов' },
-  { code: 'first_idea',    icon: '💡', title: 'Идейный',          desc: 'Предложить первую идею' },
-  { code: 'idea_accepted', icon: '🎨', title: 'Соавтор',          desc: 'Идею взяли в голосование' },
-  { code: 'likes_10',      icon: '💜', title: 'Любимчик',         desc: 'Получить 10 лайков' },
-  { code: 'chatter_50',    icon: '💬', title: 'Душа сервера',     desc: '50 активностей в Discord' },
-  { code: 'art_fan',       icon: '🖼', title: 'Ценитель',         desc: '10 реакций на арты' },
-  { code: 'linked',        icon: '🔗', title: 'Везде свой',       desc: 'Связать Telegram и Discord' },
-  { code: 'level_5',       icon: '⭐', title: 'Уровень 5',        desc: 'Достичь 5 уровня' },
-  { code: 'level_10',      icon: '🌟', title: 'Уровень 10',       desc: 'Достичь 10 уровня' },
+  { code: 'first_like',      icon: '💜', title: 'Первый лайк',   desc: 'Поставить первый лайк' },
+  { code: 'likes_given_10',  icon: '💗', title: '10 лайков',      desc: 'Поставить 10 лайков' },
+  { code: 'likes_given_50',  icon: '💖', title: '50 лайков',      desc: 'Поставить 50 лайков' },
+  { code: 'first_vote',      icon: '🗳', title: 'Первый голос',   desc: 'Проголосовать впервые' },
+  { code: 'votes_10',        icon: '📮', title: 'Избиратель',     desc: '10 голосов' },
+  { code: 'first_idea',      icon: '💡', title: 'Идейный',        desc: 'Предложить первую идею' },
+  { code: 'idea_accepted',   icon: '🎨', title: 'Соавтор',        desc: 'Идею взяли в голосование' },
+  { code: 'published',       icon: '🖼', title: 'Публикация',     desc: 'Стать автором арта в галерее' },
+  { code: 'streak_3',        icon: '🔥', title: 'Серия 3 дня',    desc: 'Быть активным 3 дня подряд' },
+  { code: 'streak_7',        icon: '📅', title: 'Серия 7 дней',   desc: 'Быть активным 7 дней подряд' },
+  { code: 'likes_10',        icon: '💜', title: 'Любимчик',       desc: 'Получить 10 лайков' },
+  { code: 'chatter_50',      icon: '💬', title: 'Душа сервера',   desc: '50 активностей в Discord' },
+  { code: 'art_fan',         icon: '🖼', title: 'Ценитель',       desc: '10 реакций на арты' },
+  { code: 'linked',          icon: '🔗', title: 'Везде свой',     desc: 'Связать Telegram и Discord' },
+  { code: 'level_5',         icon: '⭐', title: 'Уровень 5',      desc: 'Достичь 5 уровня' },
+  { code: 'level_10',        icon: '🌟', title: 'Уровень 10',     desc: 'Достичь 10 уровня' },
 ];
 const reasonCount = (key: string, reason: string) =>
   Number((db.prepare('SELECT COUNT(*) c FROM xp_log WHERE user_key = ? AND reason = ?').get(key, reason) as any).c);
+
+type Snap = {
+  likesGiven: number; votes: number; ideas: number; acceptedIdeas: number;
+  published: number; best: number; current: number;
+};
+let active: Snap | null = null;
+
+type SqlArg = string | number | bigint | null;
+/** Count query. Missing tables (a module not imported yet) count as zero, never throw. */
+function countOf(sql: string, ...args: SqlArg[]): number {
+  try { return Number((db.prepare(sql).get(...args) as { c?: number } | undefined)?.c || 0); }
+  catch { return 0; }
+}
+function collectTimes(sql: string, args: SqlArg[], into: Set<number>) {
+  try {
+    for (const r of db.prepare(sql).all(...args) as { t?: number }[]) {
+      const n = Number(r.t);
+      if (Number.isFinite(n) && n > 0) into.add(Math.floor((n + TZ_OFFSET_MS) / DAY));
+    }
+  } catch { /* table not created yet */ }
+}
+/** Canonical key plus a linked Discord key, so activity stored before /link still counts. */
+function relatedKeys(key: string): string[] {
+  const keys = [key];
+  if (key.startsWith('tg:')) {
+    try {
+      const dc = discordKeyFor(key);
+      if (dc && dc !== key) keys.push(dc);
+    } catch { /* account_links may not exist yet */ }
+  }
+  return keys;
+}
+function buildSnap(key: string, now: number): Snap {
+  const keys = relatedKeys(key);
+  const tg = /^tg:(\d+)$/.exec(key);
+  const tgId = tg ? Number(tg[1]) : 0;
+  let galleryLikes = tgId ? countOf('SELECT COUNT(*) c FROM gallery_likes WHERE user_id = ?', tgId) : 0;
+  let ideaLikes = 0, votes = reasonCount(key, 'vote'), ideas = reasonCount(key, 'idea_submitted');
+  let accepted = reasonCount(key, 'idea_accepted'), published = 0;
+  const inList = keys.map(() => '?').join(',');
+  votes = Math.max(
+    votes,
+    countOf(`SELECT COUNT(DISTINCT option_id) c FROM vote_log WHERE user_key IN (${inList})`, ...keys),
+    countOf(`SELECT COUNT(DISTINCT poll_id) c FROM poll_ballots WHERE user_key IN (${inList})`, ...keys),
+    countOf(`SELECT COUNT(*) c FROM votes WHERE user_key IN (${inList})`, ...keys),
+  );
+  ideas = Math.max(ideas, countOf(`SELECT COUNT(*) c FROM ideas WHERE user_key IN (${inList})`, ...keys));
+  accepted = Math.max(accepted, countOf(`SELECT COUNT(*) c FROM ideas WHERE status IN ('accepted', 'closed') AND user_key IN (${inList})`, ...keys));
+  ideaLikes = countOf(`SELECT COUNT(*) c FROM idea_votes WHERE user_key IN (${inList})`, ...keys);
+  published = countOf(`SELECT COUNT(*) c FROM gallery_arts WHERE hidden = 0 AND author_key IN (${inList})`, ...keys);
+  const days = new Set<number>();
+  for (const k of keys) {
+    collectTimes('SELECT ts AS t FROM xp_log WHERE user_key = ?', [k], days);
+    collectTimes('SELECT ts AS t FROM vote_log WHERE user_key = ?', [k], days);
+    collectTimes('SELECT created_at AS t FROM ideas WHERE user_key = ?', [k], days);
+    collectTimes('SELECT created_at AS t FROM idea_votes WHERE user_key = ?', [k], days);
+    collectTimes('SELECT created_at AS t FROM poll_ballots WHERE user_key = ?', [k], days);
+  }
+  if (tgId) collectTimes('SELECT created_at AS t FROM gallery_likes WHERE user_id = ?', [tgId], days);
+  const sorted = [...days].sort((a, b) => a - b);
+  let best = 0, run = 0, prev = Number.NaN;
+  for (const d of sorted) {
+    run = d === prev + 1 ? run + 1 : 1;
+    prev = d;
+    if (run > best) best = run;
+  }
+  const today = Math.floor((now + TZ_OFFSET_MS) / DAY);
+  let current = 0;
+  if (sorted.length) {
+    const last = sorted[sorted.length - 1];
+    if (last === today || last === today - 1) {
+      current = 1;
+      for (let i = sorted.length - 1; i > 0 && sorted[i] === sorted[i - 1] + 1; i--) current++;
+    }
+  }
+  return {
+    likesGiven: Math.max(reasonCount(key, 'like_given'), galleryLikes + ideaLikes),
+    votes, ideas, acceptedIdeas: accepted, published, best, current,
+  };
+}
+function metric(key: string): Snap {
+  return active ?? buildSnap(key, Date.now());
+}
+/** Current streak (alive today or yesterday, Yekaterinburg) and the best run ever. */
+export function activityStreak(userId: string, now = Date.now()) {
+  const s = buildSnap(resolveKey(userId), now);
+  return { current: s.current, best: s.best };
+}
+
 const RULES: Record<string, (key: string, level: number) => boolean> = {
-  first_vote: k => reasonCount(k, 'vote') >= 1,
-  votes_10: k => reasonCount(k, 'vote') >= 10,
-  first_idea: k => reasonCount(k, 'idea_submitted') >= 1,
-  idea_accepted: k => reasonCount(k, 'idea_accepted') >= 1,
+  first_like: k => metric(k).likesGiven >= 1,
+  likes_given_10: k => metric(k).likesGiven >= 10,
+  likes_given_50: k => metric(k).likesGiven >= 50,
+  first_vote: k => metric(k).votes >= 1,
+  votes_10: k => metric(k).votes >= 10,
+  first_idea: k => metric(k).ideas >= 1,
+  idea_accepted: k => metric(k).acceptedIdeas >= 1,
+  published: k => metric(k).published >= 1,
+  streak_3: k => metric(k).best >= 3,
+  streak_7: k => metric(k).best >= 7,
   likes_10: k => reasonCount(k, 'like_received') >= 10,
   chatter_50: k => reasonCount(k, 'discord_message') >= 50,
   art_fan: k => reasonCount(k, 'art_reaction') >= 10,
@@ -239,14 +340,22 @@ function getProfileRow(key: string): { user_key: string; name: string; xp: numbe
   return r ? { user_key: r.user_key, name: r.name, xp: Number(r.xp), level: Number(r.level) } : null;
 }
 
+/**
+ * Grant every achievement the user already earned. INSERT OR IGNORE, so a second call
+ * (or a repeated profile open) does not duplicate rows and returns only the new ones.
+ */
 export function checkAchievements(key: string, level: number, now = Date.now()): Achievement[] {
-  const have = new Set((db.prepare('SELECT code FROM achievements WHERE user_key = ?').all(key) as any[]).map(r => r.code));
-  const got: Achievement[] = [];
-  for (const a of ACHIEVEMENTS) {
-    if (have.has(a.code) || !RULES[a.code]?.(key, level)) continue;
-    if (db.prepare('INSERT OR IGNORE INTO achievements (user_key, code, ts) VALUES (?, ?, ?)').run(key, a.code, now).changes) got.push(a);
-  }
-  return got;
+  const prev = active;
+  active = buildSnap(key, now);
+  try {
+    const have = new Set((db.prepare('SELECT code FROM achievements WHERE user_key = ?').all(key) as any[]).map(r => r.code));
+    const got: Achievement[] = [];
+    for (const a of ACHIEVEMENTS) {
+      if (have.has(a.code) || !RULES[a.code]?.(key, level)) continue;
+      if (db.prepare('INSERT OR IGNORE INTO achievements (user_key, code, ts) VALUES (?, ?, ?)').run(key, a.code, now).changes) got.push(a);
+    }
+    return got;
+  } finally { active = prev; }
 }
 
 // ---------- opt-out ----------
@@ -272,10 +381,14 @@ export function getProfile(userId: string, now = Date.now()) {
   const key = resolveKey(userId);
   const p = getProfileRow(key);
   const xp = p?.xp ?? 0;
+  const progress = levelProgress(xp);
+  try { checkAchievements(key, progress.level, now); }
+  catch (e: any) { console.error('[xp] achievements', e?.message); }
   const ach = new Map((db.prepare('SELECT code, ts FROM achievements WHERE user_key = ?').all(key) as any[]).map(r => [r.code, Number(r.ts)]));
   const weekXp = Number((db.prepare('SELECT COALESCE(SUM(amount), 0) s FROM xp_log WHERE user_key = ? AND ts >= ?').get(key, weekStart(now)) as any).s);
+  const streak = activityStreak(key, now);
   return {
-    userKey: key, name: p?.name ?? '', ...levelProgress(xp), weekXp,
+    userKey: key, name: p?.name ?? '', ...progress, weekXp, streak,
     optedOut: isXpOptedOut(key),
     linkedDiscord: key.startsWith('tg:') ? !!discordKeyFor(key) : false,
     achievements: ACHIEVEMENTS.map(a => ({ ...a, unlocked: ach.has(a.code), at: ach.get(a.code) ?? null })),
@@ -413,7 +526,7 @@ export const bar10 = (pct: number) => '▰'.repeat(Math.round(pct / 10)) + '▱'
 export function profileText(userId: string): string {
   const p = getProfile(userId);
   const got = p.achievements.filter(a => a.unlocked);
-  return `Уровень ${p.level} · ${p.xp} XP\n${bar10(p.pct)} ${p.xp - p.levelFrom}/${p.levelTo - p.levelFrom} до ${p.level + 1}\nЗа неделю: ${p.weekXp} XP\n` +
+  return `Уровень ${p.level} · ${p.xp} XP\n${bar10(p.pct)} ${p.xp - p.levelFrom}/${p.levelTo - p.levelFrom} до ${p.level + 1}\nЗа неделю: ${p.weekXp} XP\nСерия: ${p.streak.current} дн.\n` +
     `Достижения (${got.length}/${p.achievements.length}): ${got.length ? got.map(a => a.icon + ' ' + a.title).join(', ') : 'пока нет'}`;
 }
 

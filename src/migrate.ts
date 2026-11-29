@@ -138,6 +138,25 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS published_arts_inflight ON published_arts (sha) WHERE status = 'publishing'`);
     },
   },
+  {
+    // Mini App profile. Unlock rows are (user_key, code) and are inserted with OR IGNORE,
+    // so granting the same achievement again does not add a second row.
+    version: 5,
+    name: 'profile_achievement_unlocks',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS achievements (
+          user_key TEXT NOT NULL,
+          code TEXT NOT NULL,
+          ts INTEGER NOT NULL,
+          PRIMARY KEY (user_key, code)
+        );
+      `);
+      if (tableExists('gallery_likes')) {
+        db.exec('CREATE INDEX IF NOT EXISTS gallery_likes_user ON gallery_likes (user_id, created_at)');
+      }
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */
