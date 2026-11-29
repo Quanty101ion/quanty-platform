@@ -87,6 +87,7 @@ const migrations: { version: number; name: string; up: () => void }[] = [
           published_id INTEGER UNIQUE,
           file_id TEXT NOT NULL DEFAULT '',
           thumb_file_id TEXT NOT NULL DEFAULT '',
+          thumb_px INTEGER NOT NULL DEFAULT 0,
           url TEXT NOT NULL DEFAULT '',
           sha TEXT NOT NULL,
           created_at INTEGER NOT NULL,
@@ -244,6 +245,19 @@ const migrations: { version: number; name: string; up: () => void }[] = [
     up() {
       if (!tableExists('profiles')) return;
       addColumn('profiles', 'theme', 'TEXT');
+    },
+  },
+  {
+    // Sharp gallery thumbnails. Until now publish stored Telegram's smallest PhotoSize (~90 px) as the
+    // thumbnail, so the grid stretched a 90 px JPEG to ~540 device px. Those rows (thumb_px = 0, the size
+    // was never recorded) drop their thumbnail id: /thumb then serves the largest size (file_id). New
+    // publishes store a >= 640 px size with its thumb_px. No Telegram/Discord/X call, nothing is re-posted.
+    version: 23,
+    name: 'gallery_sharp_thumbs',
+    up() {
+      if (!tableExists('gallery_arts')) return;
+      addColumn('gallery_arts', 'thumb_px', 'INTEGER NOT NULL DEFAULT 0');
+      db.exec(`UPDATE gallery_arts SET thumb_file_id = '' WHERE thumb_px = 0 AND thumb_file_id != ''`);
     },
   },
 ];

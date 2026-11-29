@@ -38,7 +38,7 @@ test('Mini App normalizers accept what the live handleGallery returns', { skip: 
     assert.equal(p1.hasMore, true);
     for (const a of p1.items) {
       assert.match(a.image, /^\/api\/gallery\/\d+\/image$/);
-      assert.match(a.thumb, /^\/api\/gallery\/\d+\/thumb$/);
+      assert.match(a.thumb, /^\/api\/gallery\/\d+\/thumb\?v=\d+$/);
       assert.equal(typeof a.likes, 'number');
       assert.equal(a.postUrl.startsWith('https://t.me/'), true);
     }
