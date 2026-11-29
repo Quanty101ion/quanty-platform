@@ -81,3 +81,13 @@ test('signS3 covers the query string and the virtual host', () => {
   assert.match(a.authorization, /SignedHeaders=host;x-amz-content-sha256;x-amz-date/);
   assert.strictEqual(s3.canonicalQuery({ b: '1', a: 'x y/' }), 'a=x%20y%2F&b=1');
 });
+
+test('s3Lookup answers in the shape Node asks for: array with { all: true }, (address, family) otherwise; private answers refused', async () => {
+  const fake = (async () => [{ address: '8.8.8.8', family: 4 }]) as any;
+  const got = (opts: unknown, resolve = fake) => new Promise<any[]>(r => s3.s3Lookup('b.t3.storageapi.dev', opts, (...a) => r(a), resolve));
+  assert.deepStrictEqual(await got({ all: true }), [null, [{ address: '8.8.8.8', family: 4 }]]);
+  assert.deepStrictEqual(await got({}), [null, '8.8.8.8', 4]);
+  const priv = (async () => [{ address: '10.0.0.5', family: 4 }]) as any;
+  const blocked = await got({ all: true }, priv);
+  assert.strictEqual(blocked[0].code, 'EBLOCKED');
+});
