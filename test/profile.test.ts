@@ -161,7 +161,7 @@ test('profile and like history require verified initData', async () => {
   assert.strictEqual(page1.body.arts.length, GALLERY_PAGE_SIZE);
   assert.strictEqual(page1.body.arts[0].id, ids[ids.length - 1]);
   assert.strictEqual(page1.body.arts[0].liked, true);
-  assert.ok(page1.body.arts[0].thumb.endsWith('/thumb'));
+  assert.match(page1.body.arts[0].thumb, /\/thumb\?v=\d+$/);
   assert.ok(!page1.body.arts.some((a: any) => a.title === 'hidden-like'));
   const page2 = await api('/api/profile/likes?page=2', init);
   assert.strictEqual(page2.body.arts.length, 1);

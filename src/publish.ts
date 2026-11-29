@@ -11,7 +11,7 @@ import { emitArtPublished } from './features.ts';
 import { migrate } from './migrate.ts';
 import { logPublishError } from './artmeta.ts';
 import { reportError } from './monitor.ts';
-import { backfillPublishedArts, recordGalleryArt } from './gallery.ts';
+import { backfillPublishedArts, pickPhotoSizes, recordGalleryArt } from './gallery.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS published_arts (
@@ -150,14 +150,13 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
   savePost(ch.id, mid, 'art_plain'); // no auto-comment under plain posts
   const id = claim.id;
   db.prepare(`UPDATE published_arts SET status = 'published', tg_message_id = ?, tg_url = ? WHERE id = ?`).run(mid, url, id);
-  const photos = Array.isArray(r.result?.photo) ? r.result.photo : [];
-  const fileId = String(photos.at?.(-1)?.file_id || '');
-  const thumbFileId = String(photos[0]?.file_id || '');
+  // Largest size for the viewer, a >= 640 px size for the grid (never the ~90 px photo[0]).
+  const { fileId, thumbFileId, thumbPx } = pickPhotoSizes(r.result?.photo);
   // The Telegram post already exists: a gallery write error must not turn it into a failed (and retried) publish.
   let galleryId = 0;
   try {
     galleryId = recordGalleryArt({
-      publishedId: id, fileId, thumbFileId, url, sha, createdAt: now,
+      publishedId: id, fileId, thumbFileId, thumbPx, url, sha, createdAt: now,
       tags: opts.tags, xUrl: opts.xUrl, authorKey: opts.authorKey,
     });
   } catch (e: any) { console.error(`[publish] art #${id}: gallery record failed`, e?.message); }

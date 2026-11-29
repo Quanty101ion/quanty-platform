@@ -227,7 +227,7 @@ function toPublic(r: any): PublicArt {
     xUrl: r.x_url ? String(r.x_url) : null,
     hasImage: !!r.file_id,
     image: `/api/gallery/${id}/image`,
-    thumb: `/api/gallery/${id}/thumb`,
+    thumb: `/api/gallery/${id}/thumb?v=${THUMB_VERSION}`,
   };
 }
 
@@ -281,10 +281,33 @@ export function restoreMissingFileIds(): number {
   `).run().changes);
 }
 
+/** Longest side a grid thumbnail should have: a 2-3 column grid cell is ~180 CSS px, ~540 device px at DPR 3. */
+export const THUMB_MIN_SIDE = 640;
+/** Bumped when stored thumbnails change, so Mini App WebViews drop a cached (blurry) /thumb. */
+export const THUMB_VERSION = 2;
+
+type PhotoSize = { file_id?: unknown; width?: unknown; height?: unknown };
+/**
+ * Pick file ids from a Telegram PhotoSize[] (sorted small -> large: ~90, 320, 800, 1280 px).
+ * image = the largest size; thumb = the smallest size whose longest side is >= THUMB_MIN_SIDE,
+ * else the largest. photo[0] (~90 px) is never used as a thumbnail: stretched to a grid cell it is a blur.
+ */
+export function pickPhotoSizes(photos: unknown): { fileId: string; thumbFileId: string; thumbPx: number } {
+  const list = (Array.isArray(photos) ? photos : []).filter((p: PhotoSize) => p && typeof p.file_id === 'string' && p.file_id) as PhotoSize[];
+  if (!list.length) return { fileId: '', thumbFileId: '', thumbPx: 0 };
+  const side = (p: PhotoSize) => Math.max(Number(p.width) || 0, Number(p.height) || 0);
+  const largest = list.reduce((a, b) => (side(b) >= side(a) ? b : a), list[list.length - 1]);
+  const big = list.filter(p => side(p) >= THUMB_MIN_SIDE).sort((a, b) => side(a) - side(b))[0];
+  const thumb = big || largest;
+  return { fileId: String(largest.file_id), thumbFileId: String(thumb.file_id), thumbPx: side(thumb) };
+}
+
 export type GalleryRecord = {
   publishedId: number;
   fileId: string;
   thumbFileId?: string;
+  /** Longest side of the thumbnail in px (0 = unknown). */
+  thumbPx?: number;
   url: string;
   sha: string;
   createdAt: number;
@@ -307,19 +330,20 @@ export function recordGalleryArt(row: GalleryRecord): number {
   const title = String(row.title || '').slice(0, 120);
   const caption = String(row.caption || '').slice(0, 1000);
   const thumb = row.thumbFileId || '';
+  const thumbPx = Math.max(0, Math.floor(Number(row.thumbPx) || 0));
   // The X link lives on published_arts (one copy). Empty input never clears a link set elsewhere.
   if (xUrl) db.prepare('UPDATE published_arts SET x_url = ? WHERE id = ?').run(xUrl, row.publishedId);
   const existing = db.prepare('SELECT id FROM gallery_arts WHERE published_id = ?').get(row.publishedId) as any;
   if (existing) {
-    db.prepare(`UPDATE gallery_arts SET file_id = ?, thumb_file_id = ?, url = ?, sha = ?, tags = ?,
+    db.prepare(`UPDATE gallery_arts SET file_id = ?, thumb_file_id = ?, thumb_px = ?, url = ?, sha = ?, tags = ?,
       author_key = ?, author_name = ?, title = ?, caption = ? WHERE id = ?`)
-      .run(row.fileId, thumb, row.url, row.sha, tags, author, authorName, title, caption, existing.id);
+      .run(row.fileId, thumb, thumbPx, row.url, row.sha, tags, author, authorName, title, caption, existing.id);
     return Number(existing.id);
   }
   return Number(db.prepare(`INSERT INTO gallery_arts
-    (published_id, file_id, thumb_file_id, url, sha, created_at, tags, author_key, author_name, title, caption)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(row.publishedId, row.fileId, thumb, row.url, row.sha, row.createdAt, tags, author, authorName, title, caption).lastInsertRowid);
+    (published_id, file_id, thumb_file_id, thumb_px, url, sha, created_at, tags, author_key, author_name, title, caption)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(row.publishedId, row.fileId, thumb, thumbPx, row.url, row.sha, row.createdAt, tags, author, authorName, title, caption).lastInsertRowid);
 }
 
 function listArts(page: number, sort: 'new' | 'top', tag: string, userId: number | null) {

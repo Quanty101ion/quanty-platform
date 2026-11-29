@@ -32,7 +32,10 @@ ch._setApi(async (method: string, body: any = {}) => {
   calls.push({ method, body });
   if (method === 'sendPhoto') {
     const photo = body.photo instanceof Uint8Array ? `FILE-${body.photo[12]}` : body.photo;
-    return { ok: true, result: { message_id: 800 + calls.length, photo: [{ file_id: photo }, { file_id: photo + '-lg' }] } };
+    return { ok: true, result: { message_id: 800 + calls.length, photo: [
+      { file_id: photo, width: 61, height: 90 }, { file_id: photo + '-m', width: 219, height: 320 },
+      { file_id: photo + '-x', width: 548, height: 800 }, { file_id: photo + '-lg', width: 832, height: 1216 },
+    ] } };
   }
   return { ok: true, result: { message_id: 1 } };
 });
@@ -117,7 +120,7 @@ test('publish stores file id, thumb, hash, tags and x_url without calling Telegr
   assert.equal(art.status, 200);
   assert.equal(art.json.hasImage, true);
   assert.equal(art.json.image, `/api/gallery/${r.galleryId}/image`);
-  assert.equal(art.json.thumb, `/api/gallery/${r.galleryId}/thumb`);
+  assert.equal(art.json.thumb, `/api/gallery/${r.galleryId}/thumb?v=${g.THUMB_VERSION}`);
   assert.equal(art.json.postUrl.includes('t.me'), true);
   assert.deepEqual(art.json.tags, ['winter', 'night']);
   assert.equal(art.json.xUrl, 'https://x.com/quanty/status/9');
@@ -127,9 +130,10 @@ test('publish stores file id, thumb, hash, tags and x_url without calling Telegr
   assert.equal(art.json.likes, 0);
   assert.equal(art.json.liked, false);
   assert.equal(JSON.stringify(art.json).includes('api.telegram.org'), false);
-  const stored = db.prepare('SELECT file_id, thumb_file_id, sha, author_key FROM gallery_arts WHERE id = ?').get(r.galleryId) as any;
+  const stored = db.prepare('SELECT file_id, thumb_file_id, thumb_px, sha, author_key FROM gallery_arts WHERE id = ?').get(r.galleryId) as any;
   assert.equal(stored.file_id, 'FILE-4-lg');
-  assert.equal(stored.thumb_file_id, 'FILE-4');
+  assert.equal(stored.thumb_file_id, 'FILE-4-x', 'grid thumb is the 800 px size, not the 90 px one');
+  assert.equal(stored.thumb_px, 800);
   assert.equal(stored.sha, sha);
   assert.equal(stored.author_key, `tg:${OWNER}`);
   assert.equal((db.prepare('SELECT x_url FROM published_arts WHERE id = ?').get(r.id) as any).x_url, 'https://x.com/quanty/status/9');
