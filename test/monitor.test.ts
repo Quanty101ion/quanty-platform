@@ -99,3 +99,32 @@ test('alert policy rejects junk and keeps the defaults', () => {
   assert.strictEqual(mon.alertsEnabled({ TELEGRAM_BOT_TOKEN: 't', OWNER_TELEGRAM_ID: '1' }), true);
   assert.strictEqual(mon.alertsEnabled({ TELEGRAM_BOT_TOKEN: 't', OWNER_TELEGRAM_ID: '1', MONITOR_ALERTS: '0' }), false);
 });
+
+test('evaluateWatch: memory, long Discord outage once + recovery, error burst, Telegram send failures', () => {
+  const cfg = mon.watchConfig({ MONITOR_MEMORY_MB: '400', MONITOR_DISCORD_DOWN_SEC: '300', MONITOR_ERROR_BURST: '10', MONITOR_TG_FAIL_BURST: '5' });
+  const base = { now: 1_000_000, rssMb: 100, discordConfigured: true, discordState: 'ready' as const, discordBadSince: null, errors10m: 0, topSource: null, tgFailed10m: 0, discordAlerted: false };
+  assert.deepStrictEqual(mon.evaluateWatch(base, cfg).actions, []);
+  assert.strictEqual(mon.evaluateWatch({ ...base, rssMb: 512 }, cfg).actions[0].source, 'memory');
+  const down = { ...base, discordState: 'error' as const, discordBadSince: base.now - 60_000 };
+  assert.deepStrictEqual(mon.evaluateWatch(down, cfg).actions, []); // short drop: silent
+  const long = mon.evaluateWatch({ ...down, discordBadSince: base.now - 400_000 }, cfg);
+  assert.strictEqual(long.actions[0].source, 'discord');
+  assert.strictEqual(long.discordAlerted, true);
+  assert.deepStrictEqual(mon.evaluateWatch({ ...down, discordBadSince: base.now - 900_000, discordAlerted: true }, cfg).actions, []);
+  const back = mon.evaluateWatch({ ...base, discordAlerted: true }, cfg);
+  assert.deepStrictEqual(back.actions.map(a => a.kind), ['notice']);
+  assert.strictEqual(back.discordAlerted, false);
+  assert.match(mon.evaluateWatch({ ...base, errors10m: 12, topSource: 'channel' }, cfg).actions[0].message, /12 за 10 мин, чаще всего channel/);
+  assert.strictEqual(mon.evaluateWatch({ ...base, tgFailed10m: 5 }, cfg).actions[0].source, 'telegram-send');
+  assert.deepStrictEqual(mon.evaluateWatch({ ...base, discordConfigured: false, discordState: 'disabled' as const }, cfg).actions, []);
+});
+
+test('startupNotice: new commit = deploy, same commit = restart, unclean exit is mentioned; key differs per deploy', () => {
+  const a = mon.startupNotice(null, { RAILWAY_GIT_COMMIT_SHA: 'abcdef1234', RAILWAY_DEPLOYMENT_ID: 'dep-1111-2222' });
+  assert.match(a.message, /деплой/);
+  assert.match(a.message, /abcdef1/);
+  const b = mon.startupNotice('процесс упал', { RAILWAY_GIT_COMMIT_SHA: 'abcdef1234', RAILWAY_DEPLOYMENT_ID: 'dep-1111-2222' });
+  assert.match(b.message, /рестарт/);
+  assert.match(b.message, /процесс упал/);
+  assert.notStrictEqual(a.key, b.key);
+});

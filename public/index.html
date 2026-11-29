@@ -36,6 +36,12 @@
       </section>
     </div>
     <section class="card admin hidden"><h2><i data-px="idea"></i> Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></section>
+    <section class="card admin hidden" id="dcCard"><h2><i data-px="stats"></i> Discord <button class="ghost small" id="dcRefresh">обновить</button></h2>
+      <div id="dcStatus" class="lead">…</div>
+      <h3>Арт недели</h3><div class="row"><button class="ghost small" id="dcArtPreview">Предпросмотр</button><button class="small" id="dcArtRun">Запустить</button></div><div id="dcArt"></div>
+      <h3>Опрос недели</h3><div class="row"><button class="ghost small" id="dcPollPreview">Предпросмотр</button><button class="small" id="dcPollRun">Запустить сейчас</button></div><div id="dcPoll"></div>
+      <h3>Топ XP</h3><div id="dcXp"></div>
+    </section>
     <section class="card admin hidden"><h2><i data-px="spark"></i> Заказы арта</h2><div id="adminOrders"></div></section>
     <div class="admin hidden" id="adminCommunity"></div>
     <section class="card admin hidden"><h2><i data-px="laptop"></i> Ноутбук</h2><div id="status" style="margin-top:10px"></div></section>
@@ -103,6 +109,50 @@ document.getElementById('addTask').onclick = () => { const t = taskTitle.value.t
 document.getElementById('tasks').addEventListener('click', e => { const b = e.target.closest('[data-act=del]'); if (b && confirm('Удалить задачу?')) A('DELETE', '/api/admin/tasks/' + b.dataset.id); });
 document.getElementById('tasks').addEventListener('change', e => { const s = e.target.closest('[data-act=status]'); if (s) A('PATCH', '/api/admin/tasks/' + s.dataset.id, { status: s.value }); });
 document.getElementById('optList').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (b && confirm('Удалить вариант?')) A('DELETE', '/api/admin/options/' + b.dataset.del); });
+// ---- Discord panel ----
+const J = (url, opt = {}) => fetch(url, { ...opt, headers: { ...auth(), 'content-type': 'application/json' } }).then(async r => ({ ok: r.ok, status: r.status, j: await r.json().catch(() => ({})) }));
+async function loadDiscord() {
+  const { j: s } = await J('/api/admin/discord/status');
+  const el = document.getElementById('dcStatus');
+  if (!s.enabled) { el.textContent = 'Discord выключен (нет DISCORD_BOT_TOKEN).'; }
+  else {
+    const L = s.live || {};
+    const roles = (L.roles || []).map(r => `${r.id ? '✅' : '❌'} ${esc(r.name)}${r.members != null ? ` <small class="muted">· ${r.members}</small>` : ''}`).join('<br>');
+    const ch = Object.entries(L.channels || {}).map(([k, v]) => `${esc(k)}: ${v ? '✅' : '❌'}`).join(' · ');
+    el.innerHTML = `Бот: <b>${esc((s.state && s.state.state) || (s.connected ? 'ready' : 'нет связи'))}</b>${L.user ? ' · ' + esc(L.user) : ''}${L.ping != null ? ' · ping ' + L.ping + ' мс' : ''} · привилегированные intents: ${s.privilegedIntents ? 'да' : 'нет'}`
+      + (L.guild ? `<br>Сервер: ${esc(L.guild.name)} · участников ${L.guild.members ?? '?'}` : '')
+      + (roles ? `<br><small>${roles}</small>` : '') + (ch ? `<br><small>Каналы: ${ch}</small>` : '') + (s.error ? `<br>⚠️ ${esc(s.error)}` : '');
+  }
+  const { j: x } = await J('/api/admin/discord/xp-top?limit=10');
+  document.getElementById('dcXp').innerHTML = '<b>Неделя</b><br>' + ((x.week || []).map(r => `${r.place}. ${esc(r.name)} — ${r.weekXp} XP <small class="muted">(ур. ${r.level})</small>`).join('<br>') || '<span class="muted">пусто</span>')
+    + '<br><b>Всё время</b><br>' + ((x.all || []).map(r => `${r.place}. ${esc(r.name)} — ${r.xp} XP <small class="muted">(ур. ${r.level})</small>`).join('<br>') || '<span class="muted">пусто</span>');
+}
+document.getElementById('dcRefresh').onclick = () => loadDiscord();
+document.getElementById('dcArtPreview').onclick = async () => {
+  const { ok, j } = await J('/api/admin/discord/art-of-week');
+  document.getElementById('dcArt').innerHTML = !ok ? '⚠️ ' + esc(j.error || 'ошибка') : `Неделя ${esc(j.week)} · статус: ${esc(j.status || 'не запускалось')} · кандидатов: ${j.candidates}<br>`
+    + (j.winner ? `Победитель: ${j.winner.imageUrl ? `<a href="${esc(j.winner.imageUrl)}" target="_blank" rel="noopener">арт</a>` : 'арт'} · очки ${j.winner.score} ${esc(j.winner.caption || '')}` : 'Победителя нет (нет реакций)');
+};
+document.getElementById('dcArtRun').onclick = async () => {
+  if (!confirm('Опубликовать «Арт недели» в #объявления сейчас?')) return;
+  let r = await J('/api/admin/discord/art-of-week', { method: 'POST', body: JSON.stringify({ confirm: true }) });
+  if (r.j && r.j.ok === false && /уже/.test(r.j.error || '') && confirm(r.j.error + '\nОпубликовать ещё раз?')) r = await J('/api/admin/discord/art-of-week', { method: 'POST', body: JSON.stringify({ confirm: true, force: true }) });
+  toast(r.ok && r.j.ok !== false ? 'Готово ✅' : '⚠️ ' + (r.j.error || r.status));
+};
+document.getElementById('dcPollPreview').onclick = async () => {
+  const { ok, j } = await J('/api/admin/discord/weekly-poll');
+  if (!ok) { document.getElementById('dcPoll').textContent = '⚠️ ' + (j.error || 'ошибка'); return; }
+  document.getElementById('dcPoll').innerHTML = `Авто: ${j.enabled ? 'включено' : 'выключено (WEEKLY_POLL=1)'} · следующий запуск ${esc(j.schedule.nextSlot)} (Екб)<br>`
+    + `Текущий опрос: TG ${j.current.tg ? '#' + j.current.tg.messageId : '—'} · Discord ${j.current.dc ? esc(j.current.dc.messageId) : '—'}${j.run ? ' · эта неделя: ' + esc(j.run.status) : ''}<br>`
+    + `<b>Сейчас в Discord</b><br>` + j.standings.map(r => `${esc(r.label)} — ${r.dc}`).join('<br>') + (j.discordError ? `<br>⚠️ ${esc(j.discordError)}` : '')
+    + `<br><b>Следующий опрос</b><br>` + j.next.map((o, i) => `${i + 1}. ${esc(o.label)}`).join('<br>');
+};
+document.getElementById('dcPollRun').onclick = async () => {
+  if (!confirm('Закрыть текущий опрос, опубликовать итоги и новый опрос в TG и Discord сейчас?')) return;
+  let r = await J('/api/admin/discord/weekly-poll', { method: 'POST', body: JSON.stringify({ confirm: true }) });
+  if (r.status === 409 && confirm((r.j.reason || 'Уже проведено') + '\nЗапустить принудительно?')) r = await J('/api/admin/discord/weekly-poll', { method: 'POST', body: JSON.stringify({ confirm: true, force: true }) });
+  toast(r.ok ? 'Опрос обновлён ✅' : '⚠️ ' + (r.j.reason || r.j.error || r.status));
+};
 async function load() {
   const p = await fetch('/api/poll').then(r => r.json());
   renderPoll(document.getElementById('poll'), p);
@@ -111,7 +161,7 @@ async function load() {
   if (token) {
     const [s, t] = await Promise.all([fetch('/api/status', { headers: auth() }).then(r => r.json()), fetch('/api/tasks', { headers: auth() }).then(r => r.json())]);
     if (s.error || t.error) return;
-    loadChannel(); loadIdeas(); loadOrders();
+    loadChannel(); loadIdeas(); loadOrders(); if (!window.__dc) { window.__dc = 1; loadDiscord(); }
     if (!window.__sc) window.__sc = mountSchedule(document.getElementById('sched'), auth); else window.__sc.reload();
     if (!window.__pub) window.__pub = mountPublishing({ inbox: document.getElementById('pub'), calendar: document.getElementById('pubcal'), stats: document.getElementById('pubstats') }, auth); else window.__pub.reload();
     renderStatus(document.getElementById('status'), s);

@@ -139,3 +139,24 @@ test('redact masks any secret-looking env value and bare bot tokens', () => {
   assert.match(out, / abc /);
   assert.strictEqual(net.errText(new Error('a\n  b')), 'a b');
 });
+
+test('launch: Dockerfile CMD, railway.json startCommand and npm start are the same node command', async () => {
+  const docker = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const railway = JSON.parse(await readFile(new URL('../railway.json', import.meta.url), 'utf8'));
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const cmd = JSON.parse(/^CMD (\[.*\])$/m.exec(docker)![1]).join(' ');
+  assert.strictEqual(railway.build.builder, 'DOCKERFILE');
+  assert.strictEqual(railway.deploy.startCommand, cmd);
+  assert.strictEqual(pkg.scripts.start, cmd);
+  assert.match(docker, /^STOPSIGNAL SIGTERM$/m);
+  assert.doesNotMatch(cmd, /npm|yarn|pnpm|sh -c/);
+});
+
+test('safeConnectError: ETIMEDOUT during connect (Happy Eyeballs) never reached the server', () => {
+  const inner = Object.assign(new Error('connect ETIMEDOUT 149.154.166.110:443'), { code: 'ETIMEDOUT', syscall: 'connect' });
+  const agg = Object.assign(new AggregateError([inner], ''), { code: 'ETIMEDOUT' });
+  const err = Object.assign(new TypeError('fetch failed'), { cause: agg });
+  assert.strictEqual(net.safeConnectError(err), true);
+  const readTimeout = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT', syscall: 'read' }) });
+  assert.strictEqual(net.safeConnectError(readTimeout), false);
+});
