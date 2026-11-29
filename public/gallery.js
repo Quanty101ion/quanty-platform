@@ -630,12 +630,17 @@
         return '<span>' + esc(r.emoji) + ' ' + r.count + '</span>';
       }).join('') + '</span>';
     }
-    function patchCell(a) {
+    function patchCell(a, bump) {
       if (!a) return;
       tab.querySelectorAll('.gcell[data-id="' + (root.CSS && CSS.escape ? CSS.escape(a.id) : a.id) + '"]').forEach(function (el) {
         el.classList.toggle('liked', !!a.liked);
         var em = el.querySelector('em');
         if (em) em.innerHTML = icon(a.liked ? 'heart_on' : 'heart') + ' ' + a.likes;
+        if (bump && a.liked) {
+          el.classList.remove('react');
+          void el.offsetWidth;
+          el.classList.add('react');
+        }
         var chips = el.querySelector('.grchips');
         var html = chipHtml(a);
         if (chips && html) chips.outerHTML = html;
@@ -724,7 +729,7 @@
       (weekArts || []).forEach(function (it) { if (it.id === id) { it.liked = liked; it.likes = likes; weekHit = true; } });
       if (weekHit) paintWeek();
       var cur = items.filter(function (it) { return it.id === id; })[0];
-      if (cur) patchCell(cur);
+      if (cur) patchCell(cur, !!bump);
       if (open && items[index] && items[index].id === id) paintLike(items[index], !!bump);
     }
     function reveal() {
@@ -874,14 +879,14 @@
       hapticSel();
       reload();
     }
-    function paintReactions(a) {
+    function paintReactions(a, bumpEmoji) {
       var host = doc.getElementById('gReacts');
       if (!host) return;
       host.textContent = '';
       (a && a.reactions || []).forEach(function (r) {
         var b = doc.createElement('button');
         b.type = 'button';
-        b.className = 'greact' + (r.mine ? ' on' : '');
+        b.className = 'greact' + (r.mine ? ' on' : '') + (bumpEmoji && r.emoji === bumpEmoji && r.mine ? ' pop' : '');
         b.dataset.emoji = r.emoji;
         b.setAttribute('aria-pressed', r.mine ? 'true' : 'false');
         b.setAttribute('aria-label', r.emoji + ' ' + r.count);
@@ -965,12 +970,12 @@
         paintCommentList();
       });
     }
-    function syncReactions(id, reactions) {
+    function syncReactions(id, reactions, bumpEmoji) {
       items.forEach(function (it) { if (it.id === id) it.reactions = reactions; });
       if (aotd && aotd.id === id) { aotd.reactions = reactions; paintAotd(); }
       var cur = items.filter(function (it) { return it.id === id; })[0];
       if (cur) patchCell(cur);
-      if (open && items[index] && items[index].id === id) paintReactions(items[index]);
+      if (open && items[index] && items[index].id === id) paintReactions(items[index], bumpEmoji);
     }
     function toggleReaction(emoji) {
       var a = items[index];
@@ -985,7 +990,7 @@
           if (res.status !== 401) hapticError();
           return;
         }
-        syncReactions(a.id, normalizeReactions(res.body && res.body.reactions));
+        syncReactions(a.id, normalizeReactions(res.body && res.body.reactions), emoji);
       }).finally(function () { reactLock = false; });
     }
     function commentError(res) {

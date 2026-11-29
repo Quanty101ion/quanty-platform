@@ -235,6 +235,17 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Mini App theme. v22: v6 is gallery_week_tops (already applied in production) and v21 is art_orders.
+    // NULL means the user has not chosen yet (client keeps localStorage).
+    // Values written by the API: auto | dark | light | quanty.
+    version: 22,
+    name: 'profile_theme',
+    up() {
+      if (!tableExists('profiles')) return;
+      addColumn('profiles', 'theme', 'TEXT');
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

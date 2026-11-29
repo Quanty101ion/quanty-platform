@@ -166,6 +166,7 @@ function startCommunity(opts) {
     if (!pub || !pub.contains(e.target)) return;
     const opt = e.target.closest('[data-opt]');
     if (opt && !opt.disabled) {
+      opt.classList.add('react');
       const id = opt.dataset.poll, multi = opt.dataset.multi === '1';
       if (!multi) {
         const r = await api('POST', '/api/polls/' + id + '/vote', { optionIds: [Number(opt.dataset.opt)] });
@@ -198,12 +199,14 @@ function startCommunity(opts) {
     }
     const like = e.target.closest('[data-like]');
     if (like) {
+      like.classList.add('react');
       const r = await api('POST', '/api/ideas/' + like.dataset.like + '/vote');
       if (r) { toast(r.on ? 'Голос за идею' : 'Голос снят'); reload(); }
       return;
     }
     const cv = e.target.closest('[data-centry]');
     if (cv) {
+      cv.classList.add('react');
       const r = await api('POST', '/api/contests/' + cv.dataset.centry + '/vote', { entryId: Number(cv.dataset.entry) });
       if (r) { toast('Голос учтён'); reload(); }
       return;
