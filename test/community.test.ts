@@ -175,7 +175,7 @@ test('Discord /rank escapes markdown and mentions in the display name', () => {
 test('Discord /rank, /top, /link, /xp, /setlevelchannel', async () => {
   const run = (name: string, extra: any = {}, userId = '8100') => dl.handleCommand({ name, userId, userName: 'D', ...extra } as any, { notifyIdea: async () => {} });
   const rank: any = await run('rank');
-  assert.match(rank.embeds[0].description, /Уровень 1/);
+  assert.match(rank.embeds[0].description, /Уровень \/ Level 1/);
   assert.strictEqual(rank.ephemeral, true);
   const top: any = await run('top', { period: 'all' });
   assert.match(top.embeds[0].title, /всё время/);

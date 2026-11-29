@@ -12,6 +12,7 @@ import { getChannel, publishVotePost, publishPinPost, publishNativePoll, schedul
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
 import { startDiscord } from './discord.ts';
+import { topIdeas } from './discord-community.ts';
 import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
 import { clientIp, errText, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
@@ -324,6 +325,12 @@ export const server = createServer(async (req, res) => {
       const r = votes.addPollOption(Number(vm[1]), a.userKey, a.name, String(title || ''));
       if (!r.ok) return json(res, r.status, { error: r.error });
       return json(res, 200, votes.pollView(Number(vm[1]), a));
+    }
+    // Best art ideas for the weekly poll routine: 👍 in Discord #идеи-артов + Mini App idea likes. PUBLISH_KEY or ADMIN_TOKEN.
+    if (m === 'GET' && p === '/api/ideas/top') {
+      if (!isPublishAuth(req.headers.authorization)) return json(res, 401, { error: 'unauthorized' });
+      const num = (k: string) => { const v = url.searchParams.get(k); return v == null || v === '' ? undefined : Number(v); };
+      return json(res, 200, { ideas: topIdeas({ limit: num('limit'), days: num('days') }) });
     }
     if (m === 'GET' && p === '/api/ideas') return json(res, 200, { ideas: votes.listPublicIdeas(actor(req)) });
     let iv = /^\/api\/ideas\/(\d+)\/vote$/.exec(p);
