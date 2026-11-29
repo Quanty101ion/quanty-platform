@@ -3,7 +3,7 @@ function t(key, vars) { return (typeof QI !== 'undefined' && QI.t) ? QI.t(key, v
 function votesStr(n) { return (typeof QI !== 'undefined' && QI.votes) ? QI.votes(n) : (n + ' ' + plural(n, 'голос', 'голоса', 'голосов')); }
 const ICON = { todo: () => px('square'), doing: () => px('hourglass'), done: () => px('check') };
 const STATUS_RU = { todo: 'в планах', doing: 'в работе', done: 'готово' };
-const OPT_ICONS = ['snow', 'sun', 'city', 'spark', 'fire', 'flower', 'moon', 'gamepad']; // pixel icon names
+const OPT_ICONS = ['snow', 'sun', 'city', 'spark', 'fire', 'flower', 'moon', 'gamepad']; // icon names (public/icons.js)
 const SVG_GRAD = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="gq" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c3aed"/><stop offset=".6" stop-color="#a855f7"/><stop offset="1" stop-color="#f472b6"/></linearGradient></defs></svg>';
 document.addEventListener('DOMContentLoaded', () => document.body.insertAdjacentHTML('afterbegin', SVG_GRAD));
 

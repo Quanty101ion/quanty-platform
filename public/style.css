@@ -36,7 +36,7 @@ a{color:var(--accent)}
 .top.stack{flex-direction:column;align-items:stretch;gap:10px}
 .top-row{display:flex;align-items:center;gap:14px;min-width:0}
 .avatar{position:relative;width:56px;height:56px;border-radius:50%;flex:none;padding:2px;background:conic-gradient(from 0deg,var(--accent),var(--pink),var(--accent2),var(--accent));box-shadow:var(--glow)}
-.avatar img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--bg);image-rendering:pixelated;image-rendering:crisp-edges}
+.avatar img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--bg)}
 .top h1{margin:0;font-size:22px;letter-spacing:.2px;background:linear-gradient(90deg,var(--text),var(--accent) 70%,var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent}
 .top small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
 .top .grow{flex:1;min-width:0}
@@ -195,9 +195,6 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
   .splash{transition-duration:.25s}
 }
 
-/* splash / header: pixel Quanty avatar stays upright, no spin */
-.splash .ava img{image-rendering:pixelated;image-rendering:crisp-edges}
-
 /* stats chart */
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px;margin:12px 0}
 .stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:10px 8px;text-align:center}
@@ -237,11 +234,11 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
 .splash .sndrow{display:flex;align-items:center;gap:10px;color:#9f8bd0;font-size:11px;letter-spacing:.05em}
 .splash .snd{background:rgba(124,58,237,.18);border-color:rgba(168,85,247,.45)}
 
-/* ---- pixel 8-bit icons (public/icons.js) ---- */
+/* ---- vector icons (public/icons.js): 24x24 SVG, sharp on any DPR ---- */
 :root{--px-a:#c084fc;--px-b:#5b21b6;--px-c:#ffffff}
 [data-scheme=light]{--px-a:#7c3aed;--px-b:#3b0f8c;--px-c:#f5d0fe}
-.px{width:1.15em;height:1.15em;vertical-align:-.2em;flex:none;shape-rendering:crispEdges;image-rendering:pixelated;overflow:visible}
-.px .pa{fill:var(--px-a)}.px .pb{fill:var(--px-b)}.px .pc{fill:var(--px-c)}
+.px{width:1.15em;height:1.15em;vertical-align:-.2em;flex:none;overflow:visible;fill:none;stroke:var(--px-a);shape-rendering:geometricPrecision}
+.px .pb{fill:var(--px-b);fill-opacity:.45;stroke:none}.px .pf{fill:var(--px-a);stroke:none}
 h2 .px,h3 .px,.badge .px,.pill .px,.tag .px,button .px{margin-right:2px}
 .opt .ico .px{width:26px;height:26px;margin:0;vertical-align:0;filter:drop-shadow(0 0 6px rgba(168,85,247,.55))}
 .empty .em .px{width:44px;height:44px;margin:0;vertical-align:0;filter:drop-shadow(0 0 10px rgba(168,85,247,.5))}
@@ -255,6 +252,8 @@ h2 .px,h3 .px,.badge .px,.pill .px,.tag .px,button .px{margin-right:2px}
 button .px{--px-a:#f3e8ff;--px-b:#4c1d95;--px-c:#ffffff}
 .nav button.active .px{--px-a:#ffffff;--px-b:#3b0764;--px-c:#f5d0fe}
 .badge .px{--px-a:#fbbf24;--px-b:#b45309;--px-c:#fff7d6}
+/* light scheme: icons on transparent/card buttons keep the light palette (the pale button palette is for filled violet buttons only) */
+[data-scheme=light] :is(.ico-btn,.snd,button.ghost,button.gicon,.themes button:not(.on),.nav button:not(.active)) .px{--px-a:#7c3aed;--px-b:#3b0f8c;--px-c:#f5d0fe}
 
 /* ---------- Gallery ---------- */
 body.glock{overflow:hidden}

@@ -1,0 +1,12 @@
+{
+  "name": "Кванти — Quanty Hub",
+  "short_name": "Кванти",
+  "start_url": "/app",
+  "display": "standalone",
+  "background_color": "#0b0716",
+  "theme_color": "#0b0716",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/quanty-bot.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -43,12 +43,12 @@ async function readBody(req: IncomingMessage, limit = 256 * 1024): Promise<any> 
   const s = raw.toString('utf8');
   return s ? JSON.parse(s) : {};
 }
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg' };
 async function sendFile(res: ServerResponse, name: string) {
   try {
     const data = await readFile(join(PUB, name));
     const ext = name.slice(name.lastIndexOf('.'));
-    res.writeHead(200, { 'content-type': TYPES[ext] || 'application/octet-stream', 'cache-control': ext === '.jpg' || ext === '.png' || ext === '.ogg' || ext === '.mp3' ? 'public, max-age=3600' : 'no-cache' });
+    res.writeHead(200, { 'content-type': TYPES[ext] || 'application/octet-stream', 'cache-control': ext === '.jpg' || ext === '.png' || ext === '.ico' || ext === '.ogg' || ext === '.mp3' ? 'public, max-age=3600' : 'no-cache' });
     res.end(data);
   } catch { json(res, 404, { error: 'not found' }); }
 }
@@ -212,7 +212,7 @@ export const server = createServer(async (req, res) => {
     }
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
-    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'quanty-bot-sm.png');
+    if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'favicon.ico');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
     if (m === 'POST' && p === '/tg/webhook') {
