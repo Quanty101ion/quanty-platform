@@ -7,6 +7,7 @@ export { tg };
 import { checkBot, duplicateUpdate } from './ratelimit.ts';
 import { logError } from './net.ts';
 import { handleChannelUpdate, scheduleChannelRefresh } from './channel.ts';
+import { weekTopPreviewHtml } from './weektop.ts';
 import { profileText, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, isXpOptedOut } from './community.ts';
 import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
 import { applyTelegramPoll, type CloseEffect } from './votes.ts';
@@ -116,9 +117,10 @@ export const OWNER_COMMANDS = [
   { command: 'queue', description: 'Очередь публикаций в канал' },
   { command: 'cancel', description: 'Отменить пост из очереди: /cancel номер' },
   { command: 'linkchannel', description: 'Привязать канал: /linkchannel @username' },
+  { command: 'weektop', description: 'Топ артов недели: предпросмотр, /weektop now — опубликовать' },
 ];
 const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel, /weektop';
 
 const IDEA_PROMPT = '💡 Напиши идею арта';
 const ideaOwnerKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ В голосование', callback_data: `idea:${id}:ok`, style: 'success' }, { text: '🗑 Отклонить', callback_data: `idea:${id}:no`, style: 'danger' }]] });
@@ -182,7 +184,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       const caption =
         `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n` +
         (owner
-          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n📱 Всё это есть и в Mini App</blockquote>`
+          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n📱 Всё это есть и в Mini App</blockquote>`
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
@@ -211,6 +213,12 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     if (cmd === '/xp') {
       if (payload === 'off' || payload === 'on') { setXpOptOut(`tg:${fromId}`, payload === 'off'); return [html(payload === 'off' ? '🚫 XP выключен: ты не получаешь XP и не попадаешь в топы. Вернуть: /xp on' : '✅ XP снова включён.')]; }
       return [html(`XP сейчас ${isXpOptedOut(`tg:${fromId}`) ? 'выключен' : 'включён'}. /xp off — выключить, /xp on — включить.`)];
+    }
+    if (cmd === '/weektop') {
+      if (!owner || !isPrivate) return [html(`🤔 ${UNKNOWN_PUBLIC}`)];
+      const preview = weekTopPreviewHtml();
+      if (payload === 'now' || payload === 'post') return [html(`Публикация нужна боту с токеном. Предпросмотр:\n\n${preview}`)];
+      return [typing(), html(preview)];
     }
     if (cmd.startsWith('/')) return [html(`🤔 ${owner ? UNKNOWN_OWNER : UNKNOWN_PUBLIC}`), react('🤔')];
   } else if (u.callback_query) {

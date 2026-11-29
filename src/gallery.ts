@@ -3,7 +3,7 @@
  * calendar all go through publishPlainArt) is stored here: file id, post URL, sha256, time,
  * optional tags and author. Likes are one per Telegram user.
  *
- * Schema lives in src/migrate.ts (v3 gallery_arts_and_likes); this module runs no DDL on import.
+ * Schema lives in src/migrate.ts (v3 gallery_arts_and_likes, v20 reactions and comments); this module runs no DDL on import.
  * The X link is published_arts.x_url (migration v1, also set by POST /api/publish-art/:id/x-url):
  * the gallery reads it through a join and does not keep a copy.
  *
@@ -17,15 +17,28 @@ import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { getChannel, callApi } from './channel.ts';
 import { tg as realTg } from './tgapi.ts';
 import { verifyInitData } from './telegram.ts';
-import { awardGalleryLike } from './xp-hook.ts';
+import { awardGalleryLike, awardXp } from './xp-hook.ts';
 import { normalizeXUrl as normalizeXPostUrl } from './artmeta.ts';
 import { columnExists } from './migrate.ts';
+import { weekTopView } from './weektop.ts';
 import { hit, resetLimits } from './ratelimit.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { readEnvInt } from './net.ts';
 
 const PAGE_SIZE = 20;
 export const GALLERY_PAGE_SIZE = PAGE_SIZE;
+/** One row per user per emoji. Pressing the same emoji again deletes that row. */
+export const REACTION_EMOJIS = ['🔥', '😍', '🤩', '👏', '✨'] as const;
+export const COMMENT_MAX = 500;
+export const COMMENT_PAGE = 20;
+/** Comments one user may leave on a single art. */
+export const COMMENT_PER_ART = 40;
+const COMMENT_DUP_MS = 10 * 60_000;
+/** Fixed windows on the shared `hit` limiter. The owner is not counted, same as checkHttp. */
+export const SOCIAL_LIMITS = {
+  react: { burst: 20, burstMs: 10_000, perMin: 60 },
+  comment: { burst: 8, burstMs: 10_000, perMin: 20 },
+} as const;
 export const TZ_NAME = 'Asia/Yekaterinburg';
 const TZ_OFFSET_MS = 5 * 3_600_000;
 const TAG_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
@@ -59,12 +72,23 @@ export type PublicArt = {
   tags: string[];
   likes: number;
   liked: boolean;
+  commentCount: number;
+  reactions: ReactionCount[];
   createdAt: string;
   postUrl: string;
   xUrl: string | null;
   hasImage: boolean;
   image: string;
   thumb: string;
+};
+export type ReactionCount = { emoji: string; count: number; mine: boolean };
+export type PublicComment = {
+  id: number;
+  author: { name: string };
+  text: string;
+  createdAt: string;
+  mine: boolean;
+  canDelete: boolean;
 };
 export type TgUser = { id: number; name: string } | null;
 export type GalleryReply = {
@@ -73,8 +97,8 @@ export type GalleryReply = {
   file?: { bytes: Uint8Array; headers: Record<string, string> };
   headers?: Record<string, string>;
 };
-/** client: rate-limit key for /image and /thumb (client IP from server.ts). */
-export type GalleryAuth = { initData?: string; admin?: boolean; client?: string };
+/** client: rate-limit key for /image and /thumb (client IP from server.ts). body: JSON already read by server.ts. */
+export type GalleryAuth = { initData?: string; admin?: boolean; client?: string; body?: unknown };
 
 let nowFn = () => Date.now();
 /** Tests pin the clock (art of the day and like XP timestamps). */
@@ -196,6 +220,8 @@ function toPublic(r: any): PublicArt {
     tags: parseTags(String(r.tags || '[]')),
     likes: Number(r.likes || 0),
     liked: Number(r.liked) === 1,
+    commentCount: Number(r.comment_count || 0),
+    reactions: emptyReactions(),
     createdAt: new Date(Number(r.created_at)).toISOString(),
     postUrl: String(r.url || ''),
     xUrl: r.x_url ? String(r.x_url) : null,
@@ -209,7 +235,8 @@ const ART_SELECT = `
   SELECT g.id, g.file_id, g.thumb_file_id, g.url, g.sha, g.created_at, g.tags, COALESCE(p.x_url, '') AS x_url,
     g.title, g.caption, g.author_name, g.author_key, g.hidden,
     (SELECT COUNT(*) FROM gallery_likes l WHERE l.art_id = g.id) AS likes,
-    EXISTS(SELECT 1 FROM gallery_likes l WHERE l.art_id = g.id AND l.user_id = ?) AS liked
+    EXISTS(SELECT 1 FROM gallery_likes l WHERE l.art_id = g.id AND l.user_id = ?) AS liked,
+    (SELECT COUNT(*) FROM gallery_comments cm WHERE cm.art_id = g.id) AS comment_count
   FROM gallery_arts g LEFT JOIN published_arts p ON p.id = g.published_id`;
 const VISIBLE = `g.hidden = 0 AND g.file_id != ''`;
 
@@ -303,7 +330,7 @@ function listArts(page: number, sort: 'new' | 'top', tag: string, userId: number
   const rows = db.prepare(`${ART_SELECT} ${where} ${order} LIMIT ? OFFSET ?`)
     .all(userId ?? 0, tag, tag, PAGE_SIZE, (page - 1) * PAGE_SIZE) as any[];
   return {
-    arts: rows.map(toPublic),
+    arts: finishArts(rows, userId),
     page,
     pageSize: PAGE_SIZE,
     pages,
@@ -330,12 +357,14 @@ export function listLikedByUser(userId: number, page: number) {
     SELECT g.id, g.file_id, g.url, g.created_at, g.tags, ${xurl} AS x_url,
       g.title, g.caption, g.author_name,
       (SELECT COUNT(*) FROM gallery_likes x WHERE x.art_id = g.id) AS likes,
-      1 AS liked, l.created_at AS liked_at
+      1 AS liked, l.created_at AS liked_at,
+      (SELECT COUNT(*) FROM gallery_comments cm WHERE cm.art_id = g.id) AS comment_count
     ${where}
     ORDER BY l.created_at DESC, g.id DESC
     LIMIT ? OFFSET ?`).all(userId, PAGE_SIZE, (safePage - 1) * PAGE_SIZE) as any[];
+  const arts = finishArts(rows, userId).map((a, i) => ({ ...a, likedAt: new Date(Number(rows[i].liked_at)).toISOString() }));
   return {
-    arts: rows.map(r => ({ ...toPublic(r), likedAt: new Date(Number(r.liked_at)).toISOString() })),
+    arts,
     page: safePage,
     pageSize: PAGE_SIZE,
     pages,
@@ -368,7 +397,9 @@ function setLike(artId: number, user: { id: number; name: string }, on: boolean)
   const row = db.prepare('SELECT id, author_key, hidden FROM gallery_arts WHERE id = ?').get(artId) as any;
   if (!row || row.hidden) return { status: 404, body: { error: 'Арт не найден' } };
   if (on) {
-    const inserted = db.prepare('INSERT OR IGNORE INTO gallery_likes (art_id, user_id, created_at) VALUES (?, ?, ?)').run(artId, user.id, nowFn()).changes;
+    const inserted = columnExists('gallery_likes', 'user_key')
+      ? db.prepare('INSERT OR IGNORE INTO gallery_likes (art_id, user_id, created_at, user_key) VALUES (?, ?, ?, ?)').run(artId, user.id, nowFn(), `tg:${user.id}`).changes
+      : db.prepare('INSERT OR IGNORE INTO gallery_likes (art_id, user_id, created_at) VALUES (?, ?, ?)').run(artId, user.id, nowFn()).changes;
     if (inserted) {
       try { awardGalleryLike(artId, user, String(row.author_key || ''), nowFn()); }
       catch (e: any) { console.error('[gallery] xp', e?.message); }
@@ -596,6 +627,224 @@ function hideArt(artId: number): GalleryReply {
   return { status: 200, body: { ok: true, hidden: true } };
 }
 
+function emptyReactions(): ReactionCount[] {
+  return REACTION_EMOJIS.map(emoji => ({ emoji, count: 0, mine: false }));
+}
+
+function loadReactionBag(ids: number[], userId: number | null) {
+  const counts = new Map<string, number>();
+  const mine = new Set<string>();
+  if (!ids.length) return { counts, mine };
+  if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gallery_reactions'`).get()) return { counts, mine };
+  const ph = ids.map(() => '?').join(',');
+  const rows = db.prepare(
+    `SELECT art_id, emoji, COUNT(*) AS c FROM gallery_reactions WHERE art_id IN (${ph}) GROUP BY art_id, emoji`
+  ).all(...ids) as { art_id: number; emoji: string; c: number }[];
+  for (const r of rows) counts.set(`${r.art_id}:${r.emoji}`, Number(r.c));
+  if (userId) {
+    const mineRows = db.prepare(
+      `SELECT art_id, emoji FROM gallery_reactions WHERE user_id = ? AND art_id IN (${ph})`
+    ).all(userId, ...ids) as { art_id: number; emoji: string }[];
+    for (const r of mineRows) mine.add(`${r.art_id}:${r.emoji}`);
+  }
+  return { counts, mine };
+}
+
+function applyReactions(art: PublicArt, bag: { counts: Map<string, number>; mine: Set<string> }) {
+  art.reactions = REACTION_EMOJIS.map(emoji => ({
+    emoji,
+    count: bag.counts.get(`${art.id}:${emoji}`) || 0,
+    mine: bag.mine.has(`${art.id}:${emoji}`),
+  }));
+}
+
+function finishArts(rows: any[], userId: number | null): PublicArt[] {
+  const arts = rows.map(toPublic);
+  const bag = loadReactionBag(arts.map(a => a.id), userId);
+  for (const a of arts) applyReactions(a, bag);
+  return arts;
+}
+
+function reactionsOf(artId: number, userId: number | null): ReactionCount[] {
+  const bag = loadReactionBag([artId], userId);
+  return REACTION_EMOJIS.map(emoji => ({
+    emoji,
+    count: bag.counts.get(`${artId}:${emoji}`) || 0,
+    mine: bag.mine.has(`${artId}:${emoji}`),
+  }));
+}
+
+function visibleArt(artId: number): boolean {
+  return !!db.prepare('SELECT 1 FROM gallery_arts WHERE id = ? AND hidden = 0').get(artId);
+}
+
+function socialAllowed(kind: 'react' | 'comment', userId: number, now: number) {
+  if (isTelegramOwner(userId)) return { ok: true as const };
+  const c = SOCIAL_LIMITS[kind];
+  const checks = [
+    hit(`gallery:${kind}:burst:${userId}`, c.burst, c.burstMs, now),
+    hit(`gallery:${kind}:min:${userId}`, c.perMin, 60_000, now),
+  ];
+  const failed = checks.find(x => !x.ok);
+  return failed ? { ok: false as const, retryAfter: failed.retryAfterSec } : { ok: true as const };
+}
+
+function tooFast(retryAfter: number): GalleryReply {
+  return {
+    status: 429,
+    body: { error: 'Слишком часто. Подожди немного.', code: 'rate' },
+    headers: { 'retry-after': String(retryAfter) },
+  };
+}
+
+function displayName(name: string): string {
+  const s = String(name || '').replace(/[\u0000-\u001F\u007F]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return s || 'User';
+}
+
+const ZW_RE = /[\u200B-\u200D\uFEFF\u2060]/g;
+
+function normalizeCommentText(input: unknown): { ok: true; text: string } | { ok: false; status: number; error: string; code: string } {
+  if (typeof input !== 'string') return { ok: false, status: 400, error: 'Напиши комментарий', code: 'empty' };
+  const s = input.replace(ZW_RE, '').replace(/\r\n/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(s)) return { ok: false, status: 400, error: 'Некорректный комментарий', code: 'bad_chars' };
+  const n = [...s].length;
+  if (n === 0) return { ok: false, status: 400, error: 'Напиши комментарий', code: 'empty' };
+  if (n > COMMENT_MAX) return { ok: false, status: 400, error: `Не длиннее ${COMMENT_MAX} символов`, code: 'too_long' };
+  const links = s.match(/https?:\/\//gi);
+  if (links && links.length > 3) return { ok: false, status: 400, error: 'Слишком много ссылок', code: 'links' };
+  return { ok: true, text: s };
+}
+
+function commentView(r: any, userId: number | null): PublicComment {
+  const mine = userId != null && Number(r.user_id) === userId;
+  return {
+    id: Number(r.id),
+    author: { name: displayName(String(r.author_name || '')) },
+    text: String(r.body || ''),
+    createdAt: new Date(Number(r.created_at)).toISOString(),
+    mine,
+    canDelete: mine || (userId != null && isTelegramOwner(userId)),
+  };
+}
+
+function listComments(artId: number, userId: number | null, pageRaw: string | null): GalleryReply {
+  if (!visibleArt(artId)) return { status: 404, body: { error: 'Арт не найден' } };
+  let page = 1;
+  if (pageRaw != null && pageRaw !== '') {
+    if (!/^[1-9]\d*$/.test(pageRaw) || Number(pageRaw) > 100000) return { status: 400, body: { error: 'Некорректная страница' } };
+    page = Number(pageRaw);
+  }
+  const total = Number((db.prepare('SELECT COUNT(*) c FROM gallery_comments WHERE art_id = ?').get(artId) as any).c);
+  const pages = total === 0 ? 0 : Math.ceil(total / COMMENT_PAGE);
+  const rows = db.prepare(
+    `SELECT id, user_id, author_name, body, created_at FROM gallery_comments WHERE art_id = ? ORDER BY id DESC LIMIT ? OFFSET ?`
+  ).all(artId, COMMENT_PAGE, (page - 1) * COMMENT_PAGE) as any[];
+  return {
+    status: 200,
+    body: {
+      comments: rows.map(r => commentView(r, userId)),
+      page,
+      pageSize: COMMENT_PAGE,
+      pages,
+      total,
+      hasMore: page < pages,
+    },
+  };
+}
+
+function addComment(artId: number, user: { id: number; name: string }, raw: unknown): GalleryReply {
+  if (!visibleArt(artId)) return { status: 404, body: { error: 'Арт не найден' } };
+  const text = normalizeCommentText(raw);
+  if (!text.ok) return { status: text.status, body: { error: text.error, code: text.code } };
+  const now = nowFn();
+  const dup = db.prepare(
+    'SELECT 1 FROM gallery_comments WHERE art_id = ? AND user_id = ? AND body = ? AND created_at > ?'
+  ).get(artId, user.id, text.text, now - COMMENT_DUP_MS);
+  if (dup) return { status: 429, body: { error: 'Такой комментарий уже есть', code: 'duplicate' }, headers: { 'retry-after': '30' } };
+  const have = Number((db.prepare('SELECT COUNT(*) c FROM gallery_comments WHERE art_id = ? AND user_id = ?').get(artId, user.id) as any).c);
+  if (have >= COMMENT_PER_ART) return { status: 429, body: { error: 'Слишком много комментариев к этому арту', code: 'cap' }, headers: { 'retry-after': '3600' } };
+  const rl = socialAllowed('comment', user.id, now);
+  if (!rl.ok) return tooFast(rl.retryAfter);
+  const name = displayName(user.name);
+  const id = Number(db.prepare(
+    'INSERT INTO gallery_comments (art_id, user_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).run(artId, user.id, name, text.text, now).lastInsertRowid);
+  const total = Number((db.prepare('SELECT COUNT(*) c FROM gallery_comments WHERE art_id = ?').get(artId) as any).c);
+  return { status: 200, body: { comment: commentView({ id, user_id: user.id, author_name: name, body: text.text, created_at: now }, user.id), total } };
+}
+
+function deleteComment(artId: number, commentId: number, user: { id: number; name: string }): GalleryReply {
+  if (!visibleArt(artId)) return { status: 404, body: { error: 'Арт не найден' } };
+  const row = db.prepare('SELECT id, user_id FROM gallery_comments WHERE id = ? AND art_id = ?').get(commentId, artId) as any;
+  if (!row) return { status: 404, body: { error: 'Комментарий не найден' } };
+  if (Number(row.user_id) !== user.id && !isTelegramOwner(user.id)) return { status: 403, body: { error: 'forbidden' } };
+  db.prepare('DELETE FROM gallery_comments WHERE id = ? AND art_id = ?').run(commentId, artId);
+  const total = Number((db.prepare('SELECT COUNT(*) c FROM gallery_comments WHERE art_id = ?').get(artId) as any).c);
+  return { status: 200, body: { ok: true, total } };
+}
+
+function toggleReaction(artId: number, user: { id: number; name: string }, emoji: unknown): GalleryReply {
+  if (typeof emoji !== 'string' || !(REACTION_EMOJIS as readonly string[]).includes(emoji)) {
+    return { status: 400, body: { error: 'Неизвестная реакция', code: 'bad_emoji' } };
+  }
+  if (!visibleArt(artId)) return { status: 404, body: { error: 'Арт не найден' } };
+  const now = nowFn();
+  const rl = socialAllowed('react', user.id, now);
+  if (!rl.ok) return tooFast(rl.retryAfter);
+  const existing = db.prepare('SELECT 1 FROM gallery_reactions WHERE art_id = ? AND user_id = ? AND emoji = ?').get(artId, user.id, emoji);
+  if (existing) {
+    db.prepare('DELETE FROM gallery_reactions WHERE art_id = ? AND user_id = ? AND emoji = ?').run(artId, user.id, emoji);
+  } else {
+    const inserted = db.prepare(
+      'INSERT OR IGNORE INTO gallery_reactions (art_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)'
+    ).run(artId, user.id, emoji, now).changes;
+    if (inserted) {
+      try {
+        awardXp(`tg:${user.id}`, 'art_reaction', {
+          eventKey: `gallery-react:${artId}:${user.id}:${emoji}`,
+          name: user.name,
+          now,
+        });
+      } catch (e: any) { console.error('[gallery] reaction xp', e?.message); }
+    }
+  }
+  return { status: 200, body: { reactions: reactionsOf(artId, user.id) } };
+}
+
+function handleSocial(method: string, artId: number, kind: string, commentId: number | null, auth: GalleryAuth, pageRaw: string | null): GalleryReply {
+  if (kind === 'reactions') {
+    if (commentId != null) return { status: 404, body: { error: 'not found' } };
+    if (method === 'GET') {
+      if (!visibleArt(artId)) return { status: 404, body: { error: 'Арт не найден' } };
+      return { status: 200, body: { reactions: reactionsOf(artId, userOf(auth)?.id ?? null) } };
+    }
+    if (method === 'POST') {
+      const user = userOf(auth);
+      if (!user) return { status: 401, body: { error: 'Только из Telegram Mini App' } };
+      const emoji = auth.body && typeof auth.body === 'object' ? (auth.body as any).emoji : undefined;
+      return toggleReaction(artId, user, emoji);
+    }
+    return { status: 405, body: { error: 'method not allowed' } };
+  }
+  if (kind === 'comments') {
+    if (method === 'GET' && commentId == null) return listComments(artId, userOf(auth)?.id ?? null, pageRaw);
+    if (method === 'POST' && commentId == null) {
+      const user = userOf(auth);
+      if (!user) return { status: 401, body: { error: 'Только из Telegram Mini App' } };
+      const raw = auth.body && typeof auth.body === 'object' ? ((auth.body as any).text ?? (auth.body as any).body) : undefined;
+      return addComment(artId, user, raw);
+    }
+    if (method === 'DELETE' && commentId != null) {
+      const user = userOf(auth);
+      if (!user) return { status: 401, body: { error: 'Только из Telegram Mini App' } };
+      return deleteComment(artId, commentId, user);
+    }
+    return { status: 405, body: { error: 'method not allowed' } };
+  }
+  return { status: 404, body: { error: 'not found' } };
+}
+
 function userOf(auth: GalleryAuth): TgUser {
   if (!auth.initData) return null;
   return verifyInitData(auth.initData);
@@ -652,15 +901,30 @@ export async function handleGallery(method: string, url: URL, auth: GalleryAuth 
     if (!pick) return { status: 404, body: { error: 'В галерее пока нет артов' } };
     const row = getArtRow(pick.artId, userOf(auth)?.id ?? null);
     if (!row) return { status: 404, body: { error: 'В галерее пока нет артов' } };
-    return { status: 200, body: { date: pick.date, art: toPublic(row) } };
+    const viewer = userOf(auth)?.id ?? null;
+    return { status: 200, body: { date: pick.date, art: finishArts([row], viewer)[0] } };
+  }
+
+  if (p === '/api/gallery/week-top') {
+    if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
+    const view = weekTopView(nowFn());
+    const userId = userOf(auth)?.id ?? null;
+    const arts: (ReturnType<typeof toPublic> & { place: number; weekLikes: number })[] = [];
+    for (const item of view.arts) {
+      const row = getArtRow(item.id, userId);
+      if (!row) continue;
+      arts.push({ ...toPublic(row), place: item.place, weekLikes: item.likes });
+    }
+    return { status: 200, body: { week: view.week, from: view.from, to: view.to, tz: view.tz, posted: view.posted, arts } };
   }
 
   const one = /^\/api\/gallery\/(\d+)$/.exec(p);
   if (one) {
     const id = Number(one[1]);
     if (m === 'GET') {
-      const row = getArtRow(id, userOf(auth)?.id ?? null);
-      return row ? { status: 200, body: toPublic(row) } : { status: 404, body: { error: 'Арт не найден' } };
+      const viewer = userOf(auth)?.id ?? null;
+      const row = getArtRow(id, viewer);
+      return row ? { status: 200, body: finishArts([row], viewer)[0] } : { status: 404, body: { error: 'Арт не найден' } };
     }
     if (m === 'DELETE') {
       const admin = !!auth.admin;
@@ -669,6 +933,11 @@ export async function handleGallery(method: string, url: URL, auth: GalleryAuth 
       return hideArt(id);
     }
     return { status: 405, body: { error: 'method not allowed' } };
+  }
+
+  const thread = /^\/api\/gallery\/(\d+)\/(reactions|comments)(?:\/(\d+))?$/.exec(p);
+  if (thread) {
+    return handleSocial(m, Number(thread[1]), thread[2], thread[3] != null ? Number(thread[3]) : null, auth, url.searchParams.get('page'));
   }
 
   const sub = /^\/api\/gallery\/(\d+)\/(like|share)$/.exec(p);

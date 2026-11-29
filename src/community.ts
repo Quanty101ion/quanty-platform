@@ -614,6 +614,16 @@ export function mergeLinkedVoteKeys(dcKey: string, tgKey: string): number {
       else add(db.prepare('UPDATE contest_votes SET user_key = ? WHERE contest_id = ? AND role = ? AND user_key = ?').run(tgKey, r.contest_id, r.role, dcKey).changes);
     }
   }
+  if (tableExists('gallery_likes') && (db.prepare(`PRAGMA table_info(gallery_likes)`).all() as { name: string }[]).some(c => c.name === 'user_key')) {
+    const tgId = Number(tgKey.slice(3));
+    for (const r of db.prepare('SELECT art_id, user_id FROM gallery_likes WHERE user_key = ?').all(dcKey) as { art_id: number; user_id: number }[]) {
+      const sameRow = Number(r.user_id) === tgId;
+      const tgHas = db.prepare('SELECT 1 FROM gallery_likes WHERE art_id = ? AND user_id = ?').get(r.art_id, tgId);
+      if (tgHas && !sameRow) add(db.prepare('DELETE FROM gallery_likes WHERE art_id = ? AND user_key = ?').run(r.art_id, dcKey).changes);
+      else if (!sameRow) add(db.prepare('UPDATE gallery_likes SET user_key = ?, user_id = ? WHERE art_id = ? AND user_key = ?').run(tgKey, tgId, r.art_id, dcKey).changes);
+      else add(db.prepare('UPDATE gallery_likes SET user_key = ? WHERE art_id = ? AND user_id = ?').run(tgKey, r.art_id, tgId).changes);
+    }
+  }
   return n;
 }
 

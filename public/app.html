@@ -119,6 +119,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
 
   <section class="tab" id="tab-gallery" aria-label="Галерея" data-i18n-aria="gallery.title">
     <div id="gAotd"></div>
+    <div id="gWeek"></div>
     <div class="card gpanel">
       <div class="gseg" id="gSeg" role="tablist" aria-label="Сортировка" data-i18n-aria="gallery.sortAria">
         <button type="button" data-sort="new" class="on" role="tab" aria-selected="true" data-i18n="gallery.new">Новые</button>
@@ -159,6 +160,25 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
     <button type="button" class="gicon" id="gClose" aria-label="Закрыть" data-i18n-aria="gallery.close"><i data-px="cross"></i></button>
     <div class="gtitle"><b id="gTitle"></b><small id="gSub"></small></div>
     <span class="gpill" id="gPos"></span>
+  </div>
+  <div class="gsocial" id="gSocial">
+    <div class="greacts" id="gReacts" role="group" aria-label="Реакции" data-i18n-aria="gallery.reactions"></div>
+    <button type="button" class="gcomments-btn" id="gCommentsBtn" aria-expanded="false" aria-controls="gComments">
+      <span data-i18n="gallery.comments">Комментарии</span>
+      <span class="gcount" id="gCommentCount"></span>
+    </button>
+  </div>
+  <div class="gcomments" id="gComments" hidden>
+    <div class="gcomments-bar">
+      <b data-i18n="gallery.comments">Комментарии</b>
+      <button type="button" class="gicon" id="gCommentsClose" aria-label="Закрыть" data-i18n-aria="gallery.close"><i data-px="cross"></i></button>
+    </div>
+    <div class="gcomments-list" id="gCommentList"></div>
+    <button type="button" class="ghost small" id="gCommentsMore" hidden data-i18n="gallery.commentsMore">Ещё</button>
+    <form class="gcomment-form" id="gCommentForm">
+      <textarea id="gCommentText" maxlength="500" rows="2" aria-label="Комментарий" data-i18n-aria="gallery.commentPh" data-i18n-placeholder="gallery.commentPh" placeholder="Комментарий"></textarea>
+      <button type="submit" data-i18n="gallery.commentSend">Отправить</button>
+    </form>
   </div>
   <div class="gbar bot">
     <button type="button" class="glike" id="gLike" aria-pressed="false" aria-label="Нравится" data-i18n-aria="gallery.like"><span class="gheart" id="gHeart"></span><span class="gcount" id="gCount">0</span></button>

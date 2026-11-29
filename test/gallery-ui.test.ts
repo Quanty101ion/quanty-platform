@@ -332,3 +332,62 @@ test('gallery strings come from i18n.js: every key used exists in RU and EN, no 
   assert.doesNotMatch(ui, /[А-Яа-яЁё]/);
   assert.match(html, /data-tab="gallery"><i data-px="gallery"><\/i><span data-i18n="nav.gallery">/);
 });
+
+test('comments and reactions stay text: escape, allow-list, mock toggle and delete', () => {
+  const nasty = '<img src=x onerror=alert(1)>';
+  assert.equal(G.escapeHtml(nasty), '&lt;img src=x onerror=alert(1)&gt;');
+  const comment = G.normalizeComment({ id: 3, author: { name: '<b>x</b>' }, text: nasty + '\u0001', mine: false, canDelete: false });
+  assert.equal(comment.text, nasty);
+  assert.equal(comment.author, '<b>x</b>');
+  assert.equal(comment.canDelete, false);
+  const reactions = G.normalizeReactions([{ emoji: nasty, count: 4, mine: true }, { emoji: '🔥', count: 2, mine: true }]);
+  assert.deepEqual(reactions.map((r: any) => r.emoji), G.REACTIONS);
+  assert.equal(reactions.find((r: any) => r.emoji === '🔥').count, 2);
+  assert.equal(reactions.find((r: any) => r.emoji === '🔥').mine, true);
+  assert.equal(reactions.filter((r: any) => r.emoji === nasty).length, 0);
+
+  const api = G.createGalleryApi({ now: FIXED });
+  const headers = { 'X-Telegram-Init-Data': 'fan' };
+  assert.equal(api.handle('POST', '/api/gallery/1/reactions', { headers: {} }).status, 401);
+  const on = api.handle('POST', '/api/gallery/1/reactions', { headers, body: JSON.stringify({ emoji: '🔥' }) });
+  assert.equal(on.body.reactions.find((r: any) => r.emoji === '🔥').count, 1);
+  assert.equal(on.body.reactions.find((r: any) => r.emoji === '🔥').mine, true);
+  const off = api.handle('POST', '/api/gallery/1/reactions', { headers, body: JSON.stringify({ emoji: '🔥' }) });
+  assert.equal(off.body.reactions.find((r: any) => r.emoji === '🔥').count, 0);
+  const posted = api.handle('POST', '/api/gallery/1/comments', { headers, body: JSON.stringify({ text: nasty }) });
+  assert.equal(posted.body.comment.text, nasty);
+  const listed = api.handle('GET', '/api/gallery/1/comments?page=1', { headers });
+  assert.equal(listed.body.comments[0].text, nasty);
+  assert.equal(listed.body.comments[0].canDelete, true);
+  assert.equal(api.handle('DELETE', '/api/gallery/1/comments/' + posted.body.comment.id, { headers: { 'X-Telegram-Init-Data': 'other' } }).status, 403);
+  assert.equal(api.handle('DELETE', '/api/gallery/1/comments/' + posted.body.comment.id, { headers }).status, 200);
+  const html = read('app.html');
+  assert.match(html, /id="gReacts"/);
+  assert.match(html, /id="gCommentText"/);
+  assert.match(read('style.css'), /safe-area-inset-bottom/);
+  assert.match(read('style.css'), /@media \(max-width:420px\)/);
+});
+
+test('week top: mock ranking, weekLikes, imageless cards dropped, RU and EN labels', () => {
+  const api = G.createGalleryApi({ now: FIXED });
+  const res = api.handle('GET', '/api/gallery/week-top');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.tz, 'Asia/Yekaterinburg');
+  assert.equal(res.body.posted, false);
+  assert.ok(res.body.arts.length >= 1 && res.body.arts.length <= 5);
+  assert.equal(res.body.arts[0].place, 1);
+  assert.ok(res.body.arts.every((a: any) => a.hasImage !== false && a.weekLikes >= 0));
+  const likes = res.body.arts.map((a: any) => a.weekLikes);
+  assert.deepEqual(likes, likes.slice().sort((a: number, b: number) => b - a));
+  const view = G.normalizeWeekTop(res.body);
+  assert.equal(view.week, res.body.week);
+  assert.equal(view.arts[0].weekLikes, res.body.arts[0].weekLikes);
+  assert.equal(view.arts[0].place, 1);
+  assert.equal(G.normalizeWeekTop({ arts: [{ id: 1, title: 'x', hasImage: false, image: '/a', thumb: '/b', weekLikes: 4, place: 1 }] }).arts.length, 0);
+  const i18n = read('i18n.js');
+  assert.match(i18n, /'gallery.weekTop': 'Топ недели'/);
+  assert.match(i18n, /'gallery.weekTop': 'Top of the week'/);
+  assert.match(i18n, /'gallery.weekLikes': '\{n\} за неделю'/);
+  assert.match(i18n, /'gallery.weekLikes': '\{n\} this week'/);
+  assert.match(read('app.html'), /id="gWeek"/);
+});

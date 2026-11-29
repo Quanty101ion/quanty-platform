@@ -48,10 +48,10 @@ async function api(path: string, initData?: string, method = 'GET', body?: unkno
 }
 const stored = (id: number) => (db.prepare('SELECT theme FROM profiles WHERE user_key = ?').get('tg:' + id) as { theme: string | null } | undefined)?.theme ?? null;
 
-test('migration v6 adds profiles.theme and leaves earlier versions', () => {
-  const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[]).map(r => r.version);
-  assert.deepStrictEqual(versions, [1, 2, 3, 4, 5, 6]);
-  assert.strictEqual((db.prepare('SELECT name FROM schema_migrations WHERE version = 6').get() as { name: string }).name, 'profile_theme');
+test('migration v22 adds profiles.theme without taking v6', () => {
+  const row = db.prepare('SELECT name FROM schema_migrations WHERE version = 22').get() as { name: string } | undefined;
+  assert.strictEqual(row?.name, 'profile_theme');
+  assert.notStrictEqual((db.prepare('SELECT name FROM schema_migrations WHERE version = 6').get() as { name: string }).name, 'profile_theme');
   assert.ok((db.prepare('PRAGMA table_info(profiles)').all() as { name: string }[]).some(col => col.name === 'theme'));
 });
 

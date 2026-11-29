@@ -18,6 +18,7 @@ import { logError } from './net.ts';
 import { BOT_USERNAME } from './brand.ts';
 import { noteChannelPost, noteReactionCount } from './artmeta.ts';
 import { onShutdown } from './shutdown.ts';
+import { ownerWeekTop } from './weektop.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS channel_posts (
@@ -306,9 +307,13 @@ async function onMyChatMember(u: any): Promise<boolean> {
 
 async function onOwnerCommand(m: any): Promise<boolean> {
   const cmd = String(m.text || '').trim().split(/\s+/)[0].split('@')[0].toLowerCase();
-  if (!['/channel', '/postvote', '/pin', '/linkchannel'].includes(cmd)) return false;
+  if (!['/channel', '/postvote', '/pin', '/linkchannel', '/weektop'].includes(cmd)) return false;
   const chat_id = m.chat.id;
   const say = (text: string) => api('sendMessage', { chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  if (cmd === '/weektop') {
+    await say(await ownerWeekTop(String(m.text || '')));
+    return true;
+  }
   if (cmd === '/linkchannel') {
     const arg = String(m.text).trim().split(/\s+/)[1] || '';
     if (!arg) { await say('Использование: <code>/linkchannel @username</code> (или числовой id). Для приватного канала — просто перешли мне любой пост из него.'); return true; }

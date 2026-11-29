@@ -158,9 +158,65 @@ const migrations: { version: number; name: string; up: () => void }[] = [
     },
   },
   {
-    // Mini App theme. NULL means the user has not chosen yet (client keeps localStorage).
-    // Values written by the API: auto | dark | light | quanty.
+    // One row per published week. user_key lets a linked Discord like collapse into the Telegram person.
     version: 6,
+    name: 'gallery_week_tops',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS gallery_week_tops (
+          week_key TEXT PRIMARY KEY,
+          period_start INTEGER NOT NULL,
+          period_end INTEGER NOT NULL,
+          n INTEGER NOT NULL,
+          arts_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL,
+          tg_message_id INTEGER,
+          tg_url TEXT NOT NULL DEFAULT '',
+          x_status TEXT NOT NULL DEFAULT '',
+          error TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL,
+          posted_at INTEGER
+        );
+      `);
+      if (!tableExists('gallery_likes')) return;
+      addColumn('gallery_likes', 'user_key', `TEXT NOT NULL DEFAULT ''`);
+      db.exec(`UPDATE gallery_likes SET user_key = 'tg:' || user_id WHERE user_key = ''`);
+      db.exec(`CREATE INDEX IF NOT EXISTS gallery_likes_created ON gallery_likes (created_at)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS gallery_likes_user_key ON gallery_likes (user_key)`);
+    },
+  },
+  {
+    // Version 20, not 7: it landed beside v6. Keep this number so the rows do not collide.
+    version: 20,
+    name: 'gallery_reactions_and_comments',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS gallery_reactions (
+          art_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          emoji TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (art_id, user_id, emoji)
+        );
+        CREATE TABLE IF NOT EXISTS gallery_comments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          art_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          author_name TEXT NOT NULL DEFAULT '',
+          body TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS gallery_reactions_art ON gallery_reactions (art_id, emoji);
+        CREATE INDEX IF NOT EXISTS gallery_comments_art ON gallery_comments (art_id, id DESC);
+        CREATE INDEX IF NOT EXISTS gallery_comments_user_art ON gallery_comments (art_id, user_id, created_at);
+      `);
+    },
+  },
+  {
+    // Mini App theme. v22: v6 is gallery_week_tops (already applied in production) and v21 is art_orders.
+    // NULL means the user has not chosen yet (client keeps localStorage).
+    // Values written by the API: auto | dark | light | quanty.
+    version: 22,
     name: 'profile_theme',
     up() {
       if (!tableExists('profiles')) return;

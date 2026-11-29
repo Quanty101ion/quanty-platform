@@ -22,6 +22,7 @@ import { publishStats, setArtXUrl } from './artmeta.ts';
 import * as backups from './backup.ts';
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
+import { startWeekTopScheduler } from './weektop.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 
@@ -260,7 +261,19 @@ export const server = createServer(async (req, res) => {
     }
 
     // initData is verified inside gallery, and only on routes that need the user (not on image/thumb).
-    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req), client: clientIp(req.headers, req.socket.remoteAddress) });
+    let galleryBody: unknown;
+    if ((m === 'POST' || m === 'PUT') && /^\/api\/gallery\/\d+\/(reactions|comments)$/.test(p)) {
+      try {
+        galleryBody = await readBody(req, 8 * 1024);
+      } catch (e: any) {
+        const status = e?.statusCode === 413 ? 413 : 400;
+        return json(res, status, { error: status === 413 ? 'Слишком большой запрос' : 'Некорректный JSON' });
+      }
+      if (galleryBody == null || typeof galleryBody !== 'object' || Array.isArray(galleryBody)) {
+        return json(res, 400, { error: 'Некорректный JSON' });
+      }
+    }
+    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req), client: clientIp(req.headers, req.socket.remoteAddress), body: galleryBody });
     if (gal) {
       if (gal.file) { res.writeHead(gal.status, { ...gal.file.headers, ...gal.headers }); res.end(gal.file.bytes); return; }
       return json(res, gal.status, gal.body, gal.headers);
@@ -717,6 +730,7 @@ export function start() {
     if (!process.env.PUBLISH_KEY) console.warn('[http] PUBLISH_KEY not set: POST /api/publish-art accepts only ADMIN_TOKEN');
     startArtScheduler();
     startArtOfDayScheduler();
+    startWeekTopScheduler();
     setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {
       logError('tg', e);
       reportError('telegram', `setup: ${errText(e)}`).catch(() => {});
