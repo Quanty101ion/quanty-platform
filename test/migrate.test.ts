@@ -55,7 +55,9 @@ test('migrations are recorded once and a second run does not change data', () =>
   const byVersion = new Map(rows.map(r => [r.version, r.name]));
   assert.strictEqual(byVersion.get(6), 'gallery_week_tops');
   assert.strictEqual(byVersion.get(20), 'gallery_reactions_and_comments');
+  assert.strictEqual(byVersion.get(21), 'art_orders');
   assert.strictEqual(byVersion.get(22), 'profile_theme');
+  assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'art_orders'`).get());
   assert.ok((db.prepare('PRAGMA table_info(profiles)').all() as { name: string }[]).some(c => c.name === 'theme'));
   assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'achievements'`).get());
   assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'gallery_likes_user'`).get());

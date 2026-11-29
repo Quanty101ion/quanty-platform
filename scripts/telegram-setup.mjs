@@ -23,6 +23,8 @@ const ownerCommands = [
   ...publicCommands,
   { command: 'status', description: 'Статус ноутбука' },
   { command: 'tasks', description: 'Список задач' },
+  { command: 'orders', description: 'Заказы арта' },
+  { command: 'weektop', description: 'Топ артов недели: предпросмотр, /weektop now — опубликовать' },
   { command: 'stats', description: 'Статистика голосов за неделю' },
   { command: 'channel', description: 'Канал: статус подключения' },
   { command: 'postvote', description: 'Опубликовать голосование в канале' },

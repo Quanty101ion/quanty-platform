@@ -19,7 +19,7 @@
 | `TELEGRAM_BOT_TOKEN` | необязательно: токен бота. С ним — полный режим (HMAC initData, прямые вызовы API, авто-setWebhook при старте) |
 | `TELEGRAM_BOT_ID` | id бота (публичная часть токена до `:`). Без токена бот работает в режиме webhook-reply: отвечает телом ответа на webhook, initData проверяется по Ed25519-подписи Telegram |
 | `TELEGRAM_WEBHOOK_SECRET` | `secret_token` webhook, проверяется по заголовку `X-Telegram-Bot-Api-Secret-Token` |
-| `OWNER_TELEGRAM_ID` | Telegram id владельца (Quanty). `/status`, `/tasks`, `/weektop` и управление голосованием только для него |
+| `OWNER_TELEGRAM_ID` | Telegram id владельца (Quanty). `/status`, `/tasks`, `/orders`, `/weektop` и управление голосованием только для него |
 | `OWNER_DISCORD_ID` | необязательно: Discord id владельца; без него /status и /tasks в Discord никому не отвечают |
 | `ADMIN_TOKEN` | секрет для управления в дашборде (кнопка «Админ») и `/api/admin/*`. Также подходит для `POST /api/publish-art` |
 | `PUBLISH_KEY` | необязательно: отдельный секрет только для `POST /api/publish-art` и `POST /api/publish-art/:id/x-url`. К остальной админке доступа не даёт |
@@ -36,6 +36,9 @@
 | `GALLERY_WEEK_TOP_N` | сколько артов в топе, по умолчанию `5` (от 1 до 10) |
 | `GALLERY_WEEK_TOP` | пусто — планировщик включён. `0` выключает только расписание, `/weektop now` остаётся |
 | `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET` | необязательно, все четыре: после поста в Telegram отправить ту же подборку в X. Нет любого — шаг пропускается, в логе `X post skipped`. Значения не пишутся в лог |
+| `ART_ORDER_MAX_OPEN` | необязательно, по умолчанию `3`: сколько заказов арта в статусе «новый» или «принят» может быть у одного пользователя |
+| `ART_ORDER_RATE_MAX` | необязательно, по умолчанию `3`: сколько новых заказов за окно `ART_ORDER_RATE_WINDOW_MS` |
+| `ART_ORDER_RATE_WINDOW_MS` | необязательно, по умолчанию `3600000` (час) |
 | `VOTE_MIN_ACCOUNT_AGE_HOURS` | необязательно, по умолчанию `0` (проверка выключена). Сколько часов аккаунту, чтобы голосовать в опросах, за идеи и в конкурсах. Discord — по snowflake, Telegram — с первого визита |
 | `POLL_MEMBERS_ONLY` | необязательно, по умолчанию `1`: у `sendPoll` в канал ставится `members_only`, если Bot API его принимает |
 | `BACKUP_ENABLED` | ежедневный снимок SQLite. По умолчанию включён; `0` выключает только расписание, ручной запуск остаётся |
@@ -63,6 +66,8 @@
 - `GET /api/poll` — варианты и голоса (с заголовком `X-Telegram-Init-Data` ещё и `myVote`)
 - `POST /api/vote` `{optionId}` — только из Mini App, initData проверяется по HMAC-SHA256; один голос на пользователя (повторный голос меняет выбор)
 - `GET /api/me` — `{ owner, user }` по initData
+- `GET /api/orders` — свои заказы арта (только проверенный initData). `POST /api/orders` `{ kind, description, refUrl? }` — создать заказ без оплаты. `kind`: `portrait`, `full`, `scene`, `chibi`, `sticker`, `other`. Описание до 1000 символов, без HTML. Референс — необязательная http(s)-ссылка, не на частный адрес. Не больше `ART_ORDER_MAX_OPEN` открытых (новый или принятый) и не чаще `ART_ORDER_RATE_MAX` за окно. Владельцу уходит сообщение с кнопками «Принять / Отклонить / Готово»; при смене статуса пользователь получает сообщение в Telegram
+- `GET /api/admin/orders`, `POST /api/admin/orders/:id/accept|reject|done` — список и смена статуса (владелец по initData или `ADMIN_TOKEN`). В боте то же список: `/orders`
 - `GET /api/status`, `GET /api/tasks` — только владелец (проверенный initData) или `Authorization: Bearer ADMIN_TOKEN`; иначе 403
 - Админ (`Authorization: Bearer <ADMIN_TOKEN>` или initData владельца): `POST /api/admin/options`, `DELETE /api/admin/options/:id`, `POST /api/admin/votes/reset`, `POST /api/admin/tasks`, `PATCH /api/admin/tasks/:id` `{status: todo|doing|done}`, `DELETE /api/admin/tasks/:id`
 - `GET /api/admin/metrics` — аптайм, размер БД, ошибки публикаций, режим Telegram, состояние Discord, последний бэкап

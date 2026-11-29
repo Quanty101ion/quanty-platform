@@ -79,6 +79,31 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
     <div class="card"><div class="switch"><div><h2><i data-px="bell"></i> <span data-i18n="sub.title">Уведомления</span></h2><p class="lead" style="margin:4px 0 0" data-i18n="sub.lead">О новых артах и голосованиях</p></div><div class="tg" id="subTg" role="switch" aria-checked="false" tabindex="0"></div></div></div>
   </section>
 
+  <section class="tab" id="tab-order" aria-label="Заказать арт" data-i18n-aria="order.title">
+    <div class="card idea">
+      <h2><i data-px="spark"></i> <span data-i18n="order.title">Заказать арт</span></h2>
+      <p class="lead" data-i18n="order.lead">Опиши, какой арт нужен. Оплаты нет — владелец решит, брать ли заказ. Не больше трёх открытых заказов.</p>
+      <label class="lead" for="orderKind" data-i18n="order.kind">Тип арта</label>
+      <select id="orderKind">
+        <option value="portrait" data-i18n="order.kind.portrait">Портрет</option>
+        <option value="full" data-i18n="order.kind.full">В полный рост</option>
+        <option value="scene" data-i18n="order.kind.scene">Сцена</option>
+        <option value="chibi" data-i18n="order.kind.chibi">Чиби</option>
+        <option value="sticker" data-i18n="order.kind.sticker">Стикер</option>
+        <option value="other" data-i18n="order.kind.other">Другое</option>
+      </select>
+      <textarea id="orderText" maxlength="1000" placeholder="Что нарисовать, в каком настроении, какие детали важны" data-i18n-placeholder="order.placeholder"></textarea>
+      <div class="cnt"><span id="orderCnt">0</span>/1000</div>
+      <input id="orderRef" type="url" maxlength="500" placeholder="Ссылка на референс (необязательно)" data-i18n-placeholder="order.ref" autocomplete="off">
+      <div class="form"><button id="orderSend" type="button" data-i18n="order.send">Отправить заказ</button></div>
+      <p class="err" id="orderErr"></p>
+    </div>
+    <div class="card">
+      <h2><i data-px="tasks"></i> <span data-i18n="order.mine">Мои заказы</span></h2>
+      <div id="orderList"></div>
+    </div>
+  </section>
+
   <section class="tab" id="tab-profile" aria-label="Профиль" data-i18n-aria="nav.profile">
     <div class="card" id="themeCard">
       <h2><i data-px="spark"></i> <span data-i18n="theme.title">Тема</span></h2>
@@ -141,6 +166,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <div style="margin-top:12px"><button class="danger small" id="resetVotes" data-i18n="admin.reset">Сбросить все голоса</button></div>
     </div>
     <div class="card"><h2><i data-px="idea"></i> <span data-i18n="admin.ideas">Идеи</span> <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
+    <div class="card"><h2><i data-px="spark"></i> <span data-i18n="admin.orders">Заказы арта</span></h2><div id="adminOrders"></div></div>
     <div id="adminCommunity"></div>
     <div class="card"><h2><i data-px="megaphone"></i> <span data-i18n="admin.channel">Канал</span></h2>
       <p class="lead" id="chInfo">Загрузка…</p>
@@ -190,6 +216,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
 <nav class="nav" id="nav"><div class="in">
   <button data-tab="vote" class="active"><i data-px="vote"></i><span data-i18n="nav.vote">Голосование</span></button>
   <button data-tab="gallery"><i data-px="gallery"></i><span data-i18n="nav.gallery">Галерея</span></button>
+  <button data-tab="order"><i data-px="spark"></i><span data-i18n="nav.order">Заказать</span></button>
   <button data-tab="profile"><i data-px="crown"></i><span data-i18n="nav.profile">Профиль</span></button>
   <button data-tab="status" class="owner hidden"><i data-px="laptop"></i><span data-i18n="nav.status">Ноутбук</span></button>
   <button data-tab="tasks" class="owner hidden"><i data-px="tasks"></i><span data-i18n="nav.tasks">Задачи</span></button>
@@ -310,6 +337,7 @@ function show(tab) {
   window.scrollTo({ top: 0, behavior: motionOk ? 'smooth' : 'auto' });
   if (tab === 'gallery' && gallery) gallery.show();
   if (tab === 'profile') loadLikes(true);
+  if (tab === 'order') loadMyOrders();
 }
 try { if (ver('6.1')) tw.BackButton.onClick(() => { hap('sel'); if (gallery && gallery.isOpen()) gallery.close(); else show('vote'); }); } catch {}
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { hap('sel'); show(b.dataset.tab); });
@@ -321,10 +349,19 @@ document.getElementById('resetVotes').onclick = () => confirm(t('admin.resetQ'))
 async function loadIdeas() {
   try { const r = await fetch('/api/admin/ideas', { headers: H }).then(x => x.json()); renderIdeas(document.getElementById('ideas'), r.ideas || []); document.getElementById('subCount').innerHTML = px('bell') + ' ' + (r.subscribers || 0); } catch {}
 }
+async function loadAdminOrders() {
+  try { const r = await fetch('/api/admin/orders', { headers: H }).then(x => x.json()); renderOrders(document.getElementById('adminOrders'), r.orders || [], { manage: true }); } catch {}
+}
 document.getElementById('ideas').addEventListener('click', async e => {
   const b = e.target.closest('[data-idea]'); if (!b) return; hap('sel');
   const r = await fetch('/api/admin/ideas/' + b.dataset.idea + '/' + b.dataset.act, { method: 'POST', headers: H });
   toast(r.ok ? (b.dataset.act === 'accept' ? t('admin.accepted') + ' ✅' : t('admin.rejected')) : '⚠️ ' + t('error')); hap(r.ok ? 'success' : 'error'); load();
+});
+document.getElementById('adminOrders').addEventListener('click', async e => {
+  const b = e.target.closest('[data-order]'); if (!b) return; hap('sel');
+  const r = await fetch('/api/admin/orders/' + b.dataset.order + '/' + b.dataset.act, { method: 'POST', headers: H });
+  const key = b.dataset.act === 'accept' ? 'order.accepted' : b.dataset.act === 'reject' ? 'order.rejected' : 'order.ready';
+  toast(r.ok ? t(key) : '⚠️ ' + t('error')); hap(r.ok ? 'success' : 'error'); load();
 });
 async function loadChannel() {
   try {
@@ -359,7 +396,7 @@ function setOwner(v) {
   document.querySelectorAll('#nav .owner').forEach(b => b.classList.toggle('hidden', !isOwner));
   document.getElementById('nav').classList.remove('hidden');
   document.getElementById('app').classList.remove('nonav');
-  if (!isOwner && cur !== 'vote' && cur !== 'gallery' && cur !== 'profile') show('vote');
+  if (!isOwner && cur !== 'vote' && cur !== 'gallery' && cur !== 'profile' && cur !== 'order') show('vote');
 }
 async function load() {
   try {
@@ -367,7 +404,7 @@ async function load() {
     setOwner(p.isOwner); drawPoll(p);
     if (window.communityReload) communityReload();
     if (!isOwner) return;
-    loadChannel(); loadIdeas();
+    loadChannel(); loadIdeas(); loadAdminOrders();
     if (!window.__sc) window.__sc = mountSchedule(document.getElementById('sched'), () => H); else window.__sc.reload();
     const [s, t] = await Promise.all([fetch('/api/status', { headers: H }).then(r => r.json()), fetch('/api/tasks', { headers: H }).then(r => r.json())]);
     renderStatus(document.getElementById('status'), s);
@@ -405,6 +442,43 @@ function setupButtons() {
   } catch (e) { console.warn('buttons', e); }
 }
 async function loadStats() { try { renderStats(document.getElementById('stats'), await fetch('/api/stats').then(r => r.json())); } catch {} }
+const orderTa = document.getElementById('orderText');
+const orderRef = document.getElementById('orderRef');
+let myOrders = [];
+function paintOrderGuest() {
+  const off = !initData;
+  ['orderKind', 'orderText', 'orderRef', 'orderSend'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = off; });
+  if (off && orderTa) orderTa.placeholder = t('order.placeholderGuest');
+}
+function paintMyOrders() {
+  const el = document.getElementById('orderList');
+  if (!initData) { el.innerHTML = '<p class="lead">' + t('order.need') + '</p>'; return; }
+  renderOrders(el, myOrders);
+}
+async function loadMyOrders() {
+  paintOrderGuest();
+  if (!initData) { myOrders = []; paintMyOrders(); return; }
+  try {
+    const r = await fetch('/api/orders', { headers: H });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || '');
+    myOrders = j.orders || [];
+    document.getElementById('orderErr').textContent = '';
+    paintMyOrders();
+  } catch { document.getElementById('orderErr').textContent = t('error'); }
+}
+orderTa.addEventListener('input', () => document.getElementById('orderCnt').textContent = orderTa.value.length);
+paintOrderGuest();
+document.getElementById('orderSend').onclick = async () => {
+  if (!initData) return toast(t('order.need'));
+  const description = orderTa.value.trim();
+  if (description.length < 5) return toast(t('order.short'));
+  if (/[<>]/.test(description) || /&(?:#\d+|#x[\da-f]+|lt|gt|amp);/i.test(description)) return toast(t('order.noHtml'));
+  const r = await fetch('/api/orders', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ kind: document.getElementById('orderKind').value, description, refUrl: orderRef.value.trim() }) });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) { orderTa.value = ''; orderRef.value = ''; document.getElementById('orderCnt').textContent = '0'; toast(t('order.ok')); hap('success'); loadMyOrders(); }
+  else { toast('⚠️ ' + (j.error || t('error'))); hap('error'); }
+};
 const ideaTa = document.getElementById('ideaText');
 ideaTa.addEventListener('input', () => document.getElementById('ideaCnt').textContent = ideaTa.value.length);
 if (!initData) { ideaTa.disabled = true; ideaTa.placeholder = t('idea.placeholderGuest'); document.getElementById('ideaSend').disabled = true; }
@@ -574,21 +648,25 @@ let firstLoad = true;
 const _load = load;
 load = async function () {
   await _load();
+  const opening = firstLoad;
   if (firstLoad) {
     firstLoad = false;
     const want = window.__wantTab;
     const known = want && document.querySelector('#nav button[data-tab="' + want + '"]');
-    const allowed = known && !known.classList.contains('hidden') && (want === 'gallery' || want === 'vote' || want === 'profile' || isOwner);
+    const allowed = known && !known.classList.contains('hidden') && (want === 'gallery' || want === 'vote' || want === 'profile' || want === 'order' || isOwner);
     if (allowed && want !== cur) show(want);
     hideSplash();
   }
+  if (!opening && cur === 'order') loadMyOrders();
 };
 if (window.QI) QI.onChange(function () {
   paintLangBtn(); paintHello(); paintTopToggle(); QI.apply();
   if (lastPoll) drawPoll(lastPoll);
   loadStats(); loadSub(); loadProfile(); loadTop();
   if (initData && likeArts.length) paintLikes();
-  if (isOwner) { loadChannel(); loadIdeas(); if (window.__sc) window.__sc.reload(); }
+  paintOrderGuest();
+  if (myOrders.length || cur === 'order') paintMyOrders();
+  if (isOwner) { loadChannel(); loadIdeas(); loadAdminOrders(); if (window.__sc) window.__sc.reload(); }
   try { if (tw?.MainButton?.isVisible) tw.MainButton.setText(t('share.btn')); } catch (e) {}
   if (gallery && gallery.relabel) gallery.relabel();
 });

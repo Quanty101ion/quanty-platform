@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as store from './db.ts';
-import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, resolveIdea, tg, warnMissingBotToken, deliverClose } from './telegram.ts';
+import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, notifyOwnerOrder, resolveIdea, resolveOrder, tg, warnMissingBotToken, deliverClose } from './telegram.ts';
 import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addIdea, getIdea, listIdeas } from './features.ts';
 import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
 import { getChannel, publishVotePost, publishPinPost, publishNativePoll, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
@@ -25,6 +25,7 @@ import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normaliz
 import { startWeekTopScheduler } from './weektop.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
+import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
 
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
@@ -416,6 +417,21 @@ export const server = createServer(async (req, res) => {
         return json(res, 200, { subscribed: true });
       }
     }
+    if (p === '/api/orders') {
+      const user = telegramUser(req);
+      if (!user) return json(res, 401, { error: 'Заказ можно оформить только из Telegram Mini App' });
+      if (m === 'GET') return json(res, 200, { orders: listMyOrders(user.id).map(toPublic) });
+      if (m === 'POST') {
+        const body = await readBody(req);
+        const kind = typeof body.kind === 'string' ? body.kind : typeof body.type === 'string' ? body.type : '';
+        const refUrl = body.refUrl ?? body.ref_url ?? body.reference ?? '';
+        const created = createOrder({ userId: user.id, userName: user.name, kind, description: body.description ?? body.text, refUrl });
+        if (!created.ok) return json(res, created.status, { error: created.error });
+        notifyOwnerOrder(created.order).catch(e => logError('order', e));
+        return json(res, 200, { ok: true, order: toPublic(created.order) });
+      }
+      return json(res, 405, { error: 'method not allowed' });
+    }
     if (m === 'POST' && p === '/api/idea') {
       const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Идею можно отправить только из Telegram Mini App' });
@@ -476,6 +492,14 @@ export const server = createServer(async (req, res) => {
       if (m === 'DELETE' && mm) { store.removeOption(Number(mm[1])); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
       if (m === 'POST' && p === '/api/admin/votes/reset') { store.resetVotes(); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
       if (m === 'GET' && p === '/api/admin/ideas') return json(res, 200, { ideas: votes.enrichIdeas(listIdeas()), subscribers: subscriberCount() });
+      if (m === 'GET' && p === '/api/admin/orders') return json(res, 200, { orders: listOrders().map(toAdmin) });
+      let ord = /^\/api\/admin\/orders\/(\d+)\/(accept|reject|done)$/.exec(p);
+      if (m === 'POST' && ord) {
+        const r = resolveOrder(Number(ord[1]), ord[2] as OrderAction);
+        if (!r) return json(res, 404, { error: 'Заказ не найден или уже обработан' });
+        if (r.notify && tgMode === 'full') { const { method, optional, ...body } = r.notify; tg(method, body).catch(() => {}); }
+        return json(res, 200, { ok: true, order: toAdmin(r.order) });
+      }
       let im = /^\/api\/admin\/ideas\/(\d+)\/(accept|reject)$/.exec(p);
       if (m === 'POST' && im) {
         const r = resolveIdea(Number(im[1]), im[2] === 'accept');
