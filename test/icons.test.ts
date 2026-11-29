@@ -9,11 +9,48 @@ const PX = sandbox.PX;
 const read = (f: string) => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u2B50\uFE0F]/u;
 
-test('icon set: 12x12 bitmaps, crisp-edge SVG with three themed colour layers', () => {
-  for (const n of PX.names) { const b = PX.bitmaps[n]; assert.strictEqual(b.length, 12, n); assert.ok(b.every((r: string) => r.length === 12), n); assert.ok(b.some((r: string) => /[123]/.test(r)), n); }
-  const svg = sandbox.px('vote');
-  assert.match(svg, /shape-rendering="crispEdges"/); assert.match(svg, /class="pa"/); assert.match(svg, /class="pb"/); assert.match(svg, /class="pc"/);
+test('icon set: 24x24 vector SVG (no pixel/crisp-edge rendering) with themed colour layers', () => {
+  assert.ok(PX.names.length >= 40);
+  for (const n of PX.names) {
+    const svg = sandbox.px(n);
+    assert.match(svg, /viewBox="0 0 24 24"/, n);
+    assert.doesNotMatch(svg, /crispEdges|pixelated/, n);
+    assert.match(svg, /<(path|circle|rect|line|polyline|polygon|ellipse) /, n);
+  }
+  assert.match(sandbox.px('vote'), /class="pb"/);
+  assert.match(sandbox.px('heart_on'), /class="pf"/);
   assert.strictEqual(sandbox.px('nope'), '');
+});
+
+test('brand icons (X, Discord, Telegram) are solid official vector marks', () => {
+  for (const n of ['x', 'discord', 'telegram']) {
+    const svg = sandbox.px(n);
+    assert.match(svg, /class="px brand"/, n);
+    assert.match(svg, /<path class="pf" d="M[^"]{60,}"/, n);
+  }
+});
+
+test('no low-res raster icons or pixelated downscaling in the UI', () => {
+  const css = read('style.css');
+  assert.ok(!/\.px\{[^}]*(crispEdges|pixelated)/.test(css), '.px must not force pixel rendering');
+  assert.ok(!/\.avatar img\{[^}]*pixelated/.test(css), 'avatar must downscale smoothly');
+  for (const f of ['app.html', 'index.html']) {
+    const html = read(f);
+    assert.ok(!html.includes('quanty-px-64.png'), `${f}: 64px avatar fallback is blurry on DPR 3`);
+    assert.match(html, /rel="apple-touch-icon" href="\/static\/apple-touch-icon.png" sizes="180x180"/, f);
+    assert.match(html, /rel="manifest" href="\/static\/manifest.webmanifest"/, f);
+    assert.match(html, /href="\/static\/icon-192.png" sizes="192x192"/, f);
+  }
+  const png = (f: string) => { const b = readFileSync(new URL(`../public/${f}`, import.meta.url)); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+  assert.deepStrictEqual(png('apple-touch-icon.png'), [180, 180]);
+  assert.deepStrictEqual(png('icon-192.png'), [192, 192]);
+  assert.deepStrictEqual(png('favicon-32.png'), [32, 32]);
+  assert.deepStrictEqual(png('quanty-bot.png'), [512, 512]);
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.ok(manifest.icons.some((i: any) => i.sizes === '512x512'));
+  const ico = readFileSync(new URL('../public/favicon.ico', import.meta.url));
+  assert.strictEqual(ico.readUInt16LE(2), 1, 'favicon.ico is a real ICO');
+  assert.ok(ico.readUInt16LE(4) >= 3, 'favicon.ico carries several sizes');
 });
 
 test('every icon name used by the Mini App exists in the set', () => {
@@ -32,7 +69,7 @@ test('no emoji left in Mini App markup / UI widgets (toasts are sanitised, nativ
   assert.ok(!EMOJI.test(common), 'common.js still has emoji outside toast sanitiser: ' + (common.match(EMOJI) || [''])[0]);
 });
 
-test('dashboard headings use pixel icons too', () => {
+test('dashboard headings use the shared icon set too', () => {
   const html = read('index.html');
   assert.ok(html.includes('/static/icons.js'));
   for (const m of html.matchAll(/data-px="([a-z_]+)"/g)) assert.ok(PX.names.includes(m[1]), m[1]);
