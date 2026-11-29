@@ -69,6 +69,7 @@ export function topIdeas(opts: { limit?: number; days?: number; now?: number } =
       ${votesExpr} AS votes
     FROM ideas i
     WHERE i.status IN ('new', 'accepted') AND i.created_at >= ?
+      AND i.id NOT IN (SELECT idea_id FROM idea_hidden)
     ORDER BY (dc_likes + votes) DESC, i.created_at ASC, i.id ASC
     LIMIT ?`).all(since, limit) as any[];
   return rows.map(r => ({
@@ -99,6 +100,11 @@ export function dueArtOfWeek(now = Date.now(), cfg = artOfWeekConfig()): { weekK
   const row = db.prepare('SELECT status, updated_at FROM dc_art_of_week WHERE week_key = ?').get(weekKey) as any;
   if (row && row.status !== 'failed') return null;
   return { weekKey, start: at - WEEK_MS, end: at };
+}
+/** The latest slot (for the admin preview / manual run), regardless of catch-up window or status. */
+export function artOfWeekSlot(now = Date.now(), cfg = artOfWeekConfig()): { weekKey: string; start: number; end: number } {
+  const at = slotOnOrBefore(now, cfg.weekday, cfg.hour, cfg.minute);
+  return { weekKey: weekKeyFrom(at), start: at - WEEK_MS, end: at };
 }
 /** Claim the week before posting. false = someone else already has it (or it is done). */
 export function claimArtOfWeek(weekKey: string, now = Date.now()): boolean {

@@ -384,7 +384,7 @@ export function enrichIdeas(ideas: any[]) {
 }
 export function listPublicIdeas(viewer: Viewer = {}) {
   const rows = db.prepare(`SELECT id, user_key, user_name, text, status, created_at, closed_at FROM ideas
-    WHERE status IN ('accepted', 'closed') ORDER BY id DESC LIMIT 50`).all() as any[];
+    WHERE status IN ('accepted', 'closed') AND id NOT IN (SELECT idea_id FROM idea_hidden) ORDER BY id DESC LIMIT 50`).all() as any[];
   return rows.map(i => ({
     id: Number(i.id), text: String(i.text), userName: String(i.user_name || ''),
     status: String(i.status), createdAt: Number(i.created_at),

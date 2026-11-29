@@ -6,12 +6,13 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as store from './db.ts';
 import { tgMode, verifyInitData, handleUpdate, setupTelegram, preparePollShare, notifyOwnerIdea, notifyOwnerOrder, resolveIdea, resolveOrder, tg, warnMissingBotToken, deliverClose } from './telegram.ts';
-import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addIdea, getIdea, listIdeas } from './features.ts';
+import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addIdea, getIdea, listIdeas, setIdeaHidden } from './features.ts';
 import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
 import { getChannel, publishVotePost, publishPinPost, publishNativePoll, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
-import { startDiscord } from './discord.ts';
+import { startDiscord, discordAdmin, discordEnabled, discordPrivilegedIntents } from './discord.ts';
+import { previewWeeklyPoll, runWeeklyPoll, startWeeklyPollScheduler } from './weekly-poll.ts';
 import { topIdeas } from './discord-community.ts';
 import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
@@ -499,6 +500,42 @@ export const server = createServer(async (req, res) => {
       if (m === 'DELETE' && mm) { store.removeOption(Number(mm[1])); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
       if (m === 'POST' && p === '/api/admin/votes/reset') { store.resetVotes(); scheduleChannelRefresh(); return json(res, 200, { ok: true }); }
       if (m === 'GET' && p === '/api/admin/ideas') return json(res, 200, { ideas: votes.enrichIdeas(listIdeas()), subscribers: subscriberCount() });
+      // ---- Discord panel: status, art of the week, weekly poll, idea moderation, XP top ----
+      if (m === 'GET' && p === '/api/admin/discord/status') {
+        const mt = metrics() as any;
+        const a = discordAdmin();
+        let live: any = null, error: string | null = null;
+        if (a) { try { live = await a.status(); } catch (e) { error = errText(e); } }
+        return json(res, 200, { enabled: discordEnabled(), state: mt.discord ?? null, privilegedIntents: discordPrivilegedIntents(), connected: !!a, live, error });
+      }
+      if (p === '/api/admin/discord/art-of-week' && (m === 'GET' || m === 'POST')) {
+        const a = discordAdmin();
+        if (!a) return json(res, 503, { error: 'Discord-бот не подключён' });
+        try {
+          if (m === 'GET') return json(res, 200, await a.artPreview());
+          const body = await readBody(req);
+          if (body.confirm !== true) return json(res, 400, { error: 'Нужно подтверждение (confirm: true)' });
+          return json(res, 200, await a.artRun(body.force === true));
+        } catch (e) { return json(res, 502, { error: errText(e) }); }
+      }
+      if (m === 'GET' && p === '/api/admin/discord/weekly-poll') {
+        try { return json(res, 200, await previewWeeklyPoll()); } catch (e) { return json(res, 500, { error: errText(e) }); }
+      }
+      if (m === 'POST' && p === '/api/admin/discord/weekly-poll') {
+        const body = await readBody(req);
+        if (body.confirm !== true) return json(res, 400, { error: 'Нужно подтверждение (confirm: true)' });
+        const r = await runWeeklyPoll({ manual: true, force: body.force === true });
+        return json(res, r.ok ? 200 : r.status === 'skipped' ? 409 : 502, r);
+      }
+      if (m === 'GET' && p === '/api/admin/discord/xp-top') {
+        const n = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 15));
+        return json(res, 200, { week: weeklyTop(n), all: allTimeTop(n) });
+      }
+      let hid = /^\/api\/admin\/ideas\/(\d+)\/(hide|restore)$/.exec(p);
+      if (m === 'POST' && hid) {
+        if (!setIdeaHidden(Number(hid[1]), hid[2] === 'hide')) return json(res, 404, { error: 'Идея не найдена' });
+        return json(res, 200, { ok: true, hidden: hid[2] === 'hide' });
+      }
       if (m === 'GET' && p === '/api/admin/orders') return json(res, 200, { orders: listOrders().map(toAdmin) });
       let ord = /^\/api\/admin\/orders\/(\d+)\/(accept|reject|done)$/.exec(p);
       if (m === 'POST' && ord) {
@@ -762,6 +799,7 @@ export function start() {
     startArtScheduler();
     startArtOfDayScheduler();
     startWeekTopScheduler();
+    startWeeklyPollScheduler();
     setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {
       logError('tg', e);
       reportError('telegram', `setup: ${errText(e)}`).catch(() => {});

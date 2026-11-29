@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS ideas (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ideas_user ON ideas (user_key, created_at);
+-- Admin moderation: a hidden idea is kept but never shown publicly nor offered in the weekly poll.
+CREATE TABLE IF NOT EXISTS idea_hidden (idea_id INTEGER PRIMARY KEY, hidden_at INTEGER NOT NULL);
 `);
 
 // ---------- weekly stats ----------
@@ -117,8 +119,15 @@ export function addIdea(source: 'tg' | 'dc', userKey: string, userName: string, 
   return { ok: true, id };
 }
 export const getIdea = (id: number) => db.prepare('SELECT * FROM ideas WHERE id = ?').get(id) as any;
+/** Hide / restore an idea (admin). Returns false when the idea does not exist. */
+export function setIdeaHidden(id: number, hidden: boolean, now = Date.now()): boolean {
+  if (!getIdea(id)) return false;
+  if (hidden) db.prepare('INSERT OR IGNORE INTO idea_hidden (idea_id, hidden_at) VALUES (?, ?)').run(id, now);
+  else db.prepare('DELETE FROM idea_hidden WHERE idea_id = ?').run(id);
+  return true;
+}
 export function listIdeas(limit = 50) {
-  return db.prepare(`SELECT id, source, user_name, text, status, created_at FROM ideas ORDER BY CASE status WHEN 'new' THEN 0 ELSE 1 END, id DESC LIMIT ?`).all(limit) as any[];
+  return db.prepare(`SELECT id, source, user_name, text, status, created_at, EXISTS(SELECT 1 FROM idea_hidden x WHERE x.idea_id = ideas.id) AS hidden FROM ideas ORDER BY CASE status WHEN 'new' THEN 0 ELSE 1 END, id DESC LIMIT ?`).all(limit) as any[];
 }
 /** Owner decision. Accepting creates a poll option. Returns the idea or null when it was already decided / missing. */
 export function decideIdea(id: number, accept: boolean): { idea: any; optionId: number | null } | null {

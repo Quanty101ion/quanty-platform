@@ -287,6 +287,14 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Admin idea moderation (hide / restore). Also created by features.ts for a fresh database.
+    version: 25,
+    name: 'idea_hidden',
+    up() {
+      db.exec('CREATE TABLE IF NOT EXISTS idea_hidden (idea_id INTEGER PRIMARY KEY, hidden_at INTEGER NOT NULL)');
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

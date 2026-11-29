@@ -1,0 +1,163 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+process.env.DATA_DIR = '/tmp/quanty-test-weekly-poll-' + process.pid;
+process.env.ADMIN_TOKEN = 'adm-wp';
+process.env.PORT = '0';
+process.env.TELEGRAM_BOT_TOKEN = '';
+process.env.TELEGRAM_WEBHOOK_SECRET = '';
+process.env.DISCORD_BOT_TOKEN = 'test-dc';
+process.env.OWNER_TELEGRAM_ID = '42';
+process.env.MONITOR_ALERTS = '0';
+process.env.WEEKLY_POLL = '';
+
+const wp = await import('../src/weekly-poll.ts');
+const f = await import('../src/features.ts');
+const dcc = await import('../src/discord-community.ts');
+const votes = await import('../src/votes.ts');
+const { server } = await import('../src/server.ts');
+if (!server.listening) await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+const port = (server.address() as AddressInfo).port;
+after(() => { server.close(); setTimeout(() => process.exit(0), 50).unref(); });
+
+const call = (method: string, path: string, body?: unknown) => new Promise<{ status: number; json: any }>((resolve, reject) => {
+  const data = body === undefined ? undefined : JSON.stringify(body);
+  const req = http.request({ host: '127.0.0.1', port, path, method, headers: { authorization: 'Bearer adm-wp', ...(data ? { 'content-type': 'application/json' } : {}) } }, res => {
+    let s = ''; res.on('data', c => s += c); res.on('end', () => { try { resolve({ status: res.statusCode || 0, json: JSON.parse(s || '{}') }); } catch { resolve({ status: res.statusCode || 0, json: s }); } });
+  });
+  req.on('error', reject); req.end(data);
+});
+
+test('tally + leaders: TG and Discord add up, ties at third place are kept, zero votes are no leaders', () => {
+  const opts = ['A', 'B', 'C', 'D', 'E'].map(label => ({ label }));
+  const rows = wp.tally(opts, [3, 0, 1, 1, 0], [1, 2, 0, 0, 0]);
+  assert.deepStrictEqual(rows.map(r => [r.label, r.total]), [['A', 4], ['B', 2], ['C', 1], ['D', 1], ['E', 0]]);
+  assert.deepStrictEqual(wp.leaders(rows).map(r => r.label), ['A', 'B', 'C', 'D']);
+  assert.deepStrictEqual(wp.leaders(wp.tally(opts, null, null)), []);
+  assert.match(wp.resultsText(rows, true), /🥇 A — 4 \(TG 3 · Discord 1\)/);
+  assert.match(wp.resultsText(wp.tally([{ label: '<b>x' }], [1], null), true), /&lt;b&gt;x/);
+});
+
+test('planNextOptions: ideas first (max N, unused), then pool themes never used before; deterministic per week', () => {
+  const idea = (id: number, text: string) => ({ id, text, userName: '', source: 'tg', status: 'new', createdAt: 0, discordLikes: 0, votes: 0, score: 0 });
+  const history = wp.BOOTSTRAP.options.map(o => wp.normTheme(o.label));
+  const a = wp.planNextOptions({ ideas: [idea(1, 'Лис в библиотеке'), idea(2, 'Старая идея'), idea(3, 'Кот-пекарь'), idea(4, 'Ещё')], history, usedIdeas: [2], weekKey: '2026-11-30', maxIdeas: 2 });
+  assert.strictEqual(a.options.length, 10);
+  assert.deepStrictEqual(a.options.slice(0, 2).map(o => o.ideaId), [1, 3]);
+  for (const o of a.options) assert.ok(!history.includes(wp.normTheme(o.label)), o.label);
+  assert.strictEqual(new Set(a.options.map(o => wp.normTheme(o.label))).size, 10);
+  const b = wp.planNextOptions({ ideas: [], history, usedIdeas: [], weekKey: '2026-11-30', maxIdeas: 2 });
+  const c = wp.planNextOptions({ ideas: [], history, usedIdeas: [], weekKey: '2026-11-30', maxIdeas: 2 });
+  assert.deepStrictEqual(b, c);
+  for (const o of b.options) assert.ok(o.label.length <= 100 && / \/ /.test(o.label), 'bilingual: ' + o.label);
+  // exhausted pool still yields a full poll
+  const all = [...wp.THEME_POOL, ...history].map(wp.normTheme);
+  assert.strictEqual(wp.planNextOptions({ ideas: [], history: all, usedIdeas: [], weekKey: 'x', maxIdeas: 0 }).options.length, 10);
+});
+
+test('bootstrap picks up the live poll: TG 443, Discord message 1576528112550674433, 10 options; schedule Monday 11:00 Ekb, off by default', () => {
+  const cur = wp.currentPoll();
+  assert.strictEqual(cur.tg?.messageId, 443);
+  assert.strictEqual(cur.dc?.messageId, '1576528112550674433');
+  assert.strictEqual(cur.options.length, 10);
+  const cfg = wp.weeklyPollConfig({});
+  assert.deepStrictEqual([cfg.enabled, cfg.weekday, cfg.hour, cfg.minute], [false, 1, 11, 0]);
+  assert.strictEqual(wp.weeklyPollConfig({ WEEKLY_POLL: '1' }).enabled, true);
+  // Monday 2026-11-30 11:00 Ekb = 06:00 UTC
+  assert.strictEqual(wp.slotFor(Date.UTC(2026, 10, 30, 6, 5), cfg).weekKey, '2026-11-30');
+});
+
+test('scheduled run is skipped while WEEKLY_POLL is off', async () => {
+  const r = await wp.runWeeklyPoll({ now: Date.UTC(2026, 10, 30, 6, 5) });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.ok === false && r.status, 'skipped');
+});
+
+test('full run: stopPoll + reactions → results in both places, new poll sent/pinned/duplicated, owner told; then idempotent', async () => {
+  const calls: string[] = [];
+  const tgCalls: any[] = [];
+  wp._setOps({
+    sleep: async () => {},
+    tg: async (method, body) => {
+      tgCalls.push({ method, body }); calls.push('tg:' + method);
+      if (method === 'stopPoll') return { ok: true, result: { options: wp.BOOTSTRAP.options.map((_, i) => ({ voter_count: i === 2 ? 5 : i === 0 ? 1 : 0 })) } };
+      if (method === 'sendPoll') return { ok: true, result: { message_id: 500 } };
+      return { ok: true, result: { message_id: 499 } };
+    },
+    discord: async (method, path, body: any) => {
+      calls.push(`dc:${method} ${path.replace(/reactions\/[^/]+/, 'reactions/X')}`);
+      if (method === 'GET') return { status: 200, body: { content: 'old', reactions: wp.KEYCAPS.map((k, i) => ({ emoji: { name: k }, count: i === 0 ? 4 : 1, me: true })) } };
+      if (method === 'POST') return { status: 200, body: { id: body.content.includes('Итоги') ? '900' : '901' } };
+      return { status: 204, body: null };
+    },
+  });
+  const now = Date.UTC(2026, 10, 30, 6, 5);
+  const r = await wp.runWeeklyPoll({ now, manual: true });
+  assert.ok(r.ok, JSON.stringify(r));
+  if (!r.ok) return;
+  assert.deepStrictEqual(r.results.slice(0, 2).map(x => [x.label, x.tg, x.dc]), [[wp.BOOTSTRAP.options[2].label, 5, 0], [wp.BOOTSTRAP.options[0].label, 1, 3]]);
+  const stop = tgCalls.find(c => c.method === 'stopPoll');
+  assert.deepStrictEqual(stop.body, { chat_id: '@Quanty_family', message_id: 443 });
+  const poll = tgCalls.find(c => c.method === 'sendPoll');
+  assert.strictEqual(poll.body.allows_multiple_answers, true);
+  assert.strictEqual(poll.body.options.length, 10);
+  assert.ok(tgCalls.some(c => c.method === 'pinChatMessage' && c.body.message_id === 500));
+  assert.ok(tgCalls.some(c => c.method === 'unpinChatMessage' && c.body.message_id === 443));
+  assert.ok(tgCalls.some(c => c.method === 'sendMessage' && c.body.chat_id === 42 && /Лидеры/.test(c.body.text)));
+  assert.strictEqual(calls.filter(c => c.startsWith('dc:PUT') && c.includes('reactions')).length, 10);
+  assert.ok(calls.includes('dc:PATCH /channels/1576527159714127993/messages/1576528112550674433'));
+  const cur = wp.currentPoll();
+  assert.deepStrictEqual([cur.tg?.messageId, cur.dc?.messageId, cur.weekKey], [500, '901', '2026-11-30']);
+  for (const o of cur.options) assert.ok(!wp.BOOTSTRAP.options.some(b => b.label === o.label));
+  const again = await wp.runWeeklyPoll({ now: now + 60_000, manual: true });
+  assert.strictEqual(again.ok === false && again.status, 'skipped');
+});
+
+test('a send that may have gone through marks the week uncertain and is not repeated', async () => {
+  let polls = 0;
+  wp._setOps({
+    sleep: async () => {},
+    tg: async (method) => {
+      if (method === 'stopPoll') return { ok: true, result: { options: [] } };
+      if (method === 'sendPoll') { polls++; return { ok: false, description: 'network error: ETIMEDOUT' }; }
+      return { ok: true, result: { message_id: 1 } };
+    },
+    discord: async (method) => method === 'GET' ? { status: 200, body: { reactions: [] } } : { status: 200, body: { id: '1' } },
+  });
+  const now = Date.UTC(2026, 11, 7, 6, 5);
+  const r = await wp.runWeeklyPoll({ now, manual: true });
+  assert.strictEqual(r.ok === false && r.status, 'uncertain');
+  const again = await wp.runWeeklyPoll({ now: now + 1000, manual: true });
+  assert.strictEqual(again.ok === false && again.status, 'skipped');
+  assert.strictEqual(polls, 1);
+});
+
+test('hidden ideas: not public, not in topIdeas; admin hide/restore + XP top + poll preview endpoints', async () => {
+  const a = f.addIdea('tg', 'tg:7', 'Ann', 'Фея с фонариком в лесу');
+  assert.ok(a.ok);
+  const id = a.ok ? a.id : 0;
+  f.decideIdea(id, true);
+  assert.ok(dcc.topIdeas().some(i => i.id === id));
+  assert.ok(votes.listPublicIdeas().some(i => i.id === id));
+  assert.strictEqual((await call('POST', `/api/admin/ideas/${id}/hide`)).status, 200);
+  assert.ok(!dcc.topIdeas().some(i => i.id === id));
+  assert.ok(!votes.listPublicIdeas().some(i => i.id === id));
+  assert.ok(f.listIdeas().find((i: any) => i.id === id).hidden);
+  assert.strictEqual((await call('POST', `/api/admin/ideas/${id}/restore`)).status, 200);
+  assert.ok(dcc.topIdeas().some(i => i.id === id));
+  assert.strictEqual((await call('POST', '/api/admin/ideas/999999/hide')).status, 404);
+  const xp = await call('GET', '/api/admin/discord/xp-top');
+  assert.ok(Array.isArray(xp.json.week) && Array.isArray(xp.json.all));
+  const st = await call('GET', '/api/admin/discord/status');
+  assert.strictEqual(st.status, 200);
+  assert.strictEqual(st.json.connected, false);
+  assert.strictEqual((await call('GET', '/api/admin/discord/art-of-week')).status, 503);
+  assert.strictEqual((await call('POST', '/api/admin/discord/weekly-poll', {})).status, 400);
+  wp._setOps({ discord: async () => ({ status: 200, body: { reactions: [] } }) });
+  const pv = await call('GET', '/api/admin/discord/weekly-poll');
+  assert.strictEqual(pv.status, 200, JSON.stringify(pv.json));
+  assert.strictEqual(pv.json.next.length, 10);
+  assert.strictEqual(pv.json.enabled, false);
+});

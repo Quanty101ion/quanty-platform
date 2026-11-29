@@ -15,7 +15,7 @@ import {
 } from './discord-server.ts';
 import {
   storeRoleIds, memberRoleId, adultRoleId, levelTiers, recordIdeaPost, ideaForPost, setIdeaPostLikes,
-  dueArtOfWeek, claimArtOfWeek, finishArtOfWeek, galleryScores,
+  dueArtOfWeek, claimArtOfWeek, finishArtOfWeek, galleryScores, artOfWeekSlot, artOfWeekRow,
 } from './discord-community.ts';
 
 const TOO_FAST = 'Слишком часто. Подожди немного. / Too fast, please wait a bit.';
@@ -32,6 +32,7 @@ export function _setDiscordClient(c: { destroy: () => Promise<void> | void } | n
 /** Stop the gateway client and its timers. Safe to call before/while startDiscord() runs. */
 export async function stopDiscord() {
   discordStopped = true;
+  dcAdmin = null;
   if (championTimer) { clearInterval(championTimer); championTimer = null; }
   const c = discordClient;
   discordClient = null;
@@ -41,6 +42,16 @@ export async function stopDiscord() {
 onShutdown(stopDiscord, 'discord');
 
 export const discordEnabled = () => !!process.env.DISCORD_BOT_TOKEN;
+
+/** Admin panel hooks, set once the gateway is ready (null = bot not connected). */
+export type DiscordAdmin = {
+  status: () => Promise<any>;
+  artPreview: () => Promise<any>;
+  artRun: (force: boolean) => Promise<any>;
+};
+let dcAdmin: DiscordAdmin | null = null;
+export const discordAdmin = () => dcAdmin;
+export function _setDiscordAdmin(a: DiscordAdmin | null) { dcAdmin = a; }
 
 /** Gateway close 4014 / "Used disallowed intents": the Developer Portal toggles are off. */
 export const isDisallowedIntents = (e: any) => e?.code === 'DisallowedIntents' || e?.code === 4014 || /disallowed intents|privileged intent/i.test(String(e?.message || e || ''));
@@ -210,18 +221,26 @@ async function connect(d: any, token: string, privileged: boolean) {
   async function artOfWeekTick(now = Date.now()) {
     const due = dueArtOfWeek(now);
     if (!due) return;
+    return artOfWeekFor(due, now);
+  }
+  async function artOfWeekCandidates(due: { start: number; end: number }) {
     const ch = await scanChannels();
-    if (!ch.art || !ch.announce) { console.warn('[discord] art of the week: #арты or #объявления not found'); return; }
-    if (!claimArtOfWeek(due.weekKey, now)) return;
-    let candidates: DcArtCandidate[] = [];
+    if (!ch.art || !ch.announce) throw new Error('#арты или #объявления не найдены');
+    const candidates = await collectArtCandidates(ch.art, due.start, due.end);
+    return { ch, candidates, winner: pickArtOfWeek(candidates, galleryScores(due.start, due.end)) };
+  }
+  async function artOfWeekFor(due: { weekKey: string; start: number; end: number }, now = Date.now()) {
+    const ch = await scanChannels();
+    if (!ch.art || !ch.announce) { console.warn('[discord] art of the week: #арты or #объявления not found'); return { ok: false, error: '#арты или #объявления не найдены' }; }
+    if (!claimArtOfWeek(due.weekKey, now)) return { ok: false, error: 'неделя уже обработана' };
+    let winner;
     try {
-      candidates = await collectArtCandidates(ch.art, due.start, due.end);
+      winner = (await artOfWeekCandidates(due)).winner;
     } catch (e) {
       finishArtOfWeek(due.weekKey, 'failed', { error: errText(e) });
       throw e;
     }
-    const winner = pickArtOfWeek(candidates, galleryScores(due.start, due.end));
-    if (!winner) { finishArtOfWeek(due.weekKey, 'empty'); console.log(`[discord] art of the week ${due.weekKey}: no reactions`); return; }
+    if (!winner) { finishArtOfWeek(due.weekKey, 'empty'); console.log(`[discord] art of the week ${due.weekKey}: no reactions`); return { ok: true, posted: false, reason: 'нет реакций' }; }
     let bytes: Uint8Array | undefined;
     try {
       if (winner.imageUrl) {
@@ -230,18 +249,53 @@ async function connect(d: any, token: string, privileged: boolean) {
       } else if (winner.fileId) bytes = await telegramFile(winner.fileId);
     } catch (e) { logError('discord', e); }
     const target = await client.channels.fetch(ch.announce).catch(() => null);
-    if (!target?.isTextBased?.()) { finishArtOfWeek(due.weekKey, 'failed', { error: 'announce channel unavailable' }); return; }
+    if (!target?.isTextBased?.()) { finishArtOfWeek(due.weekKey, 'failed', { error: 'announce channel unavailable' }); return { ok: false, error: 'канал объявлений недоступен' }; }
     try {
       const g = await guild();
       const sent = await target.send({ ...artOfWeekPayload(winner, due.weekKey, g?.id ?? null, !!bytes), ...(bytes ? { files: [{ attachment: Buffer.from(bytes), name: 'art-of-week.jpg' }] } : {}) });
       finishArtOfWeek(due.weekKey, 'posted', { messageId: String(sent?.id || ''), winner });
       console.log(`[discord] art of the week ${due.weekKey} posted (score ${winner.score})`);
+      return { ok: true, posted: true, messageId: String(sent?.id || ''), winner };
     } catch (e) {
       // The post may already be in the channel (timeout): never retried automatically.
       finishArtOfWeek(due.weekKey, 'uncertain', { error: errText(e), winner });
       throw e;
     }
   }
+  dcAdmin = {
+    async status() {
+      const g = await guild();
+      const roles = g ? await g.roles.fetch().catch(() => null) : null;
+      const me = g ? await g.members.fetchMe().catch(() => null) : null;
+      const ch = await scanChannels(true).catch(() => channels);
+      const plan = roles ? planRoles([...roles.values()].map((r: any) => ({ id: r.id, name: r.name }))) : null;
+      return {
+        user: client.user?.tag ?? null, privilegedIntents: privilegedActive, ping: client.ws?.ping ?? null,
+        guild: g ? { id: g.id, name: g.name, members: g.memberCount ?? null } : null,
+        botPermissions: me?.permissions?.toArray?.() ?? null, botTopRole: me?.roles?.highest ? { name: me.roles.highest.name, position: me.roles.highest.position } : null,
+        roles: ALL_ROLES.map(spec => {
+          const id = plan?.found[spec.key] ?? null;
+          const r = id && roles ? roles.get(id) : null;
+          return { key: spec.key, name: spec.name, id, members: r?.members?.size ?? null, position: r?.position ?? null };
+        }),
+        channels: ch,
+      };
+    },
+    async artPreview() {
+      const slot = artOfWeekSlot();
+      const row = artOfWeekRow(slot.weekKey);
+      const { candidates, winner } = await artOfWeekCandidates(slot);
+      return { week: slot.weekKey, status: row?.status ?? null, candidates: candidates.length, winner };
+    },
+    async artRun(force: boolean) {
+      const slot = artOfWeekSlot();
+      const row = artOfWeekRow(slot.weekKey);
+      if (row && row.status !== 'failed' && !force) return { ok: false, error: `неделя ${slot.weekKey} уже: ${row.status}` };
+      // force: a separate key, so the original row (posted/uncertain) stays as history
+      const key = row && row.status !== 'failed' ? `${slot.weekKey}#${Date.now()}` : slot.weekKey;
+      return artOfWeekFor({ ...slot, weekKey: key });
+    },
+  };
   /** Bot posts with an image in the art channel inside [start, end), with their reaction count (bot's own excluded). */
   async function collectArtCandidates(channelId: string, start: number, end: number): Promise<DcArtCandidate[]> {
     const ch = await client.channels.fetch(channelId);
