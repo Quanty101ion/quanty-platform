@@ -185,6 +185,33 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       db.exec(`CREATE INDEX IF NOT EXISTS gallery_likes_user_key ON gallery_likes (user_key)`);
     },
   },
+  {
+    // Version 20, not 7: it landed beside v6. Keep this number so the rows do not collide.
+    version: 20,
+    name: 'gallery_reactions_and_comments',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS gallery_reactions (
+          art_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          emoji TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (art_id, user_id, emoji)
+        );
+        CREATE TABLE IF NOT EXISTS gallery_comments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          art_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          author_name TEXT NOT NULL DEFAULT '',
+          body TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS gallery_reactions_art ON gallery_reactions (art_id, emoji);
+        CREATE INDEX IF NOT EXISTS gallery_comments_art ON gallery_comments (art_id, id DESC);
+        CREATE INDEX IF NOT EXISTS gallery_comments_user_art ON gallery_comments (art_id, user_id, created_at);
+      `);
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

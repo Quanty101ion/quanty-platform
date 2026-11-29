@@ -27,6 +27,14 @@
   "tags": ["winter"],
   "likes": 3,
   "liked": false,
+  "commentCount": 0,
+  "reactions": [
+    { "emoji": "🔥", "count": 0, "mine": false },
+    { "emoji": "😍", "count": 0, "mine": false },
+    { "emoji": "🤩", "count": 0, "mine": false },
+    { "emoji": "👏", "count": 0, "mine": false },
+    { "emoji": "✨", "count": 0, "mine": false }
+  ],
   "createdAt": "2026-11-28T15:04:00.000Z",
   "postUrl": "https://t.me/c/4428564359/120",
   "xUrl": null,
@@ -37,6 +45,8 @@
 ```
 
 `title` и `caption` — `null`, если пусто. `author.name` по умолчанию `"Quanty"`. `image` и `thumb` — относительные пути этого же сервера. Ссылку `api.telegram.org/file/bot<TOKEN>` клиент не получает.
+
+`reactions` — фиксированный набор `🔥 😍 🤩 👏 ✨`, всегда в этом порядке. `count` — сколько пользователей поставили эту реакцию, `mine` — поставил ли текущий пользователь (без initData всегда `false`). `commentCount` — число комментариев. Текст комментария в JSON остаётся обычной строкой; Mini App выводит его через `textContent`, не через HTML.
 
 ## GET /api/gallery?page=&sort=new|top&tag=
 
@@ -125,6 +135,56 @@ awardXp(authorKey, 'like_received', { eventKey: `like:${artId}:${userId}`, targe
 
 Лайк своего арта в галерее остаётся, XP лайкнувшему не начисляется (`blocked: 'self'`). Снятие лайка XP не отзывает.
 
+## GET и POST /api/gallery/:id/reactions
+
+`GET` публичный. Если передан initData, в `mine` отмечены реакции этого пользователя.
+
+`POST` `{ "emoji": "🔥" }` требует initData. Набор только из пяти эмодзи выше. У пользователя не больше одной реакции каждого типа: повторный POST ту же снимает. Ответ — тот же объект, что у `GET`.
+
+Новая реакция (не снятие) начисляет уже существующую причину XP `art_reaction` с ключом `gallery-react:<artId>:<userId>:<emoji>`. Повтор после снятия XP не удваивает. Снятие XP не отзывает.
+
+Чужой эмодзи — `400` `{ "error", "code": "bad_emoji" }`. Без initData — `401`. Скрытый арт — `404`. Слишком часто — `429` и `Retry-After` (`code: "rate"`). Считается общим `hit()` из `src/ratelimit.ts`: 20 за 10 секунд и 60 за минуту на пользователя. Владелец (`OWNER_TELEGRAM_ID`) не считается, как в общем HTTP-лимитере.
+
+## GET /api/gallery/:id/comments?page=
+
+Страница 20, новые сверху. Публично. С initData у своих комментариев `mine` и `canDelete` равны `true`. У владельца `canDelete: true` на любом комментарии, `mine` — только на своём.
+
+`200`
+
+```json
+{
+  "comments": [
+    {
+      "id": 4,
+      "author": { "name": "Ada" },
+      "text": "красиво",
+      "createdAt": "2026-11-28T15:04:00.000Z",
+      "mine": false,
+      "canDelete": false
+    }
+  ],
+  "page": 1,
+  "pageSize": 20,
+  "pages": 1,
+  "total": 1,
+  "hasMore": false
+}
+```
+
+`id` пользователя в ответ не входит. Некорректная страница — `400`. Скрытый арт — `404`.
+
+## POST /api/gallery/:id/comments
+
+initData обязателен. Тело `{ "text": "..." }` (поле `body` тоже принимается). Текст обрезается по краям, из него убираются невидимые символы, перевод строки схлопывается. Длина 1…500 символов (кодовые точки). Не больше трёх ссылок `http://` / `https://`. Управляющие символы — `400`.
+
+`200` `{ "comment": { ... }, "total": 2 }`.
+
+Антиспам: тот же текст того же пользователя на этом арте в течение 10 минут — `429` `code: "duplicate"`; больше 40 комментариев пользователя на арт — `429` `code: "cap"`; общий `hit()` — 8 за 10 секунд и 20 за минуту, `429` `code: "rate"` и `Retry-After`. Владелец лимитер не тратит, дубликат и потолок 40 остаются.
+
+## DELETE /api/gallery/:id/comments/:commentId
+
+initData обязателен. Автор удаляет свой комментарий. Владелец (`OWNER_TELEGRAM_ID`, initData) удаляет любой. Чужой — `403`. Нет такого комментария у этого арта — `404`. Ответ `{ "ok": true, "total": 1 }`.
+
 ## POST /api/gallery/:id/share
 
 initData обязателен. `savePreparedInlineMessage`: фото по file_id, `user_id` из initData, разрешены личные чаты, чаты с ботами, группы и каналы.
@@ -140,6 +200,8 @@ initData обязателен. `savePreparedInlineMessage`: фото по file_i
 ## Миграция
 
 `src/migrate.ts`, версия 3 `gallery_arts_and_likes` (после v1/v2 публикаций): `CREATE TABLE IF NOT EXISTS` для `gallery_arts` / `gallery_likes`, недостающие колонки через `ADD COLUMN`, индексы. Колонку `published_arts.x_url` не трогает (её добавляет v1). Если у старой `gallery_arts` была своя `x_url`, непустые значения переносятся в пустые `published_arts.x_url`. Строки не удаляются. После `migrate()` `publish.ts` копирует старые `published_arts` в галерею (идемпотентно). На импорте `gallery.ts` DDL не выполняет и планировщик не запускает — он стартует в `start()` сервера.
+
+Реакции и комментарии — версия **20** `gallery_reactions_and_comments` (`gallery_reactions`, `gallery_comments`). Топ недели — версия **6** `gallery_week_tops`. Номера разные, обе миграции применяются.
 
 ## Топ недели
 
