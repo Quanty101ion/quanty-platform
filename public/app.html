@@ -8,6 +8,8 @@
 <script src="/static/icons.js"></script>
 <script src="/static/i18n.js"></script>
 <script src="/static/sound.js"></script>
+<script src="/static/theme.js"></script>
+<script>try{var tw0=window.Telegram&&Telegram.WebApp;QTheme.apply(document,QTheme.read(),{forced:new URLSearchParams(location.search).get('scheme'),colorScheme:tw0&&tw0.colorScheme,themeParams:(tw0&&tw0.themeParams)||{}});}catch(e){}</script>
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
 <div class="splash" id="splash" aria-hidden="true"><div class="core">
@@ -78,6 +80,15 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   </section>
 
   <section class="tab" id="tab-profile" aria-label="Профиль" data-i18n-aria="nav.profile">
+    <div class="card" id="themeCard">
+      <h2><i data-px="spark"></i> <span data-i18n="theme.title">Тема</span></h2>
+      <div class="themes" id="themeSeg" role="radiogroup" aria-label="Тема оформления" data-i18n-aria="theme.aria">
+        <button type="button" data-theme="auto" role="radio" aria-checked="true" data-i18n="theme.auto">Авто</button>
+        <button type="button" data-theme="dark" role="radio" aria-checked="false" data-i18n="theme.dark">Тёмная</button>
+        <button type="button" data-theme="light" role="radio" aria-checked="false" data-i18n="theme.light">Светлая</button>
+        <button type="button" data-theme="quanty" role="radio" aria-checked="false" data-i18n="theme.quanty">Кванти</button>
+      </div>
+    </div>
     <div class="card hero" id="profCard">
       <div class="prof-head">
         <div class="avatar user"><img id="profPhoto" alt="" src="/static/quanty-px-64.png"></div>
@@ -195,15 +206,43 @@ if (window.QI) {
 }
 paintLangBtn(); paintHello();
 const root = document.documentElement;
+let themeTouched = false, themeUploadTried = false, themeSaveSeq = 0;
+function paintTheme() {
+  const cur = window.QTheme ? QTheme.read() : 'auto';
+  document.querySelectorAll('#themeSeg [data-theme]').forEach(b => {
+    const on = b.dataset.theme === cur;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+}
 function applyTheme() {
-  const forced = new URLSearchParams(location.search).get('scheme');
-  const light = forced ? forced === 'light' : tw?.colorScheme === 'light';
-  root.dataset.scheme = light ? 'light' : 'dark';
-  const bg = light ? '#f5efff' : '#0b0716';
-  document.querySelector('meta[name=theme-color]').content = bg;
-  try { tw?.setHeaderColor(bg); tw?.setBackgroundColor(bg); tw?.setBottomBarColor?.(bg); } catch {}
-  const p = tw?.themeParams || {};
-  if (p.destructive_text_color) root.style.setProperty('--bad', p.destructive_text_color);
+  if (!window.QTheme) return;
+  const applied = QTheme.apply(document, QTheme.read(), {
+    forced: new URLSearchParams(location.search).get('scheme'),
+    colorScheme: tw?.colorScheme,
+    themeParams: tw?.themeParams || {},
+  });
+  try { tw?.setHeaderColor(applied.bg); tw?.setBackgroundColor(applied.bg); tw?.setBottomBarColor?.(applied.bg); } catch {}
+  paintTheme();
+}
+function pushTheme(choice) {
+  if (!initData || !window.QTheme) return;
+  const seq = ++themeSaveSeq;
+  fetch('/api/profile/settings', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ theme: choice }) })
+    .then(r => { if (seq === themeSaveSeq && !r.ok) toast(t('theme.fail')); })
+    .catch(() => { if (seq === themeSaveSeq) toast(t('theme.fail')); });
+}
+function adoptServerTheme(p) {
+  if (!window.QTheme || themeTouched || !p) return;
+  const raw = p.theme != null ? p.theme : (p.settings && p.settings.theme);
+  const server = QTheme.normalize(raw);
+  if (!server) {
+    const local = QTheme.read();
+    if (local !== 'auto' && !themeUploadTried) { themeUploadTried = true; pushTheme(local); }
+    return;
+  }
+  if (server !== QTheme.read()) QTheme.write(server);
+  applyTheme();
 }
 const T0 = performance.now();
 (function () {
@@ -247,7 +286,8 @@ function show(tab) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + tab));
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   syncChrome();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const motionOk = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top: 0, behavior: motionOk ? 'smooth' : 'auto' });
   if (tab === 'gallery' && gallery) gallery.show();
   if (tab === 'profile') loadLikes(true);
 }
@@ -409,6 +449,7 @@ async function loadProfile() {
     document.getElementById('achLead').textContent = t('prof.achievements', { got: got.length, total: list.length }) + (p.linkedDiscord ? ' · ' + t('prof.linked') : '');
     document.getElementById('achGrid').innerHTML = list.map(a => `<div class="ach${a.unlocked ? '' : ' off'}"><span>${px(ACH_PX[a.code] || (a.unlocked ? 'spark' : 'square'))}</span><span><b>${esc(achText(a.code, a.title))}</b><small>${esc(achText(a.code, a.desc, '.d'))}</small></span></div>`).join('');
     paintXp(!p.optedOut);
+    adoptServerTheme(p);
     document.getElementById('linkBtn').style.display = p.linkedDiscord ? 'none' : '';
     try { if (window.QSound && QSound.noteLevel(p.level)) hap('success'); } catch (e) {}
   } catch { profEl.textContent = t('prof.fail'); }
@@ -416,6 +457,7 @@ async function loadProfile() {
 let likePage = 0, likeArts = [], likeMore = false, likesLoading = false;
 function paintLikes() {
   const grid = document.getElementById('likeGrid'), btn = document.getElementById('likeMore');
+  grid.setAttribute('aria-busy', 'false');
   if (!initData) { profileGuest(); return; }
   if (!likeArts.length) { grid.innerHTML = '<p class="lead">' + t('prof.likesEmpty') + '</p>'; btn.hidden = true; return; }
   grid.innerHTML = likeArts.map(a => `<button type="button" class="gcell" data-art="${esc(a.id)}"><img src="${esc(a.thumb)}" alt="${esc(a.title || t('prof.likedArt'))}" loading="lazy"></button>`).join('');
@@ -428,6 +470,11 @@ async function loadLikes(reset) {
   const page = reset ? 1 : likePage + 1;
   likesLoading = true;
   document.getElementById('likeErr').textContent = '';
+  const grid = document.getElementById('likeGrid');
+  if (reset && !likeArts.length) {
+    grid.setAttribute('aria-busy', 'true');
+    grid.innerHTML = '<div class="gcell skel"></div><div class="gcell skel"></div><div class="gcell skel"></div><div class="gcell skel"></div>';
+  }
   try {
     const r = await fetch('/api/profile/likes?page=' + page, { headers: H });
     const j = await r.json().catch(() => ({}));
@@ -436,7 +483,10 @@ async function loadLikes(reset) {
     likePage = j.page || page;
     likeMore = !!j.hasMore;
     paintLikes();
-  } catch { document.getElementById('likeErr').textContent = t('prof.likesFail'); }
+  } catch {
+    document.getElementById('likeErr').textContent = t('prof.likesFail');
+    if (!likeArts.length) { grid.innerHTML = ''; grid.setAttribute('aria-busy', 'false'); }
+  }
   finally { likesLoading = false; }
 }
 document.getElementById('likeGrid').addEventListener('click', e => {
@@ -466,6 +516,18 @@ async function toggleXp() {
   if (!r.ok) { paintXp(!want); toast('⚠️ ' + t('error')); hap('error'); } else { toast(want ? t('prof.xpOn') : t('prof.xpOff')); loadTop(); }
 }
 xpTg.onclick = toggleXp; xpTg.onkeydown = e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleXp());
+document.getElementById('themeSeg').addEventListener('click', e => {
+  const b = e.target.closest('[data-theme]');
+  if (!b || !window.QTheme) return;
+  const next = QTheme.normalize(b.dataset.theme);
+  if (!next || next === QTheme.read()) return;
+  themeTouched = true;
+  QTheme.write(next);
+  applyTheme();
+  hap('sel');
+  pushTheme(next);
+});
+paintTheme();
 document.getElementById('linkBtn').onclick = async () => {
   const r = await fetch('/api/link-code', { method: 'POST', headers: H }).then(x => x.json()).catch(() => ({}));
   if (r.code) { document.getElementById('linkOut').innerHTML = t('prof.linkOk', { code: esc(r.code) }); hap('success'); } else toast('⚠️ ' + t('error'));

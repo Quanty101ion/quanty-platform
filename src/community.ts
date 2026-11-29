@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   xp INTEGER NOT NULL DEFAULT 0,
   level INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  theme TEXT
 );
 CREATE TABLE IF NOT EXISTS xp_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,6 +76,15 @@ export const XP_RULES: Record<string, ReasonRule> = {
 /** Hard cap of XP per user per rolling 24h, across all reasons (idea_accepted is exempt). */
 export const DAILY_XP_CAP = 300;
 const CAP_EXEMPT = new Set(['idea_accepted']);
+
+/** Mini App colour theme stored on the profile. `auto` follows Telegram themeParams. */
+export const PROFILE_THEMES = ['auto', 'dark', 'light', 'quanty'] as const;
+export type ProfileTheme = (typeof PROFILE_THEMES)[number];
+export function normalizeProfileTheme(value: unknown): ProfileTheme | null {
+  if (typeof value !== 'string') return null;
+  const v = value.trim();
+  return (PROFILE_THEMES as readonly string[]).includes(v) ? v as ProfileTheme : null;
+}
 
 /** Total XP needed to reach `level`: L2=50, L3=150, L4=300, L5=500, ... (50 * L*(L-1)/2). */
 export const xpForLevel = (level: number) => 25 * level * (level - 1);
@@ -369,6 +379,23 @@ export function setXpOptOut(userId: string, off: boolean, now = Date.now()): boo
   return true;
 }
 
+// ---------- theme ----------
+export function profileTheme(userId: string): ProfileTheme | null {
+  const key = resolveKey(userId);
+  const r = db.prepare('SELECT theme FROM profiles WHERE user_key = ?').get(key) as { theme?: unknown } | undefined;
+  return normalizeProfileTheme(r?.theme);
+}
+/** Save a theme. Returns null for a bad user or a value outside auto|dark|light|quanty, and does not overwrite. */
+export function setProfileTheme(userId: string, theme: unknown, now = Date.now()): ProfileTheme | null {
+  const key = resolveKey(userId);
+  if (!VALID_KEY.test(key)) return null;
+  const next = normalizeProfileTheme(theme);
+  if (!next) return null;
+  ensureProfile(key, '', now);
+  db.prepare('UPDATE profiles SET theme = ?, updated_at = ? WHERE user_key = ?').run(next, now, key);
+  return next;
+}
+
 // ---------- reads ----------
 /** Start of the current local week (Monday 00:00 Asia/Yekaterinburg) in ms. */
 export function weekStart(now = Date.now()): number {
@@ -389,6 +416,7 @@ export function getProfile(userId: string, now = Date.now()) {
   const streak = activityStreak(key, now);
   return {
     userKey: key, name: p?.name ?? '', ...progress, weekXp, streak,
+    theme: profileTheme(key),
     optedOut: isXpOptedOut(key),
     linkedDiscord: key.startsWith('tg:') ? !!discordKeyFor(key) : false,
     achievements: ACHIEVEMENTS.map(a => ({ ...a, unlocked: ach.has(a.code), at: ach.get(a.code) ?? null })),
@@ -485,8 +513,10 @@ export function linkDiscord(dcKey: string, rawCode: string, now = Date.now()): L
     const dc = getProfileRow(dcKey);
     total = xpSum(tgKey);
     mergedXp = total - before; // what really moved over (duplicate events are not counted)
-    db.prepare("UPDATE profiles SET xp = ?, level = ?, name = CASE WHEN name = '' THEN ? ELSE name END, updated_at = ? WHERE user_key = ?")
-      .run(total, levelForXp(total), dc?.name ?? '', now, tgKey);
+    db.prepare(`UPDATE profiles SET xp = ?, level = ?, name = CASE WHEN name = '' THEN ? ELSE name END,
+      theme = COALESCE(theme, (SELECT p2.theme FROM profiles p2 WHERE p2.user_key = ?)),
+      updated_at = ? WHERE user_key = ?`)
+      .run(total, levelForXp(total), dc?.name ?? '', dcKey, now, tgKey);
     db.prepare('DELETE FROM profiles WHERE user_key = ?').run(dcKey);
     mergeLinkedVoteKeys(dcKey, tgKey);
     db.exec('COMMIT');

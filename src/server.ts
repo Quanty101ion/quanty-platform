@@ -22,7 +22,7 @@ import { publishStats, setArtXUrl } from './artmeta.ts';
 import * as backups from './backup.ts';
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
-import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
+import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -350,7 +350,7 @@ export const server = createServer(async (req, res) => {
       const strip = ({ userKey, ...r }: any) => r; // never expose user ids publicly
       return json(res, 200, { period, top: (period === 'all' ? allTimeTop(10) : weeklyTop(10)).map(strip) });
     }
-    if (p === '/api/profile' || p === '/api/profile/likes' || p === '/api/link-code' || p === '/api/xp-optout') {
+    if (p === '/api/profile' || p === '/api/profile/likes' || p === '/api/profile/settings' || p === '/api/link-code' || p === '/api/xp-optout') {
       const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Только из Telegram Mini App' });
       const key = `tg:${user.id}`;
@@ -369,8 +369,16 @@ export const server = createServer(async (req, res) => {
           ...prof,
           name: user.name || prof.name,
           photoUrl: user.photoUrl ?? null,
+          settings: { theme: prof.theme },
           rules: Object.fromEntries(Object.entries(XP_RULES).map(([k, r]) => [k, { xp: r.xp, title: r.title }])),
         });
+      }
+      if (p === '/api/profile/settings') {
+        if (m !== 'POST') return json(res, 405, { error: 'method not allowed' });
+        const body = await readBody(req);
+        const saved = setProfileTheme(key, body?.theme);
+        if (!saved) return json(res, 400, { error: 'Некорректная тема' });
+        return json(res, 200, { theme: saved, settings: { theme: saved } });
       }
       if (m === 'POST' && p === '/api/link-code') return json(res, 200, { code: createLinkCode(key), ttlSec: 600 });
       if (m === 'POST' && p === '/api/xp-optout') {

@@ -439,12 +439,17 @@
         if (a.liked) { void likeBtn.offsetWidth; likeBtn.classList.add('pop'); }
       }
     }
-    function patchCell(a) {
+    function patchCell(a, bump) {
       if (!a) return;
       tab.querySelectorAll('.gcell[data-id="' + (root.CSS && CSS.escape ? CSS.escape(a.id) : a.id) + '"]').forEach(function (el) {
         el.classList.toggle('liked', !!a.liked);
         var em = el.querySelector('em');
         if (em) em.innerHTML = icon(a.liked ? 'heart_on' : 'heart') + ' ' + a.likes;
+        if (bump && a.liked) {
+          el.classList.remove('react');
+          void el.offsetWidth;
+          el.classList.add('react');
+        }
       });
     }
     function paintAotd() {
@@ -506,7 +511,7 @@
       items.forEach(function (it) { if (it.id === id) { it.liked = liked; it.likes = likes; } });
       if (aotd && aotd.id === id) { aotd.liked = liked; aotd.likes = likes; paintAotd(); }
       var cur = items.filter(function (it) { return it.id === id; })[0];
-      if (cur) patchCell(cur);
+      if (cur) patchCell(cur, !!bump);
       if (open && items[index] && items[index].id === id) paintLike(items[index], !!bump);
     }
     function reveal() {
