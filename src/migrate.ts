@@ -157,6 +157,34 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       }
     },
   },
+  {
+    // One row per published week. user_key lets a linked Discord like collapse into the Telegram person.
+    version: 6,
+    name: 'gallery_week_tops',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS gallery_week_tops (
+          week_key TEXT PRIMARY KEY,
+          period_start INTEGER NOT NULL,
+          period_end INTEGER NOT NULL,
+          n INTEGER NOT NULL,
+          arts_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL,
+          tg_message_id INTEGER,
+          tg_url TEXT NOT NULL DEFAULT '',
+          x_status TEXT NOT NULL DEFAULT '',
+          error TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL,
+          posted_at INTEGER
+        );
+      `);
+      if (!tableExists('gallery_likes')) return;
+      addColumn('gallery_likes', 'user_key', `TEXT NOT NULL DEFAULT ''`);
+      db.exec(`UPDATE gallery_likes SET user_key = 'tg:' || user_id WHERE user_key = ''`);
+      db.exec(`CREATE INDEX IF NOT EXISTS gallery_likes_created ON gallery_likes (created_at)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS gallery_likes_user_key ON gallery_likes (user_key)`);
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

@@ -332,3 +332,27 @@ test('gallery strings come from i18n.js: every key used exists in RU and EN, no 
   assert.doesNotMatch(ui, /[А-Яа-яЁё]/);
   assert.match(html, /data-tab="gallery"><i data-px="gallery"><\/i><span data-i18n="nav.gallery">/);
 });
+
+test('week top: mock ranking, weekLikes, imageless cards dropped, RU and EN labels', () => {
+  const api = G.createGalleryApi({ now: FIXED });
+  const res = api.handle('GET', '/api/gallery/week-top');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.tz, 'Asia/Yekaterinburg');
+  assert.equal(res.body.posted, false);
+  assert.ok(res.body.arts.length >= 1 && res.body.arts.length <= 5);
+  assert.equal(res.body.arts[0].place, 1);
+  assert.ok(res.body.arts.every((a: any) => a.hasImage !== false && a.weekLikes >= 0));
+  const likes = res.body.arts.map((a: any) => a.weekLikes);
+  assert.deepEqual(likes, likes.slice().sort((a: number, b: number) => b - a));
+  const view = G.normalizeWeekTop(res.body);
+  assert.equal(view.week, res.body.week);
+  assert.equal(view.arts[0].weekLikes, res.body.arts[0].weekLikes);
+  assert.equal(view.arts[0].place, 1);
+  assert.equal(G.normalizeWeekTop({ arts: [{ id: 1, title: 'x', hasImage: false, image: '/a', thumb: '/b', weekLikes: 4, place: 1 }] }).arts.length, 0);
+  const i18n = read('i18n.js');
+  assert.match(i18n, /'gallery.weekTop': 'Топ недели'/);
+  assert.match(i18n, /'gallery.weekTop': 'Top of the week'/);
+  assert.match(i18n, /'gallery.weekLikes': '\{n\} за неделю'/);
+  assert.match(i18n, /'gallery.weekLikes': '\{n\} this week'/);
+  assert.match(read('app.html'), /id="gWeek"/);
+});
