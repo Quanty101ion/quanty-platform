@@ -2,7 +2,9 @@
    auto follows Telegram themeParams (bg colour, then colorScheme). No libraries. */
 (function (root) {
   var KEY = 'quanty-theme';
-  var THEMES = ['auto', 'dark', 'light', 'quanty'];
+  var THEMES = ['auto', 'dark', 'light'];
+  /* Removed themes: a saved value is read back as auto and replaced in storage. */
+  var LEGACY = ['quanty'];
   var memory = null;
 
   function normalize(value) {
@@ -20,8 +22,13 @@
   }
   function read() {
     try {
-      var saved = normalize(root.localStorage && root.localStorage.getItem(KEY));
+      var raw = root.localStorage && root.localStorage.getItem(KEY);
+      var saved = normalize(raw);
       if (saved) return saved;
+      if (typeof raw === 'string' && LEGACY.indexOf(raw.trim()) >= 0) {
+        root.localStorage.setItem(KEY, 'auto');
+        return 'auto';
+      }
     } catch (e) {}
     return memory || 'auto';
   }
@@ -36,7 +43,7 @@
   function schemeOf(choice, opts) {
     opts = opts || {};
     var forced = opts.forced;
-    if (forced === 'light' || forced === 'dark' || forced === 'quanty') return forced;
+    if (forced === 'light' || forced === 'dark') return forced;
     var theme = normalize(choice) || 'auto';
     if (theme !== 'auto') return theme;
     var bg = hex(opts.themeParams && opts.themeParams.bg_color);
@@ -54,7 +61,7 @@
     if (el.style && el.style.removeProperty) {
       for (var i = 0; i < AUTO_VARS.length; i++) el.style.removeProperty(AUTO_VARS[i]);
     }
-    var bg = scheme === 'light' ? '#f5efff' : scheme === 'quanty' ? '#000000' : '#0b0716';
+    var bg = scheme === 'light' ? '#f5efff' : '#0b0716';
     var params = theme === 'auto' && !opts.forced ? (opts.themeParams || null) : null;
     if (params && el.style && el.style.setProperty) {
       var bgHex = hex(params.bg_color);

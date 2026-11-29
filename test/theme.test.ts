@@ -55,15 +55,16 @@ test('migration v22 adds profiles.theme without taking v6', () => {
   assert.ok((db.prepare('PRAGMA table_info(profiles)').all() as { name: string }[]).some(col => col.name === 'theme'));
 });
 
-test('setProfileTheme stores only auto|dark|light|quanty and keeps the previous value otherwise', () => {
+test('setProfileTheme stores only auto|dark|light and keeps the previous value otherwise', () => {
+  assert.deepStrictEqual([...c.PROFILE_THEMES], ['auto', 'dark', 'light']);
   assert.strictEqual(c.profileTheme('tg:7301'), null);
   assert.strictEqual(c.getProfile('tg:7301').theme, null);
-  assert.strictEqual(c.setProfileTheme('tg:7301', 'quanty'), 'quanty');
-  assert.strictEqual(c.profileTheme('tg:7301'), 'quanty');
-  assert.strictEqual(c.getProfile('tg:7301').theme, 'quanty');
+  assert.strictEqual(c.setProfileTheme('tg:7301', 'light'), 'light');
+  assert.strictEqual(c.profileTheme('tg:7301'), 'light');
+  assert.strictEqual(c.getProfile('tg:7301').theme, 'light');
   assert.strictEqual(c.setProfileTheme('tg:7301', ' dark '), 'dark');
   assert.strictEqual(c.profileTheme('tg:7301'), 'dark');
-  for (const bad of ['', 'AUTO', 'pink', 'light-mode', 1, null, undefined, ['light']]) {
+  for (const bad of ['', 'AUTO', 'pink', 'light-mode', 'quanty', ' quanty ', 1, null, undefined, ['light']]) {
     assert.strictEqual(c.setProfileTheme('tg:7301', bad), null);
   }
   assert.strictEqual(c.setProfileTheme('nope', 'light'), null);
@@ -71,13 +72,23 @@ test('setProfileTheme stores only auto|dark|light|quanty and keeps the previous 
   assert.strictEqual(Number((db.prepare('SELECT COUNT(*) c FROM profiles WHERE user_key = ?').get('tg:7301') as { c: number }).c), 1);
 });
 
+test('a stored legacy quanty theme is read back as auto without rewriting the row', () => {
+  c.setProfileTheme('tg:7305', 'dark');
+  db.prepare('UPDATE profiles SET theme = ? WHERE user_key = ?').run('quanty', 'tg:7305');
+  assert.strictEqual(c.profileTheme('tg:7305'), 'auto');
+  assert.strictEqual(c.getProfile('tg:7305').theme, 'auto');
+  assert.strictEqual((db.prepare('SELECT theme FROM profiles WHERE user_key = ?').get('tg:7305') as { theme: string }).theme, 'quanty');
+  assert.strictEqual(c.setProfileTheme('tg:7305', 'light'), 'light');
+  assert.strictEqual(c.profileTheme('tg:7305'), 'light');
+});
+
 test('linking keeps the Telegram theme and fills it from Discord only when unset', () => {
-  c.setProfileTheme('tg:7302', 'quanty');
+  c.setProfileTheme('tg:7302', 'dark');
   c.setProfileTheme('dc:8302', 'light');
   const kept = c.linkDiscord('dc:8302', c.createLinkCode('tg:7302'));
   assert.strictEqual(kept.ok, true);
-  assert.strictEqual(c.getProfile('tg:7302').theme, 'quanty');
-  assert.strictEqual(c.profileTheme('dc:8302'), 'quanty');
+  assert.strictEqual(c.getProfile('tg:7302').theme, 'dark');
+  assert.strictEqual(c.profileTheme('dc:8302'), 'dark');
 
   c.setProfileTheme('dc:8303', 'dark');
   const filled = c.linkDiscord('dc:8303', c.createLinkCode('tg:7303'));
@@ -100,23 +111,23 @@ test('profile settings API requires initData and saves the theme', async () => {
 
   assert.strictEqual((await api('/api/profile/settings', good, 'GET')).status, 405);
   assert.strictEqual((await api('/api/profile/settings', good, 'PUT', { theme: 'light' })).status, 405);
-  for (const bad of [{}, { theme: 'pink' }, { theme: '' }, { theme: 1 }, { theme: null }]) {
+  for (const bad of [{}, { theme: 'pink' }, { theme: '' }, { theme: 1 }, { theme: null }, { theme: 'quanty' }, { theme: ' quanty ' }]) {
     const res = await api('/api/profile/settings', good, 'POST', bad);
     assert.strictEqual(res.status, 400, JSON.stringify(bad));
   }
   assert.strictEqual((await api('/api/profile/settings', good, 'POST', '{')).status, 400);
   assert.strictEqual(stored(7401), null);
 
-  const saved = await api('/api/profile/settings', good, 'POST', { theme: ' quanty ' });
+  const saved = await api('/api/profile/settings', good, 'POST', { theme: ' dark ' });
   assert.strictEqual(saved.status, 200);
-  assert.strictEqual(saved.body.theme, 'quanty');
-  assert.deepStrictEqual(saved.body.settings, { theme: 'quanty' });
-  assert.strictEqual(stored(7401), 'quanty');
+  assert.strictEqual(saved.body.theme, 'dark');
+  assert.deepStrictEqual(saved.body.settings, { theme: 'dark' });
+  assert.strictEqual(stored(7401), 'dark');
 
   const again = await api('/api/profile', good);
   assert.strictEqual(again.status, 200);
-  assert.strictEqual(again.body.theme, 'quanty');
-  assert.deepStrictEqual(again.body.settings, { theme: 'quanty' });
+  assert.strictEqual(again.body.theme, 'dark');
+  assert.deepStrictEqual(again.body.settings, { theme: 'dark' });
   assert.strictEqual(again.body.name, 'Ann');
 
   const other = await api('/api/profile', sign(7403, 'Bea'));
@@ -128,11 +139,21 @@ test('profile settings API requires initData and saves the theme', async () => {
   assert.strictEqual((await api('/api/profile/settings', good, 'POST', { theme: 'nope' })).status, 400);
   assert.strictEqual(stored(7401), 'light');
 
-  for (const theme of ['auto', 'dark', 'light', 'quanty']) {
+  for (const theme of ['auto', 'dark', 'light']) {
     const res = await api('/api/profile/settings', sign(7410, 'Sam'), 'POST', { theme });
     assert.strictEqual(res.status, 200, theme);
     assert.strictEqual(res.body.theme, theme);
   }
+
+  const legacy = sign(7411, 'Lee');
+  assert.strictEqual((await api('/api/profile/settings', legacy, 'POST', { theme: 'dark' })).status, 200);
+  db.prepare('UPDATE profiles SET theme = ? WHERE user_key = ?').run('quanty', 'tg:7411');
+  const read = await api('/api/profile', legacy);
+  assert.strictEqual(read.status, 200);
+  assert.strictEqual(read.body.theme, 'auto');
+  assert.deepStrictEqual(read.body.settings, { theme: 'auto' });
+  assert.strictEqual((await api('/api/profile/settings', legacy, 'POST', { theme: 'quanty' })).status, 400);
+  assert.strictEqual(stored(7411), 'quanty');
 });
 
 function loadTheme(storage: Record<string, string>) {
@@ -164,34 +185,45 @@ function fakeDoc() {
 test('theme choice is saved in localStorage and auto follows themeParams', () => {
   const store: Record<string, string> = {};
   const Q = loadTheme(store);
-  assert.deepStrictEqual(Q.THEMES, ['auto', 'dark', 'light', 'quanty']);
+  assert.deepStrictEqual(Q.THEMES, ['auto', 'dark', 'light']);
   assert.strictEqual(Q.KEY, 'quanty-theme');
   assert.strictEqual(Q.read(), 'auto');
   assert.strictEqual(Q.write('nope'), null);
   assert.strictEqual(Q.read(), 'auto');
   assert.strictEqual(store['quanty-theme'], undefined);
-  assert.strictEqual(Q.write(' quanty '), 'quanty');
-  assert.strictEqual(store['quanty-theme'], 'quanty');
-  assert.strictEqual(Q.read(), 'quanty');
+  assert.strictEqual(Q.write(' quanty '), null);
+  assert.strictEqual(store['quanty-theme'], undefined);
+  assert.strictEqual(Q.normalize('quanty'), null);
+  assert.strictEqual(Q.write(' light '), 'light');
+  assert.strictEqual(store['quanty-theme'], 'light');
+  assert.strictEqual(Q.read(), 'light');
 
+  store['quanty-theme'] = 'quanty';
   const Q2 = loadTheme(store);
-  assert.strictEqual(Q2.read(), 'quanty');
+  assert.strictEqual(Q2.read(), 'auto');
+  assert.strictEqual(store['quanty-theme'], 'auto');
   assert.strictEqual(Q2.schemeOf('auto', { themeParams: { bg_color: '#ffffff' }, colorScheme: 'dark' }), 'light');
   assert.strictEqual(Q2.schemeOf('auto', { themeParams: { bg_color: '#0b0716' }, colorScheme: 'light' }), 'dark');
   assert.strictEqual(Q2.schemeOf('auto', { colorScheme: 'light' }), 'light');
   assert.strictEqual(Q2.schemeOf('auto', {}), 'dark');
-  assert.strictEqual(Q2.schemeOf('quanty', { colorScheme: 'light', themeParams: { bg_color: '#ffffff' } }), 'quanty');
+  assert.strictEqual(Q2.schemeOf('quanty', { colorScheme: 'light', themeParams: { bg_color: '#ffffff' } }), 'light');
+  assert.strictEqual(Q2.schemeOf('auto', { forced: 'quanty', colorScheme: 'dark' }), 'dark');
   assert.strictEqual(Q2.schemeOf('dark', { forced: 'light' }), 'light');
 
   const doc = fakeDoc();
-  const applied = Q2.apply(doc, 'quanty', { themeParams: { bg_color: '#ffffff', destructive_text_color: '#ff0000' } });
-  assert.strictEqual(applied.scheme, 'quanty');
-  assert.strictEqual(applied.bg, '#000000');
-  assert.strictEqual(doc.el.dataset.scheme, 'quanty');
-  assert.strictEqual(doc.el.dataset.theme, 'quanty');
-  assert.strictEqual(doc.meta.content, '#000000');
+  const applied = Q2.apply(doc, 'dark', { themeParams: { bg_color: '#ffffff', destructive_text_color: '#ff0000' } });
+  assert.strictEqual(applied.scheme, 'dark');
+  assert.strictEqual(applied.bg, '#0b0716');
+  assert.strictEqual(doc.el.dataset.scheme, 'dark');
+  assert.strictEqual(doc.el.dataset.theme, 'dark');
+  assert.strictEqual(doc.meta.content, '#0b0716');
   assert.strictEqual(doc.el.style.props['--bg'], undefined);
   assert.strictEqual(doc.el.style.props['--bad'], undefined);
+
+  const legacy = Q2.apply(doc, 'quanty', { colorScheme: 'light' });
+  assert.strictEqual(legacy.theme, 'auto');
+  assert.strictEqual(legacy.scheme, 'light');
+  assert.strictEqual(doc.el.dataset.theme, 'auto');
 
   const auto = Q2.apply(doc, 'auto', { themeParams: { bg_color: '#112233', text_color: '#eeeeee', button_color: '#a855f7', destructive_text_color: 'red; }' } });
   assert.strictEqual(auto.scheme, 'dark');
@@ -215,14 +247,16 @@ test('Mini App wires the switcher, server sync, card motion and reduced motion',
   assert.match(html, /data-theme="auto"/);
   assert.match(html, /data-theme="dark"/);
   assert.match(html, /data-theme="light"/);
-  assert.match(html, /data-theme="quanty"/);
+  assert.doesNotMatch(html, /data-theme="quanty"/);
+  assert.doesNotMatch(html, /theme\.quanty/);
   assert.match(html, /\/static\/theme\.js/);
   assert.match(html, /\/api\/profile\/settings/);
   assert.match(html, /QTheme\.write\(next\)/);
   assert.match(html, /prefers-reduced-motion: reduce/);
   assert.match(html, /gcell skel/);
-  assert.match(css, /data-scheme="quanty"/);
-  assert.match(css, /--bg:#000000/);
+  assert.doesNotMatch(css, /data-scheme="?quanty/);
+  assert.doesNotMatch(css, /--bg:#000000/);
+  assert.doesNotMatch(readFileSync(new URL('../public/i18n.js', import.meta.url), 'utf8'), /theme\.quanty/);
   assert.match(css, /@keyframes tab-in/);
   assert.match(css, /@keyframes card-in/);
   assert.match(css, /@keyframes gpop/);
