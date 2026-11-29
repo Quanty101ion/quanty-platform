@@ -28,8 +28,10 @@ XP — общая модель `community.ts` (сообщения: 2 XP, кул�
 ## После деплоя
 ```
 DISCORD_BOT_TOKEN=… node scripts/discord-setup.ts            # план, ничего не меняет
-DISCORD_BOT_TOKEN=… node scripts/discord-setup.ts --apply    # роли → Member всем текущим → скрыть всё кроме ИНФО → 🔞 18+ → кнопки в #правила
+DISCORD_BOT_TOKEN=… node scripts/discord-setup.ts --apply    # роли → Member всем текущим → скрыть всё кроме ИНФО → 🔞 18+ → кнопки в #📜правила・rules
 node scripts/discord-setup.ts --rollback=discord-setup-backup-<ts>.json --apply   # вернуть права каналов
+DISCORD_BOT_TOKEN=… node scripts/discord-setup.ts --steps=names --apply   # двуязычные имена «эмодзи рус · eng» (бэкап discord-names-backup-<ts>.json)
+node scripts/discord-setup.ts --rollback=discord-names-backup-<ts>.json --apply   # вернуть старые имена
 ```
 Порядок важен: сначала Member всем текущим людям, потом закрытие каналов, иначе они потеряют доступ. Владелец сервера видит всё всегда.
 
@@ -41,3 +43,9 @@ node scripts/discord-setup.ts --rollback=discord-setup-backup-<ts>.json --apply 
 - Первый запуск подхватывает текущий опрос: TG-сообщение 443 в @Quanty_family и Discord-сообщение 1576528112550674433.
 - Шаги сохраняются (`wp.run.<неделя>` в kv); повтор продолжает с места остановки. Если отправка могла уйти (сетевая ошибка), неделя помечается `uncertain` и сама не повторяется.
 - Админка → Discord: предпросмотр и ручной запуск (с подтверждением; повторный — принудительно), «Арт недели» (предпросмотр/запуск), статус бота/ролей/каналов, топ XP. Идеи можно скрыть/вернуть: скрытая не видна публично и не попадает в опрос.
+
+## Двуязычность / Bilingual
+
+- Имена категорий и каналов: «эмодзи рус · eng» (`BILINGUAL_NAMES` в `src/discord-server.ts`). Бот ищет каналы по русской или английской половине имени, старые имена тоже работают.
+- Тексты бота в Discord: русская строка, потом английская; короткие подписи — «рус / eng». Слэш-команды: описание «рус / eng» + `description_localizations` (ru, en-US, en-GB).
+- Общие ошибки (идеи, опросы, связка аккаунтов) остаются русскими в Telegram; в Discord к ним добавляется английская строка (`errorBoth` в `src/i18n.ts`).

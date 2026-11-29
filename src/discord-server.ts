@@ -76,6 +76,13 @@ const CHANNEL_ENV: Record<ChannelKey, string> = {
 };
 /** Channel name without emoji/decoration: "🎨арты" -> "арты". */
 export const normName = (s: string) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, '').replace(/^-+|-+$/g, '');
+/** Separators between the Russian and the English half of a bilingual name: "🎨арты・arts", "📢 ИНФО · INFO", "a / b". */
+const NAME_SEP = /[・·•|/]+/u;
+/** Every way a channel name can match: the whole name and each language half. "🎨арты・arts" -> ["артыarts", "арты", "arts"]. */
+export const nameParts = (s: string) => {
+  const parts = String(s || '').split(NAME_SEP).map(normName).filter(Boolean);
+  return [...new Set([normName(s), ...(parts.length > 1 ? parts : [])])];
+};
 const TEXT_TYPES = new Set([0, 5]);
 /** Server channels by role: env override (DISCORD_*_CHANNEL_ID), otherwise the text channel with the known name. */
 export function resolveChannels(channels: { id: string; name: string; type: number }[], env: Record<string, string | undefined> = process.env): ChannelMap {
@@ -84,7 +91,7 @@ export function resolveChannels(channels: { id: string; name: string; type: numb
     const forced = String(env[CHANNEL_ENV[key]] || '').trim();
     if (/^\d{5,25}$/.test(forced)) { out[key] = forced; continue; }
     for (const name of CHANNEL_NAMES[key]) {
-      const hit = channels.find(c => TEXT_TYPES.has(Number(c.type)) && normName(c.name) === name);
+      const hit = channels.find(c => TEXT_TYPES.has(Number(c.type)) && nameParts(c.name).includes(name));
       if (hit) { out[key] = String(hit.id); break; }
     }
   }
@@ -155,7 +162,7 @@ export function gateAction(customId: string, s: GateState): GateAction | null {
 
 // ---------- welcome ----------
 export function welcomeDm(name: string, rulesChannelId?: string) {
-  const where = rulesChannelId ? `<#${rulesChannelId}>` : '#📜правила';
+  const where = rulesChannelId ? `<#${rulesChannelId}>` : '#📜правила・rules';
   return {
     content: [
       `👋 Привет, ${name}! Добро пожаловать на сервер **Quanty family** 💜`,
@@ -225,9 +232,52 @@ export function planGate(channels: Chan[], guildId: string, memberRoleId: string
 
 export const ADULT_CATEGORY = '🔞 18+';
 export const ADULT_CHANNELS = [
-  { name: '🔞арты-18', topic: 'Арты 18+ (только чтение и реакции) / 18+ arts (read and react only)', readOnly: true },
-  { name: '🔞чат-18', topic: 'Чат 18+ / 18+ chat', readOnly: false },
+  { name: '🔞арты-18・arts-18', key: 'арты-18', topic: 'Арты 18+ (только чтение и реакции) / 18+ arts (read and react only)', readOnly: true },
+  { name: '🔞чат-18・chat-18', key: 'чат-18', topic: 'Чат 18+ / 18+ chat', readOnly: false },
 ];
+/** The existing 18+ channel for a spec, under its old ("🔞арты-18") or bilingual name. */
+export const findAdultChannel = (channels: Chan[], categoryId: string, spec: { key: string }) =>
+  channels.find(c => String(c.parent_id) === String(categoryId) && nameParts(c.name).includes(spec.key));
+
+// ---------- bilingual names ----------
+/**
+ * Category and channel names in the "emoji рус · eng" format. Text channels use "・" and no spaces
+ * (Discord lowercases them anyway). Matching is by the Russian part without emoji, so the plan works on
+ * the old names ("🎨арты") and is a no-op once a channel already has its bilingual name.
+ */
+export const BILINGUAL_NAMES: { type: 'category' | 'text' | 'voice'; ru: string; name: string }[] = [
+  { type: 'category', ru: 'инфо', name: '📢 ИНФО · INFO' },
+  { type: 'category', ru: 'арты', name: '🎨 АРТЫ · ARTS' },
+  { type: 'category', ru: 'общение', name: '💬 ОБЩЕНИЕ · CHAT' },
+  { type: 'category', ru: 'текстовыеканалы', name: '💭 Текстовые каналы · Text channels' },
+  { type: 'category', ru: 'голосовыеканалы', name: '🔊 Голосовые каналы · Voice channels' },
+  { type: 'text', ru: 'объявления', name: '📢объявления・announcements' },
+  { type: 'text', ru: 'правила', name: '📜правила・rules' },
+  { type: 'text', ru: 'арты', name: '🎨арты・arts' },
+  { type: 'text', ru: 'голосования', name: '🗳голосования・polls' },
+  { type: 'text', ru: 'обсуждение-артов', name: '💬обсуждение-артов・art-talk' },
+  { type: 'text', ru: 'идеи-артов', name: '💡идеи-артов・art-ideas' },
+  { type: 'text', ru: 'основной', name: '💬основной・general' },
+  { type: 'text', ru: 'игры', name: '🎮игры・games' },
+  { type: 'text', ru: 'мемы-и-фото', name: '📸мемы-и-фото・memes-and-photos' },
+  { type: 'text', ru: 'арты-18', name: '🔞арты-18・arts-18' },
+  { type: 'text', ru: 'чат-18', name: '🔞чат-18・chat-18' },
+  { type: 'voice', ru: 'основной', name: '🔊 Основной · General' },
+];
+const KIND: Record<number, 'category' | 'text' | 'voice'> = { 0: 'text', 5: 'text', 2: 'voice', 13: 'voice', 4: 'category' };
+export type RenameChange = { id: string; type: number; before: string; after: string };
+/** Which channels to rename to their bilingual name. Unknown channels and already renamed ones are left alone. */
+export function planRenames(channels: Chan[]): RenameChange[] {
+  const out: RenameChange[] = [];
+  for (const c of channels) {
+    const kind = KIND[Number(c.type)];
+    if (!kind) continue;
+    const ru = String(c.name || '').split(NAME_SEP).map(normName).filter(Boolean)[0] || '';
+    const spec = BILINGUAL_NAMES.find(b => b.type === kind && b.ru === ru);
+    if (spec && spec.name !== c.name) out.push({ id: String(c.id), type: Number(c.type), before: c.name, after: spec.name });
+  }
+  return out;
+}
 /** Overwrites for the 18+ category and its channels: hidden from @everyone, open to the 18+ role, the bot keeps access. */
 export function adultOverwrites(guildId: string, adultRoleId: string, botUserId: string, readOnly: boolean): Overwrite[] {
   const read = PERM.VIEW | PERM.HISTORY | PERM.ADD_REACTIONS;

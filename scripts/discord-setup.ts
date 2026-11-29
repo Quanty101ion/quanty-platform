@@ -5,22 +5,24 @@
  *   node scripts/discord-setup.ts                 # dry run: prints the plan, changes nothing
  *   node scripts/discord-setup.ts --apply         # roles, Member for current people, gate, 18+, buttons
  *   node scripts/discord-setup.ts --apply --steps=roles,buttons
+ *   node scripts/discord-setup.ts --apply --steps=names          # bilingual names only
  *   node scripts/discord-setup.ts --rollback=discord-setup-backup-<ts>.json --apply
  *
  * Steps (in this order):
+ *   names    rename categories/channels to "emoji рус · eng" (📢объявления・announcements); ids stay the same
  *   roles    create missing roles (✅ Участник / Member, 🔞 18+, level roles) - never renames or deletes
  *   members  give Member to every current non-bot member, so nobody loses access when the gate closes
  *   gate     everything outside 📢 ИНФО (and outside 🔞 18+) becomes visible to Member only
  *   adult    category 🔞 18+ with NSFW channels, visible to the 18+ role only
- *   buttons  "✅ Принять правила / Accept rules" and "Мне есть 18 / I am 18+" messages in #📜правила
+ *   buttons  "✅ Принять правила / Accept rules" and "Мне есть 18 / I am 18+" messages in #📜правила・rules
  *
  * Before `gate`/`adult` change anything, the current overwrites are saved to discord-setup-backup-<ts>.json;
- * --rollback puts them back. The token is never printed. Env: DISCORD_BOT_TOKEN, DISCORD_GUILD_ID (or --guild=).
+ * before `names`, the current names go to discord-names-backup-<ts>.json. --rollback=<file> puts either back. The token is never printed. Env: DISCORD_BOT_TOKEN, DISCORD_GUILD_ID (or --guild=).
  */
 import { writeFileSync, readFileSync } from 'node:fs';
 import {
   ALL_ROLES, MEMBER_ROLE, ADULT_ROLE, planRoles, roleCreateBody, resolveChannels, planGate, adultOverwrites,
-  ADULT_CATEGORY, ADULT_CHANNELS, rulesGateMessage, ageGateMessage, GATE, type Chan, type Overwrite,
+  ADULT_CATEGORY, ADULT_CHANNELS, findAdultChannel, planRenames, rulesGateMessage, ageGateMessage, GATE, type Chan, type Overwrite,
 } from '../src/discord-server.ts';
 
 const API = 'https://discord.com/api/v10';
@@ -28,7 +30,7 @@ const args = new Map(process.argv.slice(2).map(a => { const [k, ...v] = a.replac
 const APPLY = args.has('apply');
 const TOKEN = process.env.DISCORD_BOT_TOKEN || '';
 const GUILD = args.get('guild') || process.env.DISCORD_GUILD_ID || '1576317082662998076';
-const ALL_STEPS = ['roles', 'members', 'gate', 'adult', 'buttons'];
+const ALL_STEPS = ['names', 'roles', 'members', 'gate', 'adult', 'buttons'];
 const STEPS = new Set((args.get('steps') || ALL_STEPS.join(',')).split(',').map(s => s.trim()).filter(Boolean));
 if (!TOKEN) { console.error('DISCORD_BOT_TOKEN is not set'); process.exit(2); }
 
@@ -52,8 +54,9 @@ const log = (s: string) => console.log(s);
 const act = async (what: string, f: () => Promise<unknown>) => { log(`${APPLY ? '→' : '[dry]'} ${what}`); if (APPLY) await f(); };
 
 async function rollback(file: string) {
-  const saved = JSON.parse(readFileSync(file, 'utf8')) as { channels: { id: string; name: string; permission_overwrites: Overwrite[] }[] };
-  for (const c of saved.channels) await act(`restore overwrites #${c.name} (${c.id})`, () => api('PATCH', `/channels/${c.id}`, { permission_overwrites: c.permission_overwrites }));
+  const saved = JSON.parse(readFileSync(file, 'utf8')) as { channels?: { id: string; name: string; permission_overwrites: Overwrite[] }[]; names?: { id: string; name: string }[] };
+  for (const c of saved.names || []) await act(`rename back (${c.id}) -> "${c.name}"`, () => api('PATCH', `/channels/${c.id}`, { name: c.name }));
+  for (const c of saved.channels || []) await act(`restore overwrites #${c.name} (${c.id})`, () => api('PATCH', `/channels/${c.id}`, { permission_overwrites: c.permission_overwrites }));
   log(APPLY ? 'rollback done' : 'dry run: add --apply to restore');
 }
 
@@ -94,7 +97,22 @@ async function main() {
     if (!count) log('members: everyone already has Member');
   }
 
-  const channels = await api('GET', `/guilds/${GUILD}/channels`) as Chan[];
+  let channels = await api('GET', `/guilds/${GUILD}/channels`) as Chan[];
+
+  // names
+  if (STEPS.has('names')) {
+    const renames = planRenames(channels);
+    if (!renames.length) log('names: all bilingual already');
+    else {
+      if (APPLY) {
+        const file = `discord-names-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+        writeFileSync(file, JSON.stringify({ kind: 'names', guild: GUILD, names: channels.map(c => ({ id: c.id, type: c.type, name: c.name })) }, null, 1));
+        log(`backup of previous names: ${file}`);
+      }
+      for (const r of renames) await act(`rename "${r.before}" -> "${r.after}" (${r.id})`, () => api('PATCH', `/channels/${r.id}`, { name: r.after }));
+      if (APPLY) channels = await api('GET', `/guilds/${GUILD}/channels`) as Chan[];
+    }
+  }
   const backup: { channels: { id: string; name: string; permission_overwrites: Overwrite[] }[] } = { channels: [] };
   const saveBackup = () => {
     if (!APPLY || !backup.channels.length) return;
@@ -126,7 +144,7 @@ async function main() {
       else log(`adult: category exists (${cat.id})`);
       for (const spec of ADULT_CHANNELS) {
         const ow = adultOverwrites(GUILD, adultRole, me.id, spec.readOnly);
-        const existing = cat ? channels.find(c => c.parent_id === cat!.id && c.name === spec.name) : undefined;
+        const existing = cat ? findAdultChannel(channels, cat.id, spec) : undefined;
         if (!existing) await act(`create NSFW channel #${spec.name}`, () => api('POST', `/guilds/${GUILD}/channels`, { name: spec.name, type: 0, nsfw: true, topic: spec.topic, parent_id: cat?.id, permission_overwrites: ow }));
         else if (!existing.nsfw) {
           backup.channels.push({ id: existing.id, name: existing.name, permission_overwrites: existing.permission_overwrites || [] });
@@ -139,13 +157,13 @@ async function main() {
   // buttons
   if (STEPS.has('buttons')) {
     const ch = resolveChannels(channels as any);
-    if (!ch.rules) log('buttons: #правила not found');
+    if (!ch.rules) log('buttons: #📜правила・rules not found');
     else {
       const recent = await api('GET', `/channels/${ch.rules}/messages?limit=50`) as any[];
       const has = (cid: string) => recent.some(m => m.author?.id === me.id && JSON.stringify(m.components || []).includes(`"${cid}"`));
-      if (!has(GATE.rules)) await act('post "✅ Принять правила / Accept rules" in #правила', () => api('POST', `/channels/${ch.rules}/messages`, rulesGateMessage()));
+      if (!has(GATE.rules)) await act('post "✅ Принять правила / Accept rules" in #📜правила・rules', () => api('POST', `/channels/${ch.rules}/messages`, rulesGateMessage()));
       else log('buttons: rules button already posted');
-      if (!has(GATE.age)) await act('post "Мне есть 18 / I am 18+" in #правила', () => api('POST', `/channels/${ch.rules}/messages`, ageGateMessage()));
+      if (!has(GATE.age)) await act('post "Мне есть 18 / I am 18+" in #📜правила・rules', () => api('POST', `/channels/${ch.rules}/messages`, ageGateMessage()));
       else log('buttons: 18+ button already posted');
     }
   }
