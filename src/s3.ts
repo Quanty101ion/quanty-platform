@@ -125,6 +125,24 @@ export function s3Target(cfg: S3Config, objectKey: string) {
 export type S3PutResult = { ok: true } | { ok: false; error: string };
 type S3Raw = { ok: true; status: number; body: string } | { ok: false; error: string };
 
+/**
+ * DNS for the bucket host: refuses any private answer and pins the connection to the checked address.
+ * Node's https agent calls lookup with `{ all: true }` (Happy Eyeballs, autoSelectFamily) and then expects
+ * an array; answering with (address, family) there gives "Invalid IP address: undefined".
+ */
+export function s3Lookup(hostname: string, options: unknown, cb: (err: NodeJS.ErrnoException | null, address: any, family?: number) => void, resolve: typeof lookup = lookup) {
+  const all = !!(options && typeof options === 'object' && (options as { all?: boolean }).all);
+  resolve(hostname, { all: true, verbatim: true }).then(addrs => {
+    const chosen = choosePublicAddress(addrs);
+    if (!chosen || addrs.some(a => isPrivateAddress(a.address))) {
+      cb(Object.assign(new Error('blocked'), { code: 'EBLOCKED' }), all ? [] : '', 0);
+      return;
+    }
+    if (all) cb(null, [{ address: chosen.address, family: chosen.family }]);
+    else cb(null, chosen.address, chosen.family);
+  }).catch(err => cb(err, all ? [] : '', 0));
+}
+
 /** One signed request. Resolves the host and refuses a private address before connecting. Does not follow redirects. */
 function s3Request(cfg: S3Config, method: 'GET' | 'PUT' | 'DELETE', objectKey: string, query: Record<string, string>, body: Uint8Array, timeoutMs: number): Promise<S3Raw> {
   const t = s3Target(cfg, objectKey);
@@ -138,16 +156,7 @@ function s3Request(cfg: S3Config, method: 'GET' | 'PUT' | 'DELETE', objectKey: s
       method,
       timeout: timeoutMs,
       headers: { ...signed.headers, authorization: signed.authorization },
-      lookup: (hostname, _options, cb) => {
-        lookup(hostname, { all: true, verbatim: true }).then(addrs => {
-          const chosen = choosePublicAddress(addrs);
-          if (!chosen || addrs.some(a => isPrivateAddress(a.address))) {
-            cb(Object.assign(new Error('blocked'), { code: 'EBLOCKED' }), '', 0);
-            return;
-          }
-          cb(null, chosen.address, chosen.family);
-        }).catch(err => cb(err, '', 0));
-      },
+      lookup: s3Lookup as any,
     }, res => {
       const code = res.statusCode || 0;
       const chunks: Buffer[] = [];
