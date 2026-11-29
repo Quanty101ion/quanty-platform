@@ -212,6 +212,29 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Art commissions from the Mini App. No payment. Open rows are status new|accepted.
+    // Version 21: next free number after gallery_week_tops (6) and gallery reactions (20).
+    version: 21,
+    name: 'art_orders',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS art_orders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          user_name TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL,
+          description TEXT NOT NULL,
+          ref_url TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'accepted', 'rejected', 'done')),
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS art_orders_user_status ON art_orders (user_id, status);
+        CREATE INDEX IF NOT EXISTS art_orders_status ON art_orders (status, id DESC);
+      `);
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

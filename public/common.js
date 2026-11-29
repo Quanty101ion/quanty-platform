@@ -316,6 +316,32 @@ function renderStats(el, s) {
 }
 
 /* ---------- Ideas (admin list) ---------- */
+function safeHttp(url) {
+  try {
+    const u = new URL(String(url || ''));
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password) return '';
+    return u.href;
+  } catch { return ''; }
+}
+function renderOrders(el, orders, opts) {
+  if (!el) return;
+  if (!orders || !orders.length) { el.innerHTML = '<p class="muted">' + t(opts && opts.manage ? 'admin.noOrders' : 'order.empty') + '</p>'; return; }
+  el.innerHTML = orders.map(o => {
+    const id = Number(o.id);
+    if (!Number.isInteger(id) || id <= 0) return '';
+    const st = t('order.st.' + o.status);
+    const kind = t('order.kind.' + o.kind);
+    const open = o.status === 'new' || o.status === 'accepted';
+    const href = safeHttp(o.refUrl);
+    const ref = href ? '<br><a href="' + esc(href) + '" rel="noopener noreferrer" target="_blank">' + esc(href) + '</a>' : '';
+    const who = opts && opts.manage ? '<br><small class="muted">' + esc(o.userName || '') + (o.userId ? ' · ' + esc(String(o.userId)) : '') + '</small>' : '';
+    const accept = o.status === 'new' ? '<button class="small" type="button" data-order="' + id + '" data-act="accept">' + t('order.accept') + '</button>' : '';
+    const actions = opts && opts.manage && open
+      ? '<div class="order-acts">' + accept + '<button class="danger small" type="button" data-order="' + id + '" data-act="reject">' + t('order.reject') + '</button><button class="ghost small" type="button" data-order="' + id + '" data-act="done">' + t('order.done') + '</button></div>'
+      : '';
+    return '<div class="admin-row"><span><b>#' + id + '</b> ' + esc(kind === 'order.kind.' + o.kind ? o.kind : kind) + ' · ' + esc(st === 'order.st.' + o.status ? o.status : st) + '<br>' + esc(o.description) + ref + who + '</span>' + actions + '</div>';
+  }).join('');
+}
 function renderIdeas(el, ideas) {
   if (!ideas.length) { el.innerHTML = '<p class="muted">' + t('admin.noIdeas') + '</p>'; return; }
   const st = { new: px('spark'), accepted: px('check'), rejected: px('trash'), closed: px('crown') };
