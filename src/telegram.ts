@@ -10,6 +10,7 @@ import { handleChannelUpdate, scheduleChannelRefresh } from './channel.ts';
 import { weekTopPreviewHtml } from './weektop.ts';
 import { profileText, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, isXpOptedOut } from './community.ts';
 import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
+import { orderOwnerHtml, ordersListHtml, orderUserHtml, setOrderStatus, type ArtOrder, type OrderAction } from './orders.ts';
 import { applyTelegramPoll, type CloseEffect } from './votes.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
 import { reportError } from './monitor.ts';
@@ -110,6 +111,7 @@ export const OWNER_COMMANDS = [
   ...PUBLIC_COMMANDS,
   { command: 'status', description: 'Статус ноутбука' },
   { command: 'tasks', description: 'Список задач' },
+  { command: 'orders', description: 'Заказы арта' },
   { command: 'stats', description: 'Статистика голосов за неделю' },
   { command: 'channel', description: 'Канал: статус подключения' },
   { command: 'postvote', description: 'Опубликовать голосование в канале' },
@@ -120,7 +122,7 @@ export const OWNER_COMMANDS = [
   { command: 'weektop', description: 'Топ артов недели: предпросмотр, /weektop now — опубликовать' },
 ];
 const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel, /weektop';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /orders, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel, /weektop';
 
 const IDEA_PROMPT = '💡 Напиши идею арта';
 const ideaOwnerKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ В голосование', callback_data: `idea:${id}:ok`, style: 'success' }, { text: '🗑 Отклонить', callback_data: `idea:${id}:no`, style: 'danger' }]] });
@@ -132,6 +134,35 @@ export function ideaOwnerCall(idea: any): Call | null {
 export async function notifyOwnerIdea(idea: any) {
   const c = ideaOwnerCall(idea);
   if (c && TOKEN) { const { method, ...body } = c; await tg(method, body); }
+}
+const orderKeyboard = (o: ArtOrder) => {
+  if (o.status === 'accepted') return { inline_keyboard: [[{ text: 'Отклонить', callback_data: `order:${o.id}:reject`, style: 'danger' }, { text: 'Готово', callback_data: `order:${o.id}:done` }]] };
+  if (o.status !== 'new') return { inline_keyboard: [] as { text: string; callback_data: string }[] };
+  return { inline_keyboard: [[
+    { text: 'Принять', callback_data: `order:${o.id}:accept`, style: 'success' },
+    { text: 'Отклонить', callback_data: `order:${o.id}:reject`, style: 'danger' },
+    { text: 'Готово', callback_data: `order:${o.id}:done` },
+  ]] };
+};
+/** Message to the owner about a new art order (Mini App). */
+export function orderOwnerCall(order: ArtOrder): Call | null {
+  const owner = ownerTelegramId();
+  return owner ? { method: 'sendMessage', chat_id: owner, text: orderOwnerHtml(order), parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: orderKeyboard(order) } : null;
+}
+export async function notifyOwnerOrder(order: ArtOrder) {
+  const c = orderOwnerCall(order);
+  if (c && TOKEN) { const { method, ...body } = c; await tg(method, body); }
+}
+/** Note for the customer when the owner changes the status. optional: the chat may be unreachable. */
+export function orderUserCall(order: ArtOrder): Call | null {
+  if (!order.user_id) return null;
+  return { method: 'sendMessage', chat_id: order.user_id, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, optional: true, text: orderUserHtml(order) };
+}
+/** Owner decision. Returns null when the order is missing or the action does not apply. */
+export function resolveOrder(id: number, action: OrderAction): { order: ArtOrder; notify: Call | null } | null {
+  const order = setOrderStatus(id, action);
+  if (!order) return null;
+  return { order, notify: orderUserCall(order) };
 }
 /** Owner decision on an idea: creates the poll option when accepted, refreshes channel posts, builds a note for the author. */
 export function resolveIdea(id: number, accept: boolean): { idea: any; optionId: number | null; notify: Call | null } | null {
@@ -184,8 +215,8 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       const caption =
         `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n` +
         (owner
-          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n📱 Всё это есть и в Mini App</blockquote>`
-          : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
+          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n🎨 /orders — заказы арта\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n📱 Всё это есть и в Mini App</blockquote>`
+          : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🎨 Заказать арт — в Mini App\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
         method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty-bot.png`, caption, parse_mode: 'HTML',
@@ -196,6 +227,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     if (cmd === '/vote') return voteReply();
     if (cmd === '/status') return owner ? [typing(), html(statusHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:status' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/tasks') return owner ? [typing(), html(tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:tasks' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
+    if (cmd === '/orders') return owner ? [typing(), html(ordersListHtml())] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/profile' || cmd === '/rank' || cmd === '/me') {
       const who = h([u.message.from?.first_name, u.message.from?.last_name].filter(Boolean).join(' '));
       return [html(`🏆 <b>Твой профиль</b>${who ? `\n${who}` : ''}\n\n${h(profileText(`tg:${fromId}`))}${isXpOptedOut(`tg:${fromId}`) ? '\n\n🚫 XP выключен: /xp on' : ''}`)];
@@ -226,6 +258,18 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     const chat_id = q.message?.chat?.id; const message_id = q.message?.message_id;
     const owner = isTelegramOwner(q.from?.id);
     const edit = (text: string, reply_markup: unknown): Call => ({ method: 'editMessageText', chat_id, message_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup });
+    const om = /^order:(\d+):(accept|reject|done)$/.exec(q.data || '');
+    if (om) {
+      if (!owner) return [{ method: 'answerCallbackQuery', callback_query_id: q.id }];
+      const action = om[2] as OrderAction;
+      const r = resolveOrder(Number(om[1]), action);
+      if (!r) return [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: 'Уже обработано' }];
+      const label = action === 'accept' ? 'Принято' : action === 'reject' ? 'Отклонено' : 'Готово';
+      const calls: Call[] = [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: label }];
+      if (chat_id && message_id) calls.push({ method: 'editMessageText', chat_id, message_id, text: orderOwnerHtml(r.order), parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: orderKeyboard(r.order) });
+      if (r.notify) calls.push(r.notify);
+      return calls;
+    }
     const im = /^idea:(\d+):(ok|no)$/.exec(q.data || '');
     if (im) {
       if (!owner) return [{ method: 'answerCallbackQuery', callback_query_id: q.id }];

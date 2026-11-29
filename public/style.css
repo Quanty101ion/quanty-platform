@@ -221,6 +221,8 @@ button.danger{background:transparent;color:var(--bad);border:1px solid rgba(248,
 .switch .tg.on{background:linear-gradient(90deg,#7c3aed,#c084fc);box-shadow:0 0 14px rgba(168,85,247,.6)}
 .switch .tg.on::after{left:25px}
 .idea textarea{width:100%;min-height:70px;resize:vertical;font:inherit;color:inherit;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px}
+.idea select,.idea input[type=url]{width:100%;margin-top:8px}
+.order-acts{display:flex;flex-wrap:wrap;gap:6px;flex:0 0 auto}
 .idea .cnt{font-size:11px;color:var(--muted);text-align:right}
 
 /* sound toggle */
