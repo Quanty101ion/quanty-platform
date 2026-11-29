@@ -78,7 +78,9 @@ export const DAILY_XP_CAP = 300;
 const CAP_EXEMPT = new Set(['idea_accepted']);
 
 /** Mini App colour theme stored on the profile. `auto` follows Telegram themeParams. */
-export const PROFILE_THEMES = ['auto', 'dark', 'light', 'quanty'] as const;
+export const PROFILE_THEMES = ['auto', 'dark', 'light'] as const;
+/** Themes that were removed. A stored value is read back as `auto`; new saves are rejected. */
+export const LEGACY_PROFILE_THEMES: readonly string[] = ['quanty'];
 export type ProfileTheme = (typeof PROFILE_THEMES)[number];
 export function normalizeProfileTheme(value: unknown): ProfileTheme | null {
   if (typeof value !== 'string') return null;
@@ -383,9 +385,10 @@ export function setXpOptOut(userId: string, off: boolean, now = Date.now()): boo
 export function profileTheme(userId: string): ProfileTheme | null {
   const key = resolveKey(userId);
   const r = db.prepare('SELECT theme FROM profiles WHERE user_key = ?').get(key) as { theme?: unknown } | undefined;
+  if (typeof r?.theme === 'string' && LEGACY_PROFILE_THEMES.includes(r.theme.trim())) return 'auto';
   return normalizeProfileTheme(r?.theme);
 }
-/** Save a theme. Returns null for a bad user or a value outside auto|dark|light|quanty, and does not overwrite. */
+/** Save a theme. Returns null for a bad user or a value outside auto|dark|light, and does not overwrite. */
 export function setProfileTheme(userId: string, theme: unknown, now = Date.now()): ProfileTheme | null {
   const key = resolveKey(userId);
   if (!VALID_KEY.test(key)) return null;
