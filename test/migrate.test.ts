@@ -52,7 +52,8 @@ test('migrations are recorded once and a second run does not change data', () =>
   migrate();
   migrate();
   const versions = (db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all() as any[]).map(r => r.version);
-  assert.deepStrictEqual(versions, [1, 2, 3, 4, 5, 20]);
+  assert.deepStrictEqual(versions, [1, 2, 3, 4, 5, 6, 20]);
+  assert.strictEqual((db.prepare(`SELECT name FROM schema_migrations WHERE version = 6`).get() as any).name, 'gallery_week_tops');
   assert.strictEqual((db.prepare(`SELECT name FROM schema_migrations WHERE version = 20`).get() as any).name, 'gallery_reactions_and_comments');
   assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'achievements'`).get());
   assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'gallery_likes_user'`).get());
@@ -73,4 +74,7 @@ test('gallery migration (v3) creates its tables and backfills the old published 
   assert.strictEqual(g[0].sha, 'abc');
   assert.strictEqual(g[0].url, 'https://t.me/c/1/42');
   assert.strictEqual(g[0].file_id, '');
+  const likeCols = (db.prepare('PRAGMA table_info(gallery_likes)').all() as { name: string }[]).map(c => c.name);
+  assert.ok(likeCols.includes('user_key'));
+  assert.ok(db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'gallery_week_tops'`).get());
 });

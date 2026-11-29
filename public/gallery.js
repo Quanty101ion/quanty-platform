@@ -3,6 +3,7 @@
    GET  /api/gallery?page=&sort=new|top&tag=  -> { arts, page, pageSize, pages, total, hasMore }
    GET  /api/gallery/tags                      -> { tags: [{ tag, count }] }
    GET  /api/gallery/art-of-day                -> { date, tz, art }
+   GET  /api/gallery/week-top                 -> { week, from, to, tz, posted, arts }
    GET  /api/gallery/:id                       -> Art
    POST /api/gallery/:id/like                  -> { liked: true, likes }
    DELETE /api/gallery/:id/like                -> { liked: false, likes }
@@ -186,6 +187,25 @@
     if (!body) return { art: null, date: '', tz: '' };
     return { art: normalizeArt(body.art), date: String(body.date || ''), tz: String(body.tz || '') };
   }
+  function normalizeWeekTop(body) {
+    body = body || {};
+    var list = Array.isArray(body.arts) ? body.arts : [];
+    var arts = list.map(function (raw, i) {
+      var a = normalizeArt(raw);
+      if (!a) return null;
+      a.place = Math.max(1, Number(raw.place) || (i + 1));
+      a.weekLikes = Math.max(0, Number(raw.weekLikes) || 0);
+      return a;
+    }).filter(Boolean);
+    return {
+      week: String(body.week || ''),
+      from: String(body.from || ''),
+      to: String(body.to || ''),
+      tz: String(body.tz || ''),
+      posted: !!body.posted,
+      arts: arts
+    };
+  }
   function normalizeLike(body) {
     return { liked: !!(body && body.liked), likes: Math.max(0, Number(body && body.likes) || 0) };
   }
@@ -233,6 +253,7 @@
       list: function (page, sort, tag) { return request('GET', listPath(page, sort, tag)); },
       tags: function () { return request('GET', '/api/gallery/tags'); },
       artOfDay: function () { return request('GET', '/api/gallery/art-of-day'); },
+      weekTop: function () { return request('GET', '/api/gallery/week-top'); },
       one: function (id) { return request('GET', artPath(id)); },
       like: function (id, on) { return request(on ? 'POST' : 'DELETE', artPath(id, '/like')); },
       share: function (id) { return request('POST', artPath(id, '/share')); },
@@ -352,6 +373,25 @@
         var h = 0;
         for (var i = 0; i < date.length; i++) h = (h * 33 + date.charCodeAt(i)) >>> 0;
         return { status: 200, body: { date: date, tz: 'Asia/Yekaterinburg', art: present(pool[h % pool.length], auth, actor) } };
+      }
+      if (method === 'GET' && path === '/api/gallery/week-top') {
+        var top = arts.filter(function (a) { return a.hasImage !== false; }).slice().sort(function (a, b) { return b.likes - a.likes; }).slice(0, 5);
+        return {
+          status: 200,
+          body: {
+            week: '2026-11-29',
+            from: new Date(now - 7 * 86400000).toISOString(),
+            to: new Date(now).toISOString(),
+            tz: 'Asia/Yekaterinburg',
+            posted: false,
+            arts: top.map(function (a, i) {
+              var card = present(a, auth);
+              card.place = i + 1;
+              card.weekLikes = a.likes;
+              return card;
+            })
+          }
+        };
       }
       if (method === 'GET' && path === '/api/gallery') {
         var sort = u.searchParams.get('sort') === 'top' ? 'top' : 'new';
@@ -490,6 +530,7 @@
     var tags = [];
     var items = [];
     var aotd = null;
+    var weekArts = [];
     var page = 1;
     var hasMore = true;
     var gen = 0;
@@ -616,6 +657,20 @@
         '<small>' + (aotd.author ? esc(aotd.author) + ' ' : '') + icon(aotd.liked ? 'heart_on' : 'heart') + ' ' + aotd.likes +
         (chipHtml(aotd) ? ' ' + chipHtml(aotd) : '') + '</small></span></button>';
     }
+    function paintWeek() {
+      var host = $('gWeek');
+      if (!host) return;
+      if (!weekArts || !weekArts.length) { host.innerHTML = ''; return; }
+      host.innerHTML = '<div class="card gweek"><h3>' + icon('spark') + ' ' + esc(T('gallery.weekTop')) + '</h3>' +
+        weekArts.map(function (a) {
+          return '<button type="button" class="gweek-item" data-id="' + esc(a.id) + '">' +
+            '<b class="gplace">' + a.place + '</b>' +
+            '<img src="' + esc(a.thumb || a.image) + '" alt="" decoding="async">' +
+            '<span><b>' + esc(a.title || T('gallery.art')) + '</b><small>' +
+            icon(a.liked ? 'heart_on' : 'heart') + ' ' + esc(T('gallery.weekLikes', { n: a.weekLikes })) +
+            '</small></span></button>';
+        }).join('') + '</div>';
+    }
     function paintTags() {
       var host = $('gTags');
       if (!host) return;
@@ -665,6 +720,9 @@
     function syncSame(id, liked, likes, bump) {
       items.forEach(function (it) { if (it.id === id) { it.liked = liked; it.likes = likes; } });
       if (aotd && aotd.id === id) { aotd.liked = liked; aotd.likes = likes; paintAotd(); }
+      var weekHit = false;
+      (weekArts || []).forEach(function (it) { if (it.id === id) { it.liked = liked; it.likes = likes; weekHit = true; } });
+      if (weekHit) paintWeek();
       var cur = items.filter(function (it) { return it.id === id; })[0];
       if (cur) patchCell(cur);
       if (open && items[index] && items[index].id === id) paintLike(items[index], !!bump);
@@ -717,23 +775,27 @@
       page = 1;
       clearFail();
       if (grid) { grid.innerHTML = skeletons(); grid.setAttribute('aria-busy', 'true'); }
-      return Promise.all([client.artOfDay(), client.tags(), client.list(1, sort, tag)]).then(function (all) {
+      return Promise.all([client.artOfDay(), client.tags(), client.list(1, sort, tag), client.weekTop()]).then(function (all) {
         if (token !== gen) return;
-        var day = all[0], tagRes = all[1], listRes = all[2];
+        var day = all[0], tagRes = all[1], listRes = all[2], weekRes = all[3];
         if (!listRes.ok) {
           items = [];
+          weekArts = [];
           hasMore = false;
           if (grid) grid.innerHTML = '';
+          paintWeek();
           fail(listRes.status === 0 ? 'gallery.offline' : 'gallery.noReply');
           return;
         }
         aotd = day.ok ? normalizeArtOfDay(day.body).art : null;
+        weekArts = weekRes && weekRes.ok ? normalizeWeekTop(weekRes.body).arts : [];
         tags = tagRes.ok ? normalizeTags(tagRes.body) : [];
         var data = normalizePage(listRes.body);
         items = data.items;
         hasMore = data.hasMore;
         page = 1;
         paintAotd();
+        paintWeek();
         paintTags();
         renderGrid('replace');
         if (open) {
@@ -1122,15 +1184,18 @@
       if (sortBtn) { setSort(sortBtn.dataset.sort); return; }
       var tagBtn = e.target.closest && e.target.closest('#gTags [data-tag]');
       if (tagBtn) { setTag(tagBtn.dataset.tag || ''); return; }
-      var hit = e.target.closest && e.target.closest('.gcell, .aotd');
+      var hit = e.target.closest && e.target.closest('.gcell, .aotd, .gweek-item');
       if (hit && hit.dataset.id) {
         var at = items.findIndex(function (a) { return a.id === hit.dataset.id; });
-        if (at < 0 && aotd && aotd.id === hit.dataset.id) {
-          items.unshift(aotd);
-          renderGrid('replace');
-          at = 0;
+        if (at < 0) {
+          var extra = (aotd && aotd.id === hit.dataset.id) ? aotd : (weekArts || []).filter(function (w) { return w.id === hit.dataset.id; })[0];
+          if (extra) {
+            items.unshift(extra);
+            renderGrid('replace');
+            at = 0;
+          }
         }
-        openAt(at);
+        if (at >= 0) openAt(at);
       }
     });
     if (closeBtn) closeBtn.addEventListener('click', close);
@@ -1184,6 +1249,7 @@
     /** Language switch: repaint what JS rendered (static labels are data-i18n in app.html). */
     function relabel() {
       paintAotd();
+      paintWeek();
       paintTags();
       if (items.length || (!inflight && !failKey)) renderGrid('replace');
       if (failKey) fail(failKey);
@@ -1210,6 +1276,7 @@
     normalizePage: normalizePage,
     normalizeTags: normalizeTags,
     normalizeArtOfDay: normalizeArtOfDay,
+    normalizeWeekTop: normalizeWeekTop,
     normalizeLike: normalizeLike,
     normalizeReactions: normalizeReactions,
     normalizeComment: normalizeComment,

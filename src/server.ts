@@ -22,6 +22,7 @@ import { publishStats, setArtXUrl } from './artmeta.ts';
 import * as backups from './backup.ts';
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
+import { startWeekTopScheduler } from './weektop.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 
@@ -721,6 +722,7 @@ export function start() {
     if (!process.env.PUBLISH_KEY) console.warn('[http] PUBLISH_KEY not set: POST /api/publish-art accepts only ADMIN_TOKEN');
     startArtScheduler();
     startArtOfDayScheduler();
+    startWeekTopScheduler();
     setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {
       logError('tg', e);
       reportError('telegram', `setup: ${errText(e)}`).catch(() => {});

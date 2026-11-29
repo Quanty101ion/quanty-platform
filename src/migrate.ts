@@ -158,8 +158,35 @@ const migrations: { version: number; name: string; up: () => void }[] = [
     },
   },
   {
-    // Version 20, not 6: another branch can append v6+ at the same time.
-    // On merge keep both objects and leave this version at 20 so the rows do not collide.
+    // One row per published week. user_key lets a linked Discord like collapse into the Telegram person.
+    version: 6,
+    name: 'gallery_week_tops',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS gallery_week_tops (
+          week_key TEXT PRIMARY KEY,
+          period_start INTEGER NOT NULL,
+          period_end INTEGER NOT NULL,
+          n INTEGER NOT NULL,
+          arts_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL,
+          tg_message_id INTEGER,
+          tg_url TEXT NOT NULL DEFAULT '',
+          x_status TEXT NOT NULL DEFAULT '',
+          error TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL,
+          posted_at INTEGER
+        );
+      `);
+      if (!tableExists('gallery_likes')) return;
+      addColumn('gallery_likes', 'user_key', `TEXT NOT NULL DEFAULT ''`);
+      db.exec(`UPDATE gallery_likes SET user_key = 'tg:' || user_id WHERE user_key = ''`);
+      db.exec(`CREATE INDEX IF NOT EXISTS gallery_likes_created ON gallery_likes (created_at)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS gallery_likes_user_key ON gallery_likes (user_key)`);
+    },
+  },
+  {
+    // Version 20, not 7: it landed beside v6. Keep this number so the rows do not collide.
     version: 20,
     name: 'gallery_reactions_and_comments',
     up() {
