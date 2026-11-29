@@ -52,7 +52,8 @@ test('migrations are recorded once and a second run does not change data', () =>
   migrate();
   migrate();
   const versions = (db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all() as any[]).map(r => r.version);
-  assert.deepStrictEqual(versions, [1, 2, 3]);
+  assert.deepStrictEqual(versions, [1, 2, 3, 4]);
+  assert.strictEqual((db.prepare('SELECT status FROM published_arts').get() as any).status, 'published');
   assert.strictEqual((db.prepare('SELECT COUNT(*) c FROM published_arts').get() as any).c, 1);
   assert.strictEqual((db.prepare('SELECT sha FROM published_arts').get() as any).sha, 'abc');
 });

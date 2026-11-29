@@ -219,11 +219,13 @@ export function backfillPublishedArts() {
   if (!has) return 0;
   const author = defaultAuthorKey();
   const fileExpr = columnExists('published_arts', 'file_id') ? `COALESCE(p.file_id, '')` : `''`;
+  const publishedOnly = columnExists('published_arts', 'status') ? `AND COALESCE(p.status, 'published') = 'published'` : '';
   const n = db.prepare(`
     INSERT INTO gallery_arts (published_id, file_id, url, sha, created_at, tags, author_key)
     SELECT p.id, ${fileExpr}, COALESCE(p.tg_url, ''), p.sha, p.ts, '[]', ?
     FROM published_arts p
     WHERE NOT EXISTS (SELECT 1 FROM gallery_arts g WHERE g.published_id = p.id)
+    ${publishedOnly}
   `).run(author).changes;
   restoreMissingFileIds();
   return n;

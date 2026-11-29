@@ -12,11 +12,13 @@ import { BlockList, isIP } from 'node:net';
 const blocks = new BlockList();
 for (const [addr, prefix] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
-  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
   ['224.0.0.0', 4], ['240.0.0.0', 4],
 ] as const) blocks.addSubnet(addr, prefix, 'ipv4');
 for (const [addr, prefix] of [
-  ['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
+  ['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10],
+  ['ff00::', 8], ['2001:db8::', 32],
 ] as const) blocks.addSubnet(addr, prefix, 'ipv6');
 
 const CONNECT_ERRORS = new Set([
@@ -100,7 +102,7 @@ export function errorCode(e: unknown): string {
   return code || 'fetch failed';
 }
 
-const SECRET_ENV = ['TELEGRAM_BOT_TOKEN', 'DISCORD_BOT_TOKEN', 'ADMIN_TOKEN', 'LAPTOP_KEY', 'PUBLISH_KEY', 'TELEGRAM_WEBHOOK_SECRET'];
+const SECRET_ENV = ['TELEGRAM_BOT_TOKEN', 'DISCORD_BOT_TOKEN', 'ADMIN_TOKEN', 'LAPTOP_KEY', 'PUBLISH_KEY', 'TELEGRAM_WEBHOOK_SECRET', 'BACKUP_S3_ACCESS_KEY_ID', 'BACKUP_S3_SECRET_ACCESS_KEY'];
 /** Any other env variable whose name looks like a secret is masked too. */
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|_KEY$)/i;
 /** Bare Telegram bot token (<bot id>:<35 chars>), with or without the `bot` URL prefix. */
@@ -136,7 +138,9 @@ export function logError(scope: string, e: unknown) {
 export function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = netTimeoutMs()): Promise<Response> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = init.signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([init.signal, timeout]) : timeout;
-  return fetch(url, { ...init, signal });
+  // Do not follow redirects here: a 3xx to a private host would skip the checks in fetchPublicHttps.
+  const redirect = init.redirect ?? 'manual';
+  return fetch(url, { ...init, signal, redirect });
 }
 
 /** One connect-retry wrapper for callers that do not already retry (file download, not tg()). */
@@ -150,12 +154,21 @@ export async function retryConnect<T>(fn: () => Promise<T>, attempts = netAttemp
   }
 }
 
+/** IPv4-mapped IPv6 (`::ffff:127.0.0.1` and `::ffff:7f00:1`) checked as the embedded IPv4 address. */
+function unwrapMappedV4(raw: string): string | null {
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(raw);
+  if (dotted && isIP(dotted[1]) === 4) return dotted[1];
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(raw);
+  if (!hex) return null;
+  const n = (parseInt(hex[1], 16) << 16) + parseInt(hex[2], 16);
+  if (!Number.isFinite(n)) return null;
+  return `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`;
+}
+
 export function isPrivateAddress(ip: string): boolean {
   let raw = ip.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
-  if (raw.startsWith('::ffff:')) {
-    const v4 = raw.slice('::ffff:'.length);
-    if (isIP(v4) === 4) return isPrivateAddress(v4);
-  }
+  const mapped = unwrapMappedV4(raw);
+  if (mapped) return isPrivateAddress(mapped);
   const kind = isIP(raw);
   if (kind !== 4 && kind !== 6) return true;
   try { return blocks.check(raw, kind === 4 ? 'ipv4' : 'ipv6'); }
@@ -166,40 +179,74 @@ export function blockedHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
   if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
   if (host === 'metadata.google.internal' || host === 'metadata.goog') return true;
+  // Decimal (2130706433) and hex (0x7f000001) forms of an address bypass isIP and still hit loopback.
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true;
   if (isIP(host)) return isPrivateAddress(host);
   return false;
 }
 
+/** One public address, or null when the set is empty or any address is private/reserved (split-horizon). */
+export function choosePublicAddress(addrs: { address: string; family: number }[]): { address: string; family: number } | null {
+  if (!addrs.length || addrs.some(a => isPrivateAddress(a.address))) return null;
+  return { address: addrs[0].address, family: addrs[0].family };
+}
+
+/** DNS lookup that refuses a private answer and pins the connection to the address it just checked. */
+export function pinnedLookup(hostname: string, options: unknown, cb: (err: NodeJS.ErrnoException | null, address: string | { address: string; family: number }[], family?: number) => void) {
+  const all = typeof options === 'object' && options && 'all' in (options as object) ? !!(options as { all?: boolean }).all : false;
+  lookup(hostname, { all: true, verbatim: true }).then(addrs => {
+    const chosen = choosePublicAddress(addrs);
+    if (!chosen) {
+      cb(Object.assign(new Error('blocked'), { code: 'EBLOCKED' }), '', 0);
+      return;
+    }
+    if (all) cb(null, [{ address: chosen.address, family: chosen.family }] as any);
+    else cb(null, chosen.address, chosen.family);
+  }).catch(err => cb(err, '', 0));
+}
+
+const MAX_REDIRECTS = 3;
+
+/** Next hop of a redirect. Refuses non-https, credentials, odd ports and literal private hosts. DNS is checked when that hop is requested. */
+export function resolveRedirect(from: URL, location: string): URL | null {
+  let next: URL;
+  try { next = new URL(location, from); } catch { return null; }
+  if (next.protocol !== 'https:') return null;
+  if (next.username || next.password || (next.port && next.port !== '443')) return null;
+  if (blockedHost(next.hostname)) return null;
+  return next;
+}
+
+function gatePublicUrl(url: URL): string | null {
+  if (url.protocol !== 'https:') return 'Только https-ссылки';
+  if (url.username || url.password || (url.port && url.port !== '443')) return 'Адрес недоступен';
+  if (blockedHost(url.hostname)) return 'Адрес недоступен';
+  return null;
+}
+
 export type FetchImage = { ok: true; bytes: Uint8Array } | { ok: false; status: number; error: string };
 
-/** HTTPS GET pinned to a resolved public address. Redirects are refused. Body is capped. */
-export function fetchPublicHttps(url: URL, maxBytes: number, timeoutMs = netTimeoutMs()): Promise<FetchImage> {
-  if (url.protocol !== 'https:') return Promise.resolve({ ok: false, status: 400, error: 'Только https-ссылки' });
-  if (url.username || url.password || (url.port && url.port !== '443')) return Promise.resolve({ ok: false, status: 400, error: 'Адрес недоступен' });
-  if (blockedHost(url.hostname)) return Promise.resolve({ ok: false, status: 400, error: 'Адрес недоступен' });
+type Hop = { kind: 'redirect'; location: string } | { kind: 'done'; result: FetchImage };
+
+/** One HTTPS request. Redirects are not followed here; the caller re-checks the next URL (and its DNS) before connecting. */
+function requestOnce(url: URL, maxBytes: number, timeoutMs: number): Promise<Hop> {
   return new Promise(resolve => {
     let settled = false;
-    const finish = (v: FetchImage) => { if (!settled) { settled = true; resolve(v); } };
+    const finish = (v: Hop) => { if (!settled) { settled = true; resolve(v); } };
     const req = https.request(url, {
       method: 'GET',
       timeout: timeoutMs,
       headers: { 'user-agent': 'quanty-hub', accept: 'image/*' },
-      lookup: (hostname, options, cb) => {
-        const all = typeof options === 'object' && options && 'all' in options ? !!(options as { all?: boolean }).all : false;
-        lookup(hostname, { all: true, verbatim: true }).then(addrs => {
-          if (!addrs.length || addrs.some(a => isPrivateAddress(a.address))) {
-            cb(Object.assign(new Error('blocked'), { code: 'EBLOCKED' }), '', 0);
-            return;
-          }
-          const a = addrs[0];
-          if (all) cb(null, [{ address: a.address, family: a.family }] as any);
-          else cb(null, a.address, a.family);
-        }).catch(err => cb(err, '', 0));
-      },
+      lookup: pinnedLookup,
     }, res => {
       const code = res.statusCode || 0;
-      if (code >= 300 && code < 400) { res.resume(); finish({ ok: false, status: 400, error: 'Адрес недоступен' }); return; }
-      if (code !== 200) { res.resume(); finish({ ok: false, status: 400, error: 'Не удалось скачать картинку по ссылке' }); return; }
+      if (code >= 300 && code < 400) {
+        const location = String(res.headers.location || '');
+        res.resume();
+        finish({ kind: 'redirect', location });
+        return;
+      }
+      if (code !== 200) { res.resume(); finish({ kind: 'done', result: { ok: false, status: 400, error: 'Не удалось скачать картинку по ссылке' } }); return; }
       const chunks: Buffer[] = [];
       let size = 0;
       res.on('data', (c: Buffer) => {
@@ -207,18 +254,34 @@ export function fetchPublicHttps(url: URL, maxBytes: number, timeoutMs = netTime
         if (size > maxBytes) {
           res.destroy();
           req.destroy();
-          finish({ ok: false, status: 413, error: 'Файл больше 10 МБ' });
+          finish({ kind: 'done', result: { ok: false, status: 413, error: 'Файл больше 10 МБ' } });
         } else chunks.push(c);
       });
-      res.on('end', () => { if (size <= maxBytes) finish({ ok: true, bytes: new Uint8Array(Buffer.concat(chunks)) }); });
-      res.on('error', () => finish({ ok: false, status: 400, error: 'Не удалось скачать картинку по ссылке' }));
+      res.on('end', () => { if (size <= maxBytes) finish({ kind: 'done', result: { ok: true, bytes: new Uint8Array(Buffer.concat(chunks)) } }); });
+      res.on('error', () => finish({ kind: 'done', result: { ok: false, status: 400, error: 'Не удалось скачать картинку по ссылке' } }));
     });
-    req.on('timeout', () => { req.destroy(); finish({ ok: false, status: 400, error: 'Не удалось скачать картинку по ссылке' }); });
+    req.on('timeout', () => { req.destroy(); finish({ kind: 'done', result: { ok: false, status: 400, error: 'Не удалось скачать картинку по ссылке' } }); });
     req.on('error', (e: NodeJS.ErrnoException) => {
-      finish({ ok: false, status: 400, error: e?.code === 'EBLOCKED' ? 'Адрес недоступен' : 'Не удалось скачать картинку по ссылке' });
+      finish({ kind: 'done', result: { ok: false, status: 400, error: e?.code === 'EBLOCKED' ? 'Адрес недоступен' : 'Не удалось скачать картинку по ссылке' } });
     });
     req.end();
   });
+}
+
+/** HTTPS GET pinned to a resolved public address. Each redirect is checked again, including DNS, before the next connection. Body is capped. */
+export async function fetchPublicHttps(url: URL, maxBytes: number, timeoutMs = netTimeoutMs()): Promise<FetchImage> {
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const gate = gatePublicUrl(current);
+    if (gate) return { ok: false, status: 400, error: gate };
+    const res = await requestOnce(current, maxBytes, timeoutMs);
+    if (res.kind === 'done') return res.result;
+    if (hop === MAX_REDIRECTS) return { ok: false, status: 400, error: 'Адрес недоступен' };
+    const next = resolveRedirect(current, res.location);
+    if (!next) return { ok: false, status: 400, error: 'Адрес недоступен' };
+    current = next;
+  }
+  return { ok: false, status: 400, error: 'Адрес недоступен' };
 }
 
 export async function readLimited(stream: AsyncIterable<Uint8Array>, limit: number): Promise<Buffer> {

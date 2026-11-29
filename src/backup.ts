@@ -18,6 +18,7 @@ import { ownerTelegramId } from './auth.ts';
 import { tg, TOKEN } from './tgapi.ts';
 import { errText } from './net.ts';
 import { onShutdown } from './shutdown.ts';
+import { s3BackupConfig, uploadBackupObject } from './s3.ts';
 
 export const TZ_NAME = 'Asia/Yekaterinburg';
 export const TZ_OFFSET_MS = 5 * 3_600_000;
@@ -233,8 +234,9 @@ export function snapshotDatabase(database: DatabaseSync, destFile: string) {
 }
 
 export type BackupInfo = { name: string; bytes: number; createdAt: string; kind: BackupKind };
+export type OffboxStatus = 'sent' | 'skipped' | 'failed';
 export type CreateResult =
-  | { ok: true; backup: BackupInfo; telegram: 'sent' | 'skipped' | 'failed' }
+  | { ok: true; backup: BackupInfo; telegram: 'sent' | 'skipped' | 'failed'; offbox: OffboxStatus }
   | { ok: false; status: number; error: string };
 
 export type BackupSender = (chatId: number, filename: string, bytes: Uint8Array, caption: string) => Promise<{ ok: boolean; description?: string }>;
@@ -249,6 +251,11 @@ async function defaultSender(chatId: number, filename: string, bytes: Uint8Array
 }
 let sender: BackupSender = defaultSender;
 export function _setBackupSender(f: BackupSender | null) { sender = f || defaultSender; }
+
+type OffboxUploader = (name: string, bytes: Uint8Array) => Promise<OffboxStatus>;
+let offboxUploader: OffboxUploader = (name, bytes) => uploadBackupObject(name, bytes);
+/** Tests: replace the S3 upload. null restores the real one. */
+export function _setOffboxUploader(f: OffboxUploader | null) { offboxUploader = f || ((name, bytes) => uploadBackupObject(name, bytes)); }
 
 let onFailure: (message: string) => void = (message) => console.error('[backup]', message);
 export function setBackupFailureHook(fn: (message: string) => void) { onFailure = fn; }
@@ -295,12 +302,25 @@ export async function createBackupNow(now = Date.now(), kind: BackupKind = 'dail
     if (removed.length) console.log(`[backup] rotated ${removed.length}: ${removed.join(', ')}`);
     const bytes = statSync(picked.full).size;
     const telegram = await deliver(cfg, picked.full, picked.name, bytes, picked.at);
+    const offbox = await deliverOffbox(picked.full, picked.name);
     const info: BackupInfo = { name: picked.name, bytes, createdAt: stampIso(stampToMs(picked.name) ?? picked.at), kind };
-    console.log(`[backup] wrote ${info.name} (${info.bytes} bytes, telegram ${telegram})`);
-    return { ok: true, backup: info, telegram };
+    console.log(`[backup] wrote ${info.name} (${info.bytes} bytes, telegram ${telegram}, offbox ${offbox})`);
+    return { ok: true, backup: info, telegram, offbox };
   } catch (e) {
     return { ok: false, status: 500, error: `Бэкап не удался: ${errText(e)}`.slice(0, 300) };
   } finally { running = false; }
+}
+
+async function deliverOffbox(full: string, name: string): Promise<OffboxStatus> {
+  if (!s3BackupConfig()) return 'skipped';
+  try {
+    const status = await offboxUploader(name, readFileSync(full));
+    if (status === 'failed') fail(`не удалось отправить бэкап во внешнее хранилище`);
+    return status;
+  } catch (e) {
+    fail(`не удалось отправить бэкап во внешнее хранилище: ${errText(e)}`.slice(0, 300));
+    return 'failed';
+  }
 }
 
 async function deliver(cfg: BackupConfig, full: string, name: string, bytes: number, at: number): Promise<'sent' | 'skipped' | 'failed'> {
@@ -345,6 +365,7 @@ export function listBackups() {
     keepManual: cfg.keepManual,
     schedule: `${pad(cfg.hour)}:${pad(cfg.minute)} ${TZ_NAME}`,
     sendTelegram: cfg.sendTelegram,
+    offbox: !!s3BackupConfig(),
     enabled: cfg.enabled,
     nextAt: stampIso(nextCheckAt ?? (plan.run ? Date.now() : Date.now() + plan.waitMs)),
     failures,

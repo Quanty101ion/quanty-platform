@@ -75,6 +75,7 @@ test('VACUUM INTO snapshot contains only committed rows and passes integrity_che
   if (!r.ok) return;
   assert.strictEqual(r.backup.name, 'quanty-20261129-040000.db');
   assert.strictEqual(r.telegram, 'skipped');
+  assert.strictEqual(r.offbox, 'skipped');
   assert.ok(r.backup.bytes > 0);
   db.prepare(`INSERT INTO kv (k, v) VALUES ('bak-b', 'v2')`).run();
   const copy = new DatabaseSync(join(dir, r.backup.name), { readOnly: true });
@@ -171,6 +172,36 @@ test('a second backup waits while the first is still sending', async () => {
   assert.strictEqual(done.ok, true);
   bak._setBackupSender(null);
   process.env.BACKUP_SEND_TELEGRAM = '0';
+});
+
+test('off-box copy is skipped until S3 is configured, then uploads the snapshot without failing the local backup', async () => {
+  useDir('offbox');
+  process.env.BACKUP_SEND_TELEGRAM = '0';
+  const plain = await bak.createBackupNow(Date.parse('2026-11-06T00:00:00Z'));
+  assert.strictEqual(plain.ok && plain.offbox, 'skipped');
+  const seen: string[] = [];
+  process.env.BACKUP_S3_ENDPOINT = 'https://storage.example';
+  process.env.BACKUP_S3_BUCKET = 'quanty-backups';
+  process.env.BACKUP_S3_ACCESS_KEY_ID = 'AKIAtest';
+  process.env.BACKUP_S3_SECRET_ACCESS_KEY = 'secret-test-value';
+  process.env.BACKUP_S3_PREFIX = 'quanty';
+  try {
+    bak._setOffboxUploader(async name => { seen.push(name); return 'sent'; });
+    const sent = await bak.createBackupNow(Date.parse('2026-11-07T00:00:00Z'));
+    assert.strictEqual(sent.ok && sent.offbox, 'sent');
+    assert.match(seen[0] || '', /^quanty-/);
+    bak._setOffboxUploader(async () => 'failed');
+    const failed = await bak.createBackupNow(Date.parse('2026-11-08T00:00:00Z'));
+    assert.strictEqual(failed.ok, true);
+    assert.strictEqual(failed.ok && failed.offbox, 'failed');
+  } finally {
+    delete process.env.BACKUP_S3_ENDPOINT;
+    delete process.env.BACKUP_S3_BUCKET;
+    delete process.env.BACKUP_S3_ACCESS_KEY_ID;
+    delete process.env.BACKUP_S3_SECRET_ACCESS_KEY;
+    delete process.env.BACKUP_S3_PREFIX;
+    bak._setOffboxUploader(null);
+  }
 });
 
 test('scheduler stays off until BACKUP_ENABLED and can be stopped before the first tick', () => {

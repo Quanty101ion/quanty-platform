@@ -7,7 +7,7 @@
  * Discord keys that were linked to Telegram are resolved to the Telegram key automatically.
  */
 import { randomInt } from 'node:crypto';
-import { db, onVoteCast } from './db.ts';
+import { db, onVoteCast, setVoteAliases, setVoteKeyResolver } from './db.ts';
 
 const DAY = 86_400_000;
 const TZ_OFFSET_MS = 5 * 3_600_000; // Asia/Yekaterinburg, same as weekStats
@@ -375,6 +375,7 @@ export function linkDiscord(dcKey: string, rawCode: string, now = Date.now()): L
     db.prepare("UPDATE profiles SET xp = ?, level = ?, name = CASE WHEN name = '' THEN ? ELSE name END, updated_at = ? WHERE user_key = ?")
       .run(total, levelForXp(total), dc?.name ?? '', now, tgKey);
     db.prepare('DELETE FROM profiles WHERE user_key = ?').run(dcKey);
+    mergeLinkedVoteKeys(dcKey, tgKey);
     db.exec('COMMIT');
   } catch (e: any) {
     try { db.exec('ROLLBACK'); } catch {}
@@ -420,6 +421,81 @@ export function profileText(userId: string): string {
 // Votes: XP once per (user, eventKey). The art poll uses `option:<id>`; multi-polls and contests pass their own key
 // so a poll option id cannot collide with an art-poll option id. Daily cap still applies.
 onVoteCast((userKey, optionId, userName, eventKey) => { awardXp(userKey, 'vote', { eventKey: eventKey || `option:${optionId}`, name: userName }); });
+
+function tableExists(name: string) {
+  return !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
+}
+
+/**
+ * Move one linked Discord account's ballots onto its Telegram key.
+ * The shared tally is the Telegram key: one person, one current choice.
+ * If both sides already voted, the newer art-poll choice wins; poll/idea/contest
+ * rows that already exist on Telegram are kept and the Discord copies are dropped.
+ * Safe to run again: a second pass finds no `dc:` rows for this link.
+ */
+export function mergeLinkedVoteKeys(dcKey: string, tgKey: string): number {
+  if (!/^dc:\d{1,25}$/.test(dcKey) || !/^tg:\d{1,25}$/.test(tgKey)) return 0;
+  let n = 0;
+  const add = (changes: number | bigint) => { n += Number(changes); };
+  if (tableExists('votes')) {
+    const dc = db.prepare('SELECT option_id, user_name, created_at FROM votes WHERE user_key = ?').get(dcKey) as { option_id: number; user_name: string; created_at: string } | undefined;
+    const tg = db.prepare('SELECT option_id, user_name, created_at FROM votes WHERE user_key = ?').get(tgKey) as { option_id: number; user_name: string; created_at: string } | undefined;
+    if (dc && tg) {
+      if (String(dc.created_at) > String(tg.created_at)) {
+        add(db.prepare('UPDATE votes SET option_id = ?, user_name = ?, created_at = ? WHERE user_key = ?').run(dc.option_id, dc.user_name, dc.created_at, tgKey).changes);
+      }
+      add(db.prepare('DELETE FROM votes WHERE user_key = ?').run(dcKey).changes);
+    } else if (dc) {
+      add(db.prepare('UPDATE votes SET user_key = ? WHERE user_key = ?').run(tgKey, dcKey).changes);
+    }
+  }
+  if (tableExists('vote_log')) add(db.prepare('UPDATE vote_log SET user_key = ? WHERE user_key = ?').run(tgKey, dcKey).changes);
+  if (tableExists('poll_ballots')) {
+    for (const p of db.prepare('SELECT DISTINCT poll_id FROM poll_ballots WHERE user_key = ?').all(dcKey) as { poll_id: number }[]) {
+      const tgHas = db.prepare('SELECT 1 FROM poll_ballots WHERE poll_id = ? AND user_key = ?').get(p.poll_id, tgKey);
+      if (tgHas) add(db.prepare('DELETE FROM poll_ballots WHERE poll_id = ? AND user_key = ?').run(p.poll_id, dcKey).changes);
+      else add(db.prepare('UPDATE poll_ballots SET user_key = ? WHERE poll_id = ? AND user_key = ?').run(tgKey, p.poll_id, dcKey).changes);
+    }
+  }
+  if (tableExists('idea_votes')) {
+    for (const r of db.prepare('SELECT idea_id FROM idea_votes WHERE user_key = ?').all(dcKey) as { idea_id: number }[]) {
+      const tgHas = db.prepare('SELECT 1 FROM idea_votes WHERE idea_id = ? AND user_key = ?').get(r.idea_id, tgKey);
+      if (tgHas) add(db.prepare('DELETE FROM idea_votes WHERE idea_id = ? AND user_key = ?').run(r.idea_id, dcKey).changes);
+      else add(db.prepare('UPDATE idea_votes SET user_key = ? WHERE idea_id = ? AND user_key = ?').run(tgKey, r.idea_id, dcKey).changes);
+    }
+  }
+  if (tableExists('contest_votes')) {
+    for (const r of db.prepare('SELECT contest_id, role FROM contest_votes WHERE user_key = ?').all(dcKey) as { contest_id: number; role: string }[]) {
+      const tgHas = db.prepare('SELECT 1 FROM contest_votes WHERE contest_id = ? AND role = ? AND user_key = ?').get(r.contest_id, r.role, tgKey);
+      if (tgHas) add(db.prepare('DELETE FROM contest_votes WHERE contest_id = ? AND role = ? AND user_key = ?').run(r.contest_id, r.role, dcKey).changes);
+      else add(db.prepare('UPDATE contest_votes SET user_key = ? WHERE contest_id = ? AND role = ? AND user_key = ?').run(tgKey, r.contest_id, r.role, dcKey).changes);
+    }
+  }
+  return n;
+}
+
+/** Backfill: every existing link, once per process start and safe to repeat. */
+export function migrateLinkedDiscordVotes(): number {
+  if (!tableExists('account_links')) return 0;
+  const links = db.prepare('SELECT dc_key, tg_key FROM account_links').all() as { dc_key: string; tg_key: string }[];
+  let n = 0;
+  for (const l of links) n += mergeLinkedVoteKeys(String(l.dc_key), String(l.tg_key));
+  if (n) console.log(`[votes] merged ${n} discord vote rows into the shared telegram tally`);
+  return n;
+}
+
+function voteAliasKeys(userKey: string): string[] {
+  const key = resolveKey(userKey);
+  const out = new Set<string>();
+  if (userKey && userKey !== key) out.add(userKey);
+  if (key.startsWith('tg:')) {
+    const dc = discordKeyFor(key);
+    if (dc && dc !== key) out.add(dc);
+  }
+  return [...out];
+}
+setVoteKeyResolver(resolveKey);
+setVoteAliases(voteAliasKeys);
 
 /** Telegram `message_reaction` on an art post (channel post or its discussion-group copy). Channel reactions are anonymous, so only attributable ones count. */
 export function telegramArtReaction(r: any, now = Date.now()): AwardResult | null {

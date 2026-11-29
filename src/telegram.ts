@@ -182,7 +182,8 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     if (cmd === '/status') return owner ? [typing(), html(statusHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:status' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/tasks') return owner ? [typing(), html(tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:tasks' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/profile' || cmd === '/rank' || cmd === '/me') {
-      return [html(`🏆 <b>Твой профиль</b>\n\n${h(profileText(`tg:${fromId}`))}${isXpOptedOut(`tg:${fromId}`) ? '\n\n🚫 XP выключен: /xp on' : ''}`)];
+      const who = h([u.message.from?.first_name, u.message.from?.last_name].filter(Boolean).join(' '));
+      return [html(`🏆 <b>Твой профиль</b>${who ? `\n${who}` : ''}\n\n${h(profileText(`tg:${fromId}`))}${isXpOptedOut(`tg:${fromId}`) ? '\n\n🚫 XP выключен: /xp on' : ''}`)];
     }
     if (cmd === '/top') {
       const all = payload === 'all';

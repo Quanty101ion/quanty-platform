@@ -64,9 +64,21 @@ export function pollResults(): { options: Option[]; total: number } {
   return { options: options.map(o => ({ ...o, votes: Number(o.votes) })), total };
 }
 
+/** Canonical ballot key. community.ts points this at resolveKey so a linked Discord id votes as its Telegram id. */
+let voteKey: (userKey: string) => string = k => k;
+/** Other keys of the same person (the raw Discord id, or the linked Discord id of a Telegram key). Deleted on cast so one person is one row. */
+let voteAliases: (userKey: string) => string[] = () => [];
+export function setVoteKeyResolver(fn: (userKey: string) => string) { voteKey = fn; }
+export function setVoteAliases(fn: (userKey: string) => string[]) { voteAliases = fn; }
+
 export function myVote(userKey: string): number | null {
-  const r = db.prepare('SELECT option_id FROM votes WHERE user_key = ?').get(userKey) as any;
-  return r ? Number(r.option_id) : null;
+  const key = voteKey(userKey) || userKey;
+  const keys = [key, ...voteAliases(userKey).filter(k => k && k !== key)];
+  for (const k of keys) {
+    const r = db.prepare('SELECT option_id FROM votes WHERE user_key = ?').get(k) as any;
+    if (r) return Number(r.option_id);
+  }
+  return null;
 }
 
 type VoteHook = (userKey: string, optionId: number, userName: string, eventKey?: string) => void;
@@ -79,13 +91,17 @@ export function emitVoteCast(userKey: string, optionId: number, userName = '', e
 }
 
 export function castVote(userKey: string, optionId: number, userName = ''): boolean {
+  const key = voteKey(userKey) || userKey;
   const o = db.prepare('SELECT id FROM options WHERE id = ? AND active = 1').get(optionId);
   if (!o) return false;
   db.prepare(`INSERT INTO votes (user_key, option_id, user_name) VALUES (?, ?, ?)
     ON CONFLICT(user_key) DO UPDATE SET option_id = excluded.option_id, user_name = excluded.user_name, created_at = datetime('now')`)
-    .run(userKey, optionId, userName);
-  db.prepare('INSERT INTO vote_log (ts, user_key, option_id) VALUES (?, ?, ?)').run(Date.now(), userKey, optionId);
-  emitVoteCast(userKey, optionId, userName);
+    .run(key, optionId, userName);
+  for (const alias of voteAliases(userKey)) {
+    if (alias && alias !== key) db.prepare('DELETE FROM votes WHERE user_key = ?').run(alias);
+  }
+  db.prepare('INSERT INTO vote_log (ts, user_key, option_id) VALUES (?, ?, ?)').run(Date.now(), key, optionId);
+  emitVoteCast(key, optionId, userName);
   return true;
 }
 

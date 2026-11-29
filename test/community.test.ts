@@ -160,6 +160,18 @@ test('Telegram /profile, /top, /link, /xp', () => {
   assert.match(String(group[0].text), /в личку/);
 });
 
+test('Discord /rank escapes markdown and mentions in the display name', () => {
+  const rank: any = dl.rankPayload('1', 'evil *name* <@123> `code`');
+  assert.match(rank.embeds[0].title, /\\\*/);
+  assert.match(rank.embeds[0].title, /\\</);
+  assert.match(rank.embeds[0].title, /\\@/);
+  assert.doesNotMatch(rank.embeds[0].title, /<@123>/);
+  const html = buildReplies({ message: { message_id: 1, text: '/rank', chat: { id: 91, type: 'private' }, from: { id: 91, first_name: '<b>x</b>' } } }, 'https://ex.test').filter(x => !x.optional);
+  assert.strictEqual(html[0].parse_mode, 'HTML');
+  assert.match(String(html[0].text), /&lt;b&gt;x&lt;\/b&gt;/);
+  assert.doesNotMatch(String(html[0].text), /<b>x<\/b>/);
+});
+
 test('Discord /rank, /top, /link, /xp, /setlevelchannel', async () => {
   const run = (name: string, extra: any = {}, userId = '8100') => dl.handleCommand({ name, userId, userName: 'D', ...extra } as any, { notifyIdea: async () => {} });
   const rank: any = await run('rank');

@@ -181,7 +181,7 @@ export async function runArtQueue(now = Date.now()): Promise<number> {
     const stuck = db.prepare(`SELECT id, sha, decided_at FROM art_inbox WHERE status = 'publishing' AND decided_at IS NOT NULL AND decided_at < ?`).all(now - STUCK_MS) as any[];
     for (const row of stuck) {
       const since = Number(row.decided_at) - 10_000;
-      const pub = db.prepare(`SELECT id FROM published_arts WHERE sha = ? AND ts >= ? ORDER BY id DESC LIMIT 1`).get(row.sha, since) as any;
+      const pub = db.prepare(`SELECT id FROM published_arts WHERE sha = ? AND ts >= ? AND status = 'published' ORDER BY id DESC LIMIT 1`).get(row.sha, since) as any;
       if (pub) db.prepare(`UPDATE art_inbox SET status = 'published', published_id = ?, bytes = NULL, error = '' WHERE id = ? AND status = 'publishing'`).run(pub.id, row.id);
       else db.prepare(`UPDATE art_inbox SET status = 'failed', error = ? WHERE id = ? AND status = 'publishing'`).run('прервано при публикации (перезапуск) — проверь канал, автоповтора нет', row.id);
     }

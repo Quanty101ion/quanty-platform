@@ -7,15 +7,35 @@ process.env.DATA_DIR = '/tmp/quanty-test-net-' + process.pid;
 const net = await import('../src/net.ts');
 
 test('private and mapped addresses are blocked, public ones are not', () => {
-  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.0.1', '169.254.169.254', '0.0.0.0', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:169.254.169.254', '::ffff:7f00:1']) {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.0.1', '169.254.169.254', '0.0.0.0', '100.64.0.1', '100.127.255.254', '224.0.0.1', '240.0.0.1', '192.0.2.1', '198.51.100.1', '203.0.113.1', '198.18.0.1', '::1', '::', 'fd00::1', 'fe80::1', 'ff02::1', '2001:db8::1', '::ffff:127.0.0.1', '::ffff:169.254.169.254', '::ffff:10.1.2.3', '::ffff:100.64.0.1', '::ffff:7f00:1', '::ffff:a00:1']) {
     assert.strictEqual(net.isPrivateAddress(ip), true, ip);
   }
   assert.strictEqual(net.isPrivateAddress('8.8.8.8'), false);
+  assert.strictEqual(net.isPrivateAddress('1.1.1.1'), false);
   assert.strictEqual(net.isPrivateAddress('::ffff:8.8.8.8'), false);
+  assert.strictEqual(net.isPrivateAddress('::ffff:808:808'), false);
   assert.strictEqual(net.blockedHost('localhost'), true);
   assert.strictEqual(net.blockedHost('metadata.google.internal'), true);
   assert.strictEqual(net.blockedHost('[::1]'), true);
+  assert.strictEqual(net.blockedHost('2130706433'), true);
+  assert.strictEqual(net.blockedHost('0x7f000001'), true);
   assert.strictEqual(net.blockedHost('cdn.example.com'), false);
+});
+
+test('redirects are re-checked: private, loopback and non-https targets are refused', () => {
+  const from = new URL('https://cdn.example/a.jpg');
+  assert.strictEqual(net.resolveRedirect(from, 'https://169.254.169.254/latest'), null);
+  assert.strictEqual(net.resolveRedirect(from, 'https://127.0.0.1/x'), null);
+  assert.strictEqual(net.resolveRedirect(from, 'https://[::1]/x'), null);
+  assert.strictEqual(net.resolveRedirect(from, 'https://100.64.1.1/x'), null);
+  assert.strictEqual(net.resolveRedirect(from, 'http://cdn.example/b'), null);
+  assert.strictEqual(net.resolveRedirect(from, 'https://user:pass@cdn.example/b'), null);
+  assert.strictEqual(net.resolveRedirect(from, 'https://cdn.example:8443/b'), null);
+  assert.strictEqual(net.resolveRedirect(from, '/b.jpg')?.href, 'https://cdn.example/b.jpg');
+  assert.strictEqual(net.resolveRedirect(from, 'https://images.example/b.jpg')?.href, 'https://images.example/b.jpg');
+  assert.strictEqual(net.choosePublicAddress([]), null);
+  assert.strictEqual(net.choosePublicAddress([{ address: '8.8.8.8', family: 4 }, { address: '10.0.0.1', family: 4 }]), null);
+  assert.deepStrictEqual(net.choosePublicAddress([{ address: '8.8.8.8', family: 4 }]), { address: '8.8.8.8', family: 4 });
 });
 
 test('readLimited enforces the cap', async () => {
@@ -65,7 +85,7 @@ test('retry delay keeps the 1.5s base and adds jitter', () => {
 });
 
 test('remote image fetch refuses private, local and non-https targets', async () => {
-  for (const raw of ['https://127.0.0.1/a.jpg', 'https://[::1]/a', 'https://localhost/a', 'https://metadata.google.internal/a', 'https://169.254.169.254/', 'https://1.1.1.1:8443/a', 'http://example.com/a']) {
+  for (const raw of ['https://127.0.0.1/a.jpg', 'https://[::1]/a', 'https://localhost/a', 'https://metadata.google.internal/a', 'https://169.254.169.254/', 'https://100.64.0.1/a', 'https://2130706433/a', 'https://1.1.1.1:8443/a', 'http://example.com/a']) {
     const got = await net.fetchPublicHttps(new URL(raw), 1000);
     assert.strictEqual(got.ok, false, raw);
     assert.ok(got.ok === false && (got.error === 'Адрес недоступен' || got.error === 'Только https-ссылки'), raw + ' ' + (got.ok ? '' : got.error));

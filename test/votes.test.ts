@@ -9,8 +9,8 @@ process.env.VOTE_MIN_ACCOUNT_AGE_HOURS = '0';
 process.env.POLL_MEMBERS_ONLY = '1';
 
 const v = await import('../src/votes.ts');
-const { db, pollResults, castVote } = await import('../src/db.ts');
-const { getProfile } = await import('../src/community.ts');
+const { db, pollResults, castVote, addOption } = await import('../src/db.ts');
+const { getProfile, linkDiscord, createLinkCode, migrateLinkedDiscordVotes } = await import('../src/community.ts');
 const f = await import('../src/features.ts');
 const dl = await import('../src/discord-logic.ts');
 
@@ -364,6 +364,44 @@ test('suggestions are limited per person and contest votes stay hidden until res
   assert.match(shown.embeds[0].description, /— 1/);
   v.advanceContest(cid, 'results');
   assert.strictEqual(v.contestView(cid)!.entries.find((x: any) => x.id === a.id)!.votesAudience, 1);
+});
+
+test('linked Discord votes fold into the Telegram tally, and the migration is idempotent', () => {
+  const optA = addOption('Слияние А');
+  const optB = addOption('Слияние Б');
+  assert.strictEqual(castVote('dc:9401', optA, 'Disc'), true);
+  assert.strictEqual(castVote('tg:94', optB, 'Tg'), true);
+  db.prepare(`UPDATE votes SET created_at = '2000-01-01 00:00:00' WHERE user_key = 'tg:94'`).run();
+  const linked = linkDiscord('dc:9401', createLinkCode('tg:94'), Date.now());
+  assert.strictEqual(linked.ok, true);
+  const rows = db.prepare(`SELECT user_key, option_id FROM votes WHERE user_key IN ('dc:9401', 'tg:94')`).all() as { user_key: string; option_id: number }[];
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].user_key, 'tg:94');
+  assert.strictEqual(Number(rows[0].option_id), optA);
+  assert.strictEqual(castVote('dc:9401', optB, 'Disc2'), true);
+  const again = db.prepare(`SELECT user_key FROM votes WHERE user_key IN ('dc:9401', 'tg:94')`).all() as { user_key: string }[];
+  assert.deepStrictEqual(again.map(r => r.user_key), ['tg:94']);
+
+  const made = v.createPoll({ title: 'До связи', options: ['один', 'два'] });
+  const pollId = (made as any).id;
+  const opts = v.pollView(pollId)!.options;
+  assert.strictEqual(v.castPollVote(pollId, 'dc:9502', 'D', [opts[0].id]).ok, true);
+  const onlyDc = linkDiscord('dc:9502', createLinkCode('tg:952'), Date.now());
+  assert.strictEqual(onlyDc.ok, true);
+  const moved = db.prepare('SELECT user_key FROM poll_ballots WHERE poll_id = ?').all(pollId) as { user_key: string }[];
+  assert.deepStrictEqual(moved.map(r => r.user_key), ['tg:952']);
+
+  assert.strictEqual(castVote('dc:9402', optA, 'Old'), true);
+  db.prepare(`INSERT INTO account_links (dc_key, tg_key, ts) VALUES ('dc:9402', 'tg:9402', 1)`).run();
+  assert.ok(migrateLinkedDiscordVotes() >= 1);
+  assert.strictEqual(db.prepare(`SELECT user_key FROM votes WHERE user_key = 'dc:9402'`).get(), undefined);
+  assert.strictEqual(Number((db.prepare(`SELECT option_id FROM votes WHERE user_key = 'tg:9402'`).get() as any).option_id), optA);
+  assert.strictEqual(migrateLinkedDiscordVotes(), 0);
+
+  const before = pollResults().options.find(o => o.id === optB)!.votes;
+  assert.strictEqual(castVote('dc:9600', optB, 'Solo'), true);
+  assert.strictEqual(pollResults().options.find(o => o.id === optB)!.votes, before + 1);
+  assert.strictEqual((db.prepare(`SELECT user_key FROM votes WHERE user_key = 'dc:9600'`).get() as any).user_key, 'dc:9600');
 });
 
 test('Discord poll text escapes markdown', async () => {
