@@ -29,6 +29,11 @@
 | `DISCORD_LEVEL_ROLES` | необязательно: роли за уровни, `уровень:roleId` через запятую, напр. `5:123…,10:456…`. Держится только высшая достигнутая роль. Боту нужно право Manage Roles, его роль — выше этих ролей |
 | `DISCORD_CHAMPION_ROLE_ID` | необязательно: роль «Чемпион недели», каждый понедельник переходит к №1 прошлой недели |
 | `DISCORD_GUILD_ID` | необязательно: сервер для ролей (по умолчанию первый сервер бота) |
+| `DISCORD_PRIVILEGED_INTENTS` | необязательно: `0` — не просить Server Members / Message Content. По умолчанию просит, а если они выключены в Developer Portal, бот сам переподключается без них (без приветствия в ЛС и идей из обычных сообщений) |
+| `DISCORD_AUTO_ROLES` | необязательно: `0` — не создавать роли сами. По умолчанию бот создаёт «✅ Участник / Member», «🔞 18+» и роли уровней, если их нет |
+| `DISCORD_MEMBER_ROLE_ID`, `DISCORD_ADULT_ROLE_ID` | необязательно: id ролей вместо поиска по имени |
+| `DISCORD_ART_CHANNEL_ID`, `DISCORD_ANNOUNCE_CHANNEL_ID`, `DISCORD_IDEAS_CHANNEL_ID`, `DISCORD_RULES_CHANNEL_ID`, `DISCORD_GENERAL_CHANNEL_ID` | необязательно: id каналов; по умолчанию ищутся по имени (#арты, #объявления, #идеи-артов, #правила, #основной) |
+| `DISCORD_ART_OF_WEEK_AT` | необязательно: когда «Арт недели», формат как `GALLERY_WEEK_TOP_AT`, по умолчанию `sun 20:30` (Екатеринбург). `DISCORD_ART_OF_WEEK=0` выключает |
 | `PUBLIC_URL` | необязательно; по умолчанию `https://$RAILWAY_PUBLIC_DOMAIN` |
 | `DATA_DIR` | папка БД, по умолчанию `/data` в Docker |
 | `GALLERY_ART_OF_DAY_POST` | необязательно: `1` / `true` / `yes` — один раз в сутки постить арт дня в привязанный канал. Пусто — не постить |

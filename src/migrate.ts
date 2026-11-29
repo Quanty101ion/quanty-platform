@@ -260,6 +260,33 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       db.exec(`UPDATE gallery_arts SET thumb_file_id = '' WHERE thumb_px = 0 AND thumb_file_id != ''`);
     },
   },
+  {
+    // Discord server update: idea posts in #идеи-артов (👍 count per message) and the weekly
+    // "art of the week" claim (one row per week, the row is the idempotency key).
+    version: 24,
+    name: 'discord_ideas_and_art_of_week',
+    up() {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS dc_idea_posts (
+          message_id TEXT PRIMARY KEY,
+          idea_id INTEGER NOT NULL,
+          channel_id TEXT NOT NULL DEFAULT '',
+          likes INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS dc_idea_posts_idea ON dc_idea_posts (idea_id);
+        CREATE TABLE IF NOT EXISTS dc_art_of_week (
+          week_key TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          message_id TEXT NOT NULL DEFAULT '',
+          winner_json TEXT NOT NULL DEFAULT '',
+          error TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

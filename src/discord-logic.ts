@@ -5,6 +5,7 @@ import { bilingual } from './i18n.ts';
 import { weekStats, addIdea, getIdea, IDEA, type ArtInfo } from './features.ts';
 import { isDiscordOwner } from './auth.ts';
 import { listPolls, pollView, castPollVote, listPublicIdeas, voteIdea, listContests, contestView, submitEntry, castContestVote, discordCreatedMs, type PollView } from './votes.ts';
+import { LEVEL_ROLES } from './discord-server.ts';
 import { getProfile, weeklyTop, allTimeTop, linkDiscord, setXpOptOut, isXpOptedOut, bar10, discordKeyFor, type LevelUpEvent } from './community.ts';
 
 const COLOR = 0x9333ea;
@@ -13,12 +14,12 @@ export const inviteUrl = (appId: string) => `https://discord.com/oauth2/authoriz
 
 export const COMMANDS = [
   { name: 'vote', description: 'Голосование за следующий арт Кванти' },
-  { name: 'idea', description: 'Предложить идею арта', options: [{ type: 3, name: 'text', description: `Идея (до ${IDEA.max} символов)`, required: true, max_length: IDEA.max }] },
+  { name: 'idea', description: 'Предложить идею арта', description_localizations: { 'en-US': 'Suggest an art idea', 'en-GB': 'Suggest an art idea' }, options: [{ type: 3, name: 'text', description: `Идея (до ${IDEA.max} символов)`, description_localizations: { 'en-US': `Idea (up to ${IDEA.max} characters)`, 'en-GB': `Idea (up to ${IDEA.max} characters)` }, required: true, max_length: IDEA.max }] },
   { name: 'stats', description: 'Статистика голосов за неделю' },
   { name: 'status', description: 'Статус ноутбука (только владелец)' },
   { name: 'tasks', description: 'Список задач (только владелец)' },
-  { name: 'rank', description: 'Мой уровень, XP и достижения', options: [{ type: 6, name: 'user', description: 'Чей профиль (по умолчанию твой)', required: false }] },
-  { name: 'top', description: 'Таблица лидеров', options: [{ type: 3, name: 'period', description: 'Неделя или всё время', required: false, choices: [{ name: 'неделя', value: 'week' }, { name: 'всё время', value: 'all' }] }] },
+  { name: 'rank', description: 'Мой уровень, XP и достижения', description_localizations: { 'en-US': 'My level, XP and achievements', 'en-GB': 'My level, XP and achievements' }, options: [{ type: 6, name: 'user', description: 'Чей профиль (по умолчанию твой)', description_localizations: { 'en-US': 'Whose profile (yours by default)', 'en-GB': 'Whose profile (yours by default)' }, required: false }] },
+  { name: 'top', description: 'Таблица лидеров', description_localizations: { 'en-US': 'Leaderboard', 'en-GB': 'Leaderboard' }, options: [{ type: 3, name: 'period', description: 'Неделя или всё время', description_localizations: { 'en-US': 'Week or all time', 'en-GB': 'Week or all time' }, required: false, choices: [{ name: 'неделя / week', value: 'week' }, { name: 'всё время / all time', value: 'all' }] }] },
   { name: 'link', description: 'Связать с Telegram (код из /link в @Quanty101bot)', options: [{ type: 3, name: 'code', description: '6-значный код', required: true, min_length: 6, max_length: 6 }] },
   { name: 'xp', description: 'Участвовать в XP', options: [{ type: 3, name: 'mode', description: 'on — включить, off — выключить', required: true, choices: [{ name: 'включить', value: 'on' }, { name: 'выключить', value: 'off' }] }] },
   { name: 'setlevelchannel', description: 'Канал для анонсов новых уровней (только владелец)', options: [{ type: 7, name: 'channel', description: 'Текстовый канал (по умолчанию — текущий)', channel_types: [0, 5], required: false }] },
@@ -99,12 +100,12 @@ export async function handleCommand(c: Cmd, deps: Deps): Promise<any> {
     case 'top': return topPayload(c.period === 'all' ? 'all' : 'week');
     case 'link': {
       const r = linkDiscord(`dc:${c.userId}`, c.code || c.text || '');
-      return { content: r.ok ? `🔗 Готово! Discord и Telegram связаны${r.mergedXp ? `, перенесено ${r.mergedXp} XP` : ''}. Уровень теперь общий.` : `⚠️ ${r.error}`, ephemeral: true };
+      return { content: r.ok ? `🔗 Готово! Discord и Telegram связаны${r.mergedXp ? `, перенесено ${r.mergedXp} XP` : ''}. Уровень теперь общий.\n🔗 Done! Discord and Telegram are linked${r.mergedXp ? `, ${r.mergedXp} XP moved` : ''}. One shared level now.` : `⚠️ ${r.error}`, ephemeral: true };
     }
     case 'xp': {
       const off = c.mode === 'off';
       setXpOptOut(`dc:${c.userId}`, off);
-      return { content: off ? '🚫 XP выключен: ты не получаешь XP и не попадаешь в топы. Вернуть: /xp on' : '✅ XP снова включён.', ephemeral: true };
+      return { content: off ? '🚫 XP выключен: ты не получаешь XP и не попадаешь в топы. Вернуть: /xp on\n🚫 XP off: no XP and no leaderboards. Turn back on: /xp on' : '✅ XP снова включён. / XP is on again.', ephemeral: true };
     }
     case 'setlevelchannel': {
       if (!isDiscordOwner(c.userId)) return { content: NOT_OWNER, ephemeral: true };
@@ -257,7 +258,7 @@ export function handleSelect(customId: string, values: string[], userId: string,
 /** Cross-post payload for a published art. */
 export function crosspostPayload(info: ArtInfo, hasImage: boolean) {
   return {
-    embeds: [{ title: '🎨 Новый арт Кванти!', description: info.caption.slice(0, 1500) || undefined, url: info.url || undefined, color: COLOR, ...(hasImage ? { image: { url: 'attachment://art.jpg' } } : {}) }],
+    embeds: [{ title: '🎨 Новый арт Кванти! / New Quanty art!', description: info.caption.slice(0, 1500) || undefined, url: info.url || undefined, color: COLOR, ...(hasImage ? { image: { url: 'attachment://art.jpg' } } : {}) }],
   };
 }
 
@@ -268,25 +269,31 @@ export function rankPayload(userId: string, name: string) {
   const titleName = mdEscape(String(name || 'Участник').slice(0, 80));
   return { embeds: [{
     title: `🏆 ${titleName}`.slice(0, 250), color: COLOR,
-    description: `**Уровень ${p.level}** · ${p.xp} XP\n\`${bar10(p.pct)}\` ${p.xp - p.levelFrom}/${p.levelTo - p.levelFrom} до ${p.level + 1}\n🔥 За неделю: **${p.weekXp}** XP` +
-      (p.optedOut ? '\n🚫 XP выключен' : '') + (p.userKey.startsWith('dc:') ? '\n🔗 Telegram не связан: /link' : ''),
-    fields: [{ name: `Достижения ${got.length}/${p.achievements.length}`, value: got.length ? got.map(a => `${a.icon} ${a.title}`).join('\n').slice(0, 1000) : 'пока нет' }],
+    description: `**Уровень / Level ${p.level}** · ${p.xp} XP${tierName(p.level) ? ` · ${tierName(p.level)}` : ''}\n\`${bar10(p.pct)}\` ${p.xp - p.levelFrom}/${p.levelTo - p.levelFrom} до / to ${p.level + 1}\n🔥 За неделю / This week: **${p.weekXp}** XP` +
+      (p.optedOut ? '\n🚫 XP выключен / XP off' : '') + (p.userKey.startsWith('dc:') ? '\n🔗 Telegram не связан / not linked: /link' : ''),
+    fields: [{ name: `Достижения / Achievements ${got.length}/${p.achievements.length}`, value: got.length ? got.map(a => `${a.icon} ${a.title}`).join('\n').slice(0, 1000) : 'пока нет / none yet' }],
   }], ephemeral: true };
 }
 export function topPayload(period: 'week' | 'all') {
   const medal = (n: number) => ['🥇', '🥈', '🥉'][n - 1] || `${n}.`;
   const rows = period === 'all'
-    ? allTimeTop(10).map(r => `${medal(r.place)} **${mdEscape(r.name)}** — ур. ${r.level}, ${r.xp} XP`)
+    ? allTimeTop(10).map(r => `${medal(r.place)} **${mdEscape(r.name)}** — ур./lvl ${r.level}, ${r.xp} XP`)
     : weeklyTop(10).map(r => `${medal(r.place)} **${mdEscape(r.name)}** — ${r.weekXp} XP`);
-  return { embeds: [{ title: period === 'all' ? '🏛 Топ за всё время' : '🔥 Топ недели', color: COLOR, description: rows.join('\n') || 'Пока пусто — голосуй и предлагай идеи!' }] };
+  return { embeds: [{ title: period === 'all' ? '🏛 Топ за всё время / All-time top' : '🔥 Топ недели / Top of the week', color: COLOR, description: rows.join('\n') || 'Пока пусто — голосуй и предлагай идеи!\nEmpty so far: vote and suggest ideas!' }] };
 }
 /** Discord user id for a canonical key (dc:<id> or a tg: key linked to Discord). */
 export function discordIdFor(userKey: string): string | null {
   const k = userKey.startsWith('dc:') ? userKey : discordKeyFor(userKey);
   return k ? k.slice(3) : null;
 }
+/** Name of the highest level role reached (🦊 Лисёнок / Kit ...), or ''. */
+export const tierName = (level: number) => [...LEVEL_ROLES].reverse().find(r => level >= (r.level || 0))?.name || '';
+const tierLine = (level: number, prev: number) => {
+  const t = tierName(level);
+  return t && t !== tierName(prev) ? `\n🏅 Новая роль / New role: **${t}**` : '';
+};
 export const levelUpPayload = (e: LevelUpEvent, discordId: string) => ({
-  content: `🎉 <@${discordId}> достиг **${e.level} уровня**! (${e.xp} XP)`, allowed_mentions: { users: [discordId] },
+  content: `🎉 <@${discordId}> достиг **${e.level} уровня**! (${e.xp} XP)${tierLine(e.level, e.prevLevel)}\n🎉 <@${discordId}> reached **level ${e.level}**! (${e.xp} XP)`, allowed_mentions: { users: [discordId] },
 });
 
 /** Escape Discord markdown/mentions in user-provided names. */
