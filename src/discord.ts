@@ -1,3 +1,4 @@
+import { errorBoth, errorEn } from './i18n.ts';
 import { COMMANDS, handleCommand, handleButton, handleSelect, crosspostPayload, crosspostChannelId, inviteUrl, setInviteUrl, levelChannelId, levelUpPayload, discordIdFor, kvGet, kvSet, isCommunityGuild } from './discord-logic.ts';
 import { awardXp, onLevelUp, rolePlan, lastWeekChampion, weekStart, rememberDiscordArt, isDiscordArt } from './community.ts';
 import { onArtPublished, addIdea, getIdea } from './features.ts';
@@ -343,7 +344,7 @@ async function connect(d: any, token: string, privileged: boolean) {
     if (!checkBot('dc', String(m.author.id), String(m.channelId), `idea-msg:${text.slice(0, 100)}`).ok) return;
     const r = addIdea('dc', `dc:${m.author.id}`, name, text);
     if (!r.ok) {
-      const warn = await m.reply({ content: `⚠️ ${r.error}\n(Idea not saved: too short, too long, duplicate or daily limit.)`, allowed_mentions: { replied_user: false } }).catch(() => null);
+      const warn = await m.reply({ content: errorEn(r.error) ? errorBoth(r.error) : `⚠️ ${r.error}\n⚠️ Idea not saved: too short, too long, duplicate or daily limit.`, allowed_mentions: { replied_user: false } }).catch(() => null);
       if (warn) setTimeout(() => warn.delete().catch(() => {}), 20_000).unref?.();
       return;
     }
@@ -418,7 +419,7 @@ async function connect(d: any, token: string, privileged: boolean) {
   async function publicIdea(i: any, text: string) {
     const name = i.member?.displayName || i.user.globalName || i.user.username;
     const r = addIdea('dc', `dc:${i.user.id}`, name, text);
-    if (!r.ok) return i.reply({ content: `⚠️ ${r.error}`, flags: 64 });
+    if (!r.ok) return i.reply({ content: errorBoth(r.error), flags: 64 });
     await i.reply(ideaPostPayload(r.id, name, String(getIdea(r.id)?.text || text)));
     const msg = await i.fetchReply().catch(() => null);
     if (msg?.id) { recordIdeaPost(msg.id, r.id, i.channelId); await msg.react(IDEA_LIKE).catch(() => {}); }
