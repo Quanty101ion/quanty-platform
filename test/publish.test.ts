@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
+import { createHash } from 'node:crypto';
 
 process.env.OWNER_TELEGRAM_ID = '6346641244';
 process.env.TELEGRAM_BOT_TOKEN = '999:TEST';
@@ -134,4 +135,39 @@ test('hourly cap', async () => {
   for (let i = 0; i < pub.LIMITS.perHour; i++) ins.run(Date.now(), 'x' + i);
   const r: any = await pub.publishPlainArt(jpeg(99));
   assert.strictEqual(r.status, 429);
+});
+
+test('the publish row is claimed before sendPhoto, and a retry does not send twice', async () => {
+  db.exec('DELETE FROM published_arts');
+  reset();
+  const sha = (n: number) => createHash('sha256').update(jpeg(n)).digest('hex');
+  const probe = db.prepare(`SELECT COUNT(*) c FROM published_arts WHERE status = 'publishing'`);
+  tgDelay = 30;
+  try {
+    const pending = pub.publishPlainArt(jpeg(70));
+    await new Promise(r => setTimeout(r, 10));
+    assert.strictEqual(Number((probe.get() as any).c), 1);
+    const first: any = await pending;
+    assert.strictEqual(first.ok, true);
+    assert.strictEqual((db.prepare(`SELECT status FROM published_arts WHERE id = ?`).get(first.id) as any).status, 'published');
+  } finally { tgDelay = 0; }
+
+  reset();
+  tgFail = 'network error: ETIMEDOUT';
+  const uncertain: any = await pub.publishPlainArt(jpeg(71));
+  assert.strictEqual(uncertain.uncertain, true);
+  assert.strictEqual((db.prepare(`SELECT status FROM published_arts WHERE sha = ?`).get(sha(71)) as any).status, 'publishing');
+  const again: any = await pub.publishPlainArt(jpeg(71));
+  assert.strictEqual(again.status, 409);
+  assert.strictEqual(by('sendPhoto').length, 1);
+  tgFail = null;
+
+  reset();
+  tgFail = 'Bad Request: PHOTO_INVALID_DIMENSIONS';
+  const bad: any = await pub.publishPlainArt(jpeg(72));
+  assert.strictEqual(bad.ok, false);
+  assert.strictEqual(db.prepare(`SELECT id FROM published_arts WHERE sha = ?`).get(sha(72)), undefined);
+  tgFail = null;
+  const retried: any = await pub.publishPlainArt(jpeg(72));
+  assert.strictEqual(retried.ok, true);
 });

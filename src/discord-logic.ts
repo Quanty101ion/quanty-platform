@@ -265,8 +265,9 @@ export function crosspostPayload(info: ArtInfo, hasImage: boolean) {
 export function rankPayload(userId: string, name: string) {
   const p = getProfile(`dc:${userId}`);
   const got = p.achievements.filter(a => a.unlocked);
+  const titleName = mdEscape(String(name || 'Участник').slice(0, 80));
   return { embeds: [{
-    title: `🏆 ${name}`.slice(0, 250), color: COLOR,
+    title: `🏆 ${titleName}`.slice(0, 250), color: COLOR,
     description: `**Уровень ${p.level}** · ${p.xp} XP\n\`${bar10(p.pct)}\` ${p.xp - p.levelFrom}/${p.levelTo - p.levelFrom} до ${p.level + 1}\n🔥 За неделю: **${p.weekXp}** XP` +
       (p.optedOut ? '\n🚫 XP выключен' : '') + (p.userKey.startsWith('dc:') ? '\n🔗 Telegram не связан: /link' : ''),
     fields: [{ name: `Достижения ${got.length}/${p.achievements.length}`, value: got.length ? got.map(a => `${a.icon} ${a.title}`).join('\n').slice(0, 1000) : 'пока нет' }],

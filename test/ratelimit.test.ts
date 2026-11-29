@@ -76,6 +76,20 @@ test('update ids are ignored only inside the ttl', () => {
   assert.strictEqual(rl.duplicateUpdate(undefined, T), false);
 });
 
+test('expired buckets and update ids are evicted, and the sweep timer can be stopped', () => {
+  rl.resetLimits();
+  assert.strictEqual(rl.checkBot('tg', 'sweep', 'c', '/a', T).ok, true);
+  rl.duplicateUpdate('tg:sweep', T);
+  assert.ok(rl.limitMapSizes().buckets >= 1);
+  assert.ok(rl.limitMapSizes().updates >= 1);
+  rl.sweepExpired(T + 120_000);
+  assert.strictEqual(rl.limitMapSizes().buckets, 0);
+  assert.strictEqual(rl.limitMapSizes().updates, 0);
+  rl.stopLimitSweep();
+  rl.stopLimitSweep();
+  rl.startLimitSweep();
+});
+
 test('owner (OWNER_TELEGRAM_ID / OWNER_DISCORD_ID) is not counted by bot or HTTP limits', () => {
   rl.resetLimits();
   process.env.OWNER_TELEGRAM_ID = '777';

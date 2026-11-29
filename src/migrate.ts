@@ -129,6 +129,15 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    version: 4,
+    name: 'published_arts_claim_status',
+    up() {
+      if (!tableExists('published_arts')) return;
+      addColumn('published_arts', 'status', `TEXT NOT NULL DEFAULT 'published'`);
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS published_arts_inflight ON published_arts (sha) WHERE status = 'publishing'`);
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

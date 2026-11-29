@@ -6,8 +6,9 @@
  */
 import { readEnvInt } from './net.ts';
 import { isDiscordOwner, isTelegramOwner } from './auth.ts';
+import { onShutdown } from './shutdown.ts';
 
-type Bucket = { start: number; count: number };
+type Bucket = { start: number; count: number; windowMs: number };
 const buckets = new Map<string, Bucket>();
 const dups = new Map<string, number>();
 const notices = new Map<string, number>();
@@ -36,18 +37,46 @@ function prune(map: Map<string, number>, now: number) {
 }
 
 export function hit(key: string, max: number, windowMs: number, now = Date.now()): { ok: boolean; retryAfterSec: number } {
-  if (buckets.size > 8000) {
-    for (const [k, b] of buckets) if (now - b.start > 120_000) buckets.delete(k);
-  }
+  if (buckets.size > 8000) sweepExpired(now);
   let b = buckets.get(key);
   if (!b || now - b.start >= windowMs) {
-    b = { start: now, count: 0 };
+    b = { start: now, count: 0, windowMs };
     buckets.set(key, b);
   }
   b.count++;
   if (b.count > max) return { ok: false, retryAfterSec: Math.max(1, Math.ceil((b.start + windowMs - now) / 1000)) };
   return { ok: true, retryAfterSec: 0 };
 }
+
+/** Drop expired buckets and TTL maps. Runs on a timer so idle keys do not stay forever. */
+export function sweepExpired(now = Date.now()) {
+  for (const [k, b] of buckets) if (now - b.start >= (b.windowMs || 60_000)) buckets.delete(k);
+  for (const [k, until] of dups) if (until <= now) dups.delete(k);
+  for (const [k, until] of notices) if (until <= now) notices.delete(k);
+  for (const [k, until] of updates) if (until <= now) updates.delete(k);
+}
+
+export function limitMapSizes() {
+  return { buckets: buckets.size, dups: dups.size, notices: notices.size, updates: updates.size };
+}
+
+const SWEEP_MS = 60_000;
+let sweepTimer: ReturnType<typeof setInterval> | null = null;
+
+export function startLimitSweep(everyMs = SWEEP_MS) {
+  if (sweepTimer) return;
+  const t = setInterval(() => { try { sweepExpired(); } catch { /* map mutation during shutdown */ } }, everyMs);
+  t.unref?.();
+  sweepTimer = t;
+}
+
+export function stopLimitSweep() {
+  if (sweepTimer) clearInterval(sweepTimer);
+  sweepTimer = null;
+}
+
+startLimitSweep();
+onShutdown(stopLimitSweep, 'ratelimit');
 
 function isDup(key: string, windowMs: number, now: number): boolean {
   prune(dups, now);

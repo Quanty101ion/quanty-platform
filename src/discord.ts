@@ -15,6 +15,9 @@ let discordClient: { destroy: () => Promise<void> | void } | null = null;
 let championTimer: ReturnType<typeof setInterval> | null = null;
 let discordStopped = false;
 
+/** Tests: a fake gateway client, so shutdown can be asserted without logging in. */
+export function _setDiscordClient(c: { destroy: () => Promise<void> | void } | null) { discordClient = c; }
+
 /** Stop the gateway client and its timers. Safe to call before/while startDiscord() runs. */
 export async function stopDiscord() {
   discordStopped = true;

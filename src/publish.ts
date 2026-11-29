@@ -28,9 +28,11 @@ CREATE TABLE IF NOT EXISTS published_arts (
   tg_reactions INTEGER,
   discord_reactions INTEGER,
   stats_at INTEGER NOT NULL DEFAULT 0,
-  source TEXT NOT NULL DEFAULT 'api'
+  source TEXT NOT NULL DEFAULT 'api',
+  status TEXT NOT NULL DEFAULT 'published'
 );`);
 migrate();
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS published_arts_inflight ON published_arts (sha) WHERE status = 'publishing'`);
 backfillPublishedArts();
 
 export const MAX_BYTES = 10 * 1024 * 1024;
@@ -78,33 +80,67 @@ export function publishPlainArt(bytes: Uint8Array, opts: PublishOpts = {}): Prom
   return run;
 }
 
+const sourceOf = (opts: PublishOpts): 'api' | 'queue' | 'schedule' =>
+  opts.source === 'queue' || opts.source === 'schedule' ? opts.source : 'api';
+
+/** Drop a claim that never received a message id. A claim with a message id stays: the photo may already be in the channel. */
+function releaseClaim(id: number) {
+  db.prepare(`DELETE FROM published_arts WHERE id = ? AND status = 'publishing' AND tg_message_id IS NULL`).run(id);
+}
+
+/**
+ * Insert the publish row BEFORE sendPhoto. A second caller (retry, overlapping trigger, another process)
+ * hits the unique partial index or the existing row and does not send. `force` skips a finished post
+ * inside the dedupe window, but never an in-flight claim.
+ */
+function claimPublish(sha: string, now: number, source: string, force: boolean): { ok: true; id: number } | { ok: false; status: number; error: string } {
+  db.prepare(`DELETE FROM published_arts WHERE sha = ? AND status = 'publishing' AND tg_message_id IS NULL AND ts <= ?`).run(sha, now - LIMITS.dedupeMs);
+  const inflight = db.prepare(`SELECT id FROM published_arts WHERE sha = ? AND status = 'publishing' AND ts > ? ORDER BY id DESC LIMIT 1`).get(sha, now - LIMITS.dedupeMs) as { id: number } | undefined;
+  if (inflight) return { ok: false, status: 409, error: `Этот файл уже публикуется (#${inflight.id}). Повтор не отправляется, чтобы не было дубля` };
+  if (!force) {
+    const dup = db.prepare(`SELECT id FROM published_arts WHERE sha = ? AND ts > ? AND status = 'published' ORDER BY id DESC LIMIT 1`).get(sha, now - LIMITS.dedupeMs) as { id: number } | undefined;
+    if (dup) return { ok: false, status: 409, error: `Этот файл уже публиковался (#${dup.id}). Для повтора добавь ?force=1` };
+  }
+  try {
+    const id = Number(db.prepare(`INSERT INTO published_arts (ts, sha, source, status) VALUES (?, ?, ?, 'publishing')`).run(now, sha, source).lastInsertRowid);
+    return { ok: true, id };
+  } catch (e) {
+    if (/UNIQUE/i.test(String((e as { message?: string })?.message))) {
+      const row = db.prepare(`SELECT id FROM published_arts WHERE sha = ? AND status = 'publishing' ORDER BY id DESC LIMIT 1`).get(sha) as { id: number } | undefined;
+      return { ok: false, status: 409, error: `Этот файл уже публикуется (#${row?.id ?? '?'}). Повтор не отправляется, чтобы не было дубля` };
+    }
+    throw e;
+  }
+}
+
 async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishResult> {
   const img = sniffImage(bytes);
   if (!bytes.length || !img) return { ok: false, status: 400, error: 'Нужна картинка JPEG, PNG или WEBP' };
   if (bytes.length > MAX_BYTES) return { ok: false, status: 413, error: 'Файл больше 10 МБ (лимит Telegram)' };
   const sha = createHash('sha256').update(bytes).digest('hex');
   const now = Date.now();
-  if (!opts.force) {
-    const dup = db.prepare('SELECT id FROM published_arts WHERE sha = ? AND ts > ? ORDER BY id DESC LIMIT 1').get(sha, now - LIMITS.dedupeMs) as any;
-    if (dup) return { ok: false, status: 409, error: `Этот файл уже публиковался (#${dup.id}). Для повтора добавь ?force=1` };
-  }
-  if (Number((db.prepare('SELECT COUNT(*) c FROM published_arts WHERE ts > ?').get(now - 3_600_000) as any).c) >= LIMITS.perHour)
+  if (Number((db.prepare(`SELECT COUNT(*) c FROM published_arts WHERE ts > ? AND status IN ('published', 'publishing')`).get(now - 3_600_000) as any).c) >= LIMITS.perHour)
     return { ok: false, status: 429, error: `Лимит: ${LIMITS.perHour} публикаций в час` };
   const ch = getChannel();
   if (!ch || !ch.canPost) return { ok: false, status: 409, error: 'Канал не привязан или у бота нет права публикации' };
+  const source = sourceOf(opts);
+  const claim = claimPublish(sha, now, source, !!opts.force);
+  if (!claim.ok) return claim;
 
-  // 1) Telegram: photo only, no caption, no buttons
+  // 1) Telegram: photo only, no caption, no buttons. The row already exists, so a retry will not send again.
   const r = await callApi('sendPhoto', { chat_id: ch.id, photo: bytes });
   if (!r.ok) {
     const desc = String(r.description || 'sendPhoto failed');
     const error = `Telegram: ${desc}`;
     if (Number(r.error_code) === 429) {
+      releaseClaim(claim.id);
       const retryAfter = Math.max(1, Math.min(3_600, Number(r.parameters?.retry_after) || 1));
       logPublishError({ stage: 'telegram', status: 429, error, sha });
       return { ok: false, status: 429, error, retryAfter };
     }
     // "network error:" is how tg() reports a failed fetch, including a timeout after the body may have been sent.
     const uncertain = /^network error:/i.test(desc);
+    if (!uncertain) releaseClaim(claim.id);
     logPublishError({ stage: 'telegram', status: 502, error, sha });
     await reportError('publish', error).catch(() => {});
     return uncertain ? { ok: false, status: 502, error, uncertain: true } : { ok: false, status: 502, error };
@@ -112,8 +148,8 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
   const mid = Number(r.result.message_id);
   const url = postUrl(ch, mid);
   savePost(ch.id, mid, 'art_plain'); // no auto-comment under plain posts
-  const source = opts.source === 'queue' || opts.source === 'schedule' ? opts.source : 'api';
-  const id = Number(db.prepare('INSERT INTO published_arts (ts, sha, tg_message_id, tg_url, source) VALUES (?, ?, ?, ?, ?)').run(now, sha, mid, url, source).lastInsertRowid);
+  const id = claim.id;
+  db.prepare(`UPDATE published_arts SET status = 'published', tg_message_id = ?, tg_url = ? WHERE id = ?`).run(mid, url, id);
   const photos = Array.isArray(r.result?.photo) ? r.result.photo : [];
   const fileId = String(photos.at?.(-1)?.file_id || '');
   const thumbFileId = String(photos[0]?.file_id || '');

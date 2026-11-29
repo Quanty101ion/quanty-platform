@@ -7,7 +7,7 @@
  * idea likes call awardXp('like_given' | 'like_received') from community.ts.
  */
 import { db, emitVoteCast } from './db.ts';
-import { awardXp, resolveKey } from './community.ts';
+import { awardXp, discordKeyFor, migrateLinkedDiscordVotes, resolveKey } from './community.ts';
 import { h as escHtml } from './format.ts';
 
 const DAY = 86_400_000;
@@ -21,10 +21,17 @@ export type Viewer = { userKey?: string; reveal?: boolean };
 
 const fail = (status: number, error: string): Fail => ({ ok: false, error, status });
 const sameUser = (a: string, b: string) => !!a && !!b && resolveKey(a) === resolveKey(b);
-/** Canonical id plus the raw platform key, so a linked Discord vote matches the Telegram ballot. */
+/** Canonical id, the raw platform key, and the linked Discord id, so one person is one ballot from either side. */
 function identityKeys(userKey: string): string[] {
   const key = resolveKey(userKey);
-  return key === userKey ? [key] : [key, userKey];
+  const keys = new Set<string>();
+  if (key) keys.add(key);
+  if (userKey) keys.add(userKey);
+  if (key.startsWith('tg:')) {
+    const dc = discordKeyFor(key);
+    if (dc) keys.add(dc);
+  }
+  return keys.size ? [...keys] : [userKey || key];
 }
 const inList = (keys: string[]) => keys.map(() => '?').join(',');
 
@@ -164,6 +171,7 @@ export function backfillAccounts() {
 }
 
 migrate();
+migrateLinkedDiscordVotes();
 
 // ---------- accounts ----------
 /** Discord snowflake → account creation time. Telegram ids are not snowflakes. */
