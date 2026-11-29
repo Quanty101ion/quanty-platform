@@ -21,7 +21,7 @@ import { addToInbox, approveInbox, cancelInbox, inboxImage, listInbox, rejectInb
 import { publishStats, setArtXUrl } from './artmeta.ts';
 import * as backups from './backup.ts';
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
-import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler } from './gallery.ts';
+import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 
@@ -350,13 +350,27 @@ export const server = createServer(async (req, res) => {
       const strip = ({ userKey, ...r }: any) => r; // never expose user ids publicly
       return json(res, 200, { period, top: (period === 'all' ? allTimeTop(10) : weeklyTop(10)).map(strip) });
     }
-    if (p === '/api/profile' || p === '/api/link-code' || p === '/api/xp-optout') {
+    if (p === '/api/profile' || p === '/api/profile/likes' || p === '/api/link-code' || p === '/api/xp-optout') {
       const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Только из Telegram Mini App' });
       const key = `tg:${user.id}`;
+      if (m === 'GET' && p === '/api/profile/likes') {
+        const pageRaw = url.searchParams.get('page');
+        let page = 1;
+        if (pageRaw != null && pageRaw !== '') {
+          if (!/^[1-9]\d*$/.test(pageRaw) || Number(pageRaw) > 100000) return json(res, 400, { error: 'Некорректная страница' });
+          page = Number(pageRaw);
+        }
+        return json(res, 200, listLikedByUser(user.id, page));
+      }
       if (m === 'GET' && p === '/api/profile') {
         const { userKey, ...prof } = getProfile(key);
-        return json(res, 200, { ...prof, rules: Object.fromEntries(Object.entries(XP_RULES).map(([k, r]) => [k, { xp: r.xp, title: r.title }])) });
+        return json(res, 200, {
+          ...prof,
+          name: user.name || prof.name,
+          photoUrl: user.photoUrl ?? null,
+          rules: Object.fromEntries(Object.entries(XP_RULES).map(([k, r]) => [k, { xp: r.xp, title: r.title }])),
+        });
       }
       if (m === 'POST' && p === '/api/link-code') return json(res, 200, { code: createLinkCode(key), ttlSec: 600 });
       if (m === 'POST' && p === '/api/xp-optout') {

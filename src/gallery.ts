@@ -312,6 +312,38 @@ function listArts(page: number, sort: 'new' | 'top', tag: string, userId: number
   };
 }
 
+export type LikedArt = PublicArt & { likedAt: string };
+
+/** Arts this Telegram user liked, newest like first. Hidden arts and arts without a file are omitted. */
+export function listLikedByUser(userId: number, page: number) {
+  const safePage = Number.isInteger(page) && page > 0 ? page : 1;
+  const empty = { arts: [] as LikedArt[], page: safePage, pageSize: PAGE_SIZE, pages: 0, total: 0, hasMore: false };
+  if (!Number.isInteger(userId) || userId <= 0) return empty;
+  if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gallery_likes'`).get()) return empty;
+  const hasPub = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'published_arts'`).get();
+  const join = hasPub ? 'LEFT JOIN published_arts p ON p.id = g.published_id' : '';
+  const xurl = hasPub ? `COALESCE(p.x_url, '')` : `''`;
+  const where = `FROM gallery_likes l JOIN gallery_arts g ON g.id = l.art_id ${join} WHERE l.user_id = ? AND ${VISIBLE}`;
+  const total = Number((db.prepare(`SELECT COUNT(*) c ${where}`).get(userId) as { c?: number }).c || 0);
+  const pages = total === 0 ? 0 : Math.ceil(total / PAGE_SIZE);
+  const rows = db.prepare(`
+    SELECT g.id, g.file_id, g.url, g.created_at, g.tags, ${xurl} AS x_url,
+      g.title, g.caption, g.author_name,
+      (SELECT COUNT(*) FROM gallery_likes x WHERE x.art_id = g.id) AS likes,
+      1 AS liked, l.created_at AS liked_at
+    ${where}
+    ORDER BY l.created_at DESC, g.id DESC
+    LIMIT ? OFFSET ?`).all(userId, PAGE_SIZE, (safePage - 1) * PAGE_SIZE) as any[];
+  return {
+    arts: rows.map(r => ({ ...toPublic(r), likedAt: new Date(Number(r.liked_at)).toISOString() })),
+    page: safePage,
+    pageSize: PAGE_SIZE,
+    pages,
+    total,
+    hasMore: safePage < pages,
+  };
+}
+
 function getArtRow(id: number, userId: number | null) {
   return db.prepare(`${ART_SELECT} WHERE g.id = ? AND g.hidden = 0`).get(userId ?? 0, id) as any;
 }
