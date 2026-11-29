@@ -79,6 +79,9 @@ export function safeConnectError(e: unknown): boolean {
   walkErrors(e, err => {
     const code = typeof err.code === 'string' ? err.code : '';
     if (SAFE_CONNECT_ERRORS.has(code) || err.name === 'ConnectTimeoutError') hit = true;
+    // ETIMEDOUT while connecting (Happy Eyeballs: AggregateError from internalConnectMultiple, syscall 'connect'):
+    // the TCP connection was never established, so the request never reached the server.
+    if (code === 'ETIMEDOUT' && (err.syscall === 'connect' || /internalConnectMultiple/.test(String(err.stack || '')))) hit = true;
   });
   return hit;
 }

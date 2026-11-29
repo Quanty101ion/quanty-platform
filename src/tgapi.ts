@@ -2,6 +2,22 @@ import { errorCode, fetchWithTimeout, logError, netAttempts, readEnvInt, redact,
 
 export const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 
+// ---------- delivery counters (admin metrics + owner alert on a burst of failures) ----------
+export type TgStats = { calls: number; ok: number; failed: number; network: number; retries: number; lastError: string | null; lastFailedAt: number | null; byMethod: Record<string, { ok: number; failed: number }> };
+const stats: TgStats = { calls: 0, ok: 0, failed: 0, network: 0, retries: 0, lastError: null, lastFailedAt: null, byMethod: {} };
+let failTimes: number[] = [];
+const bump = (method: string, ok: boolean) => {
+  const m = stats.byMethod[method] ??= { ok: 0, failed: 0 };
+  if (ok) { stats.ok++; m.ok++; } else { stats.failed++; m.failed++; stats.lastFailedAt = Date.now(); failTimes.push(Date.now()); if (failTimes.length > 500) failTimes = failTimes.slice(-500); }
+};
+/** Bot API delivery counters since start. Failures = calls that finally returned ok:false (after retries). */
+export function tgStats(): TgStats & { failedLast10m: number } {
+  const now = Date.now();
+  return { ...stats, byMethod: { ...stats.byMethod }, failedLast10m: failTimes.filter(t => now - t < 10 * 60_000).length };
+}
+/** Tests only. */
+export function _resetTgStats() { Object.assign(stats, { calls: 0, ok: 0, failed: 0, network: 0, retries: 0, lastError: null, lastFailedAt: null, byMethod: {} }); failTimes = []; }
+
 /** Named upload. A bare Uint8Array stays a JPEG (photos); this form is for other files, such as a SQLite backup. */
 export type TgUpload = { bytes: Uint8Array; filename: string; mime?: string };
 function isUpload(v: unknown): v is TgUpload {
@@ -67,7 +83,9 @@ export async function tg(method: string, body: Record<string, unknown> = {}) {
     }
     return { method: 'POST', body: fd };
   };
+  stats.calls++;
   for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt > 0) stats.retries++;
     try {
       const r = await fetchWithTimeout(`https://api.telegram.org/bot${TOKEN}/${method}`, build(), timeoutMs);
       const j: any = await r.json().catch(() => ({ ok: false, error_code: r.status }));
@@ -75,7 +93,8 @@ export async function tg(method: string, body: Record<string, unknown> = {}) {
         const d = retryAfterResponse(method, r.status, j, attempt);
         if (d.retry) { await sleep(d.waitMs); continue; }
       }
-      if (!j.ok) console.error(redact(`[tg] ${method} failed: ${j.description || r.status}`));
+      if (!j.ok) { console.error(redact(`[tg] ${method} failed: ${j.description || r.status}`)); stats.lastError = redact(`${method}: ${j.description || r.status}`).slice(0, 200); }
+      bump(method, !!j.ok);
       return j;
     } catch (e) {
       if (attempt + 1 < attempts && retryAfterError(method, e)) {
@@ -84,8 +103,10 @@ export async function tg(method: string, body: Record<string, unknown> = {}) {
       }
       const code = errorCode(e);
       logError('tg', `${method} network error: ${code}`);
+      stats.network++; stats.lastError = `${method}: network error ${code}`; bump(method, false);
       return { ok: false, description: `network error: ${code}` };
     }
   }
+  stats.network++; bump(method, false);
   return { ok: false, description: 'network error: fetch failed' };
 }

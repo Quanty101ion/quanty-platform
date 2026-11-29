@@ -41,3 +41,43 @@ test('SigV4 PUT is deterministic and covers the payload', () => {
   assert.notStrictEqual(a.payloadHash, s3.signS3Put(cfg!, '/quanty-backups/quanty/quanty-20130524-000000.db', new Uint8Array([1]), now).payloadHash);
   assert.doesNotMatch(a.authorization, /wJalrXUtnFEMI/);
 });
+
+test('URL style: Railway bucket hosts default to virtual-hosted, others to path; env overrides', () => {
+  const rw = s3.s3BackupConfig({ ...base, BACKUP_S3_ENDPOINT: 'https://t3.storageapi.dev' })!;
+  assert.strictEqual(rw.urlStyle, 'virtual');
+  assert.deepStrictEqual(s3.s3Target(rw, 'quanty/quanty-20260101-000000.db'), { host: 'quanty-backups.t3.storageapi.dev', path: '/quanty/quanty-20260101-000000.db' });
+  assert.deepStrictEqual(s3.s3Target(rw, ''), { host: 'quanty-backups.t3.storageapi.dev', path: '/' });
+  const other = s3.s3BackupConfig(base)!;
+  assert.strictEqual(other.urlStyle, 'path');
+  assert.deepStrictEqual(s3.s3Target(other, 'a/b.db'), { host: 'storage.example', path: '/quanty-backups/a/b.db' });
+  assert.strictEqual(s3.s3BackupConfig({ ...base, BACKUP_S3_ENDPOINT: 'https://t3.storageapi.dev', BACKUP_S3_URL_STYLE: 'path' })!.urlStyle, 'path');
+  assert.strictEqual(s3.s3BackupConfig({ ...base, BACKUP_S3_URL_STYLE: 'virtual' })!.urlStyle, 'virtual');
+});
+
+test('ListObjectsV2 parsing and rotation plan keep the newest per kind and never touch foreign keys', () => {
+  const xml = `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>tok</NextContinuationToken>
+    <Contents><Key>quanty/quanty-20260101-030000.db</Key><Size>10</Size><LastModified>2026-01-01T00:00:00Z</LastModified></Contents>
+    <Contents><Key>quanty/a&amp;b.txt</Key><Size>1</Size></Contents></ListBucketResult>`;
+  const p = s3.parseListObjects(xml);
+  assert.strictEqual(p.next, 'tok');
+  assert.deepStrictEqual(p.objects.map(o => o.key), ['quanty/quanty-20260101-030000.db', 'quanty/a&b.txt']);
+  const objs = [
+    ...[1, 2, 3, 4, 5].map(d => ({ key: `quanty/quanty-2026010${d}-030000.db`, size: 1, lastModified: '' })),
+    ...[1, 2, 3].map(d => ({ key: `quanty/quanty-manual-2026010${d}-120000.db`, size: 1, lastModified: '' })),
+    { key: 'quanty/other.db', size: 1, lastModified: '' },
+    { key: 'elsewhere/quanty-20200101-000000.db', size: 1, lastModified: '' },
+  ];
+  const del = s3.planS3Rotation(objs, 'quanty/', 3, 1);
+  assert.deepStrictEqual(del.sort(), ['quanty/quanty-20260101-030000.db', 'quanty/quanty-20260102-030000.db', 'quanty/quanty-manual-20260101-120000.db', 'quanty/quanty-manual-20260102-120000.db'].sort());
+  assert.ok(!s3.planS3Rotation(objs, 'quanty/', 1, 1, 'quanty/quanty-20260101-030000.db').includes('quanty/quanty-20260101-030000.db'));
+});
+
+test('signS3 covers the query string and the virtual host', () => {
+  const cfg = s3.s3BackupConfig({ ...base, BACKUP_S3_ENDPOINT: 'https://t3.storageapi.dev' })!;
+  const now = new Date('2026-01-01T00:00:00Z');
+  const a = s3.signS3(cfg, 'GET', 'quanty-backups.t3.storageapi.dev', '/', { 'list-type': '2', prefix: 'quanty/' }, new Uint8Array(), now);
+  const b = s3.signS3(cfg, 'GET', 'quanty-backups.t3.storageapi.dev', '/', { 'list-type': '2', prefix: 'other/' }, new Uint8Array(), now);
+  assert.notStrictEqual(a.authorization, b.authorization);
+  assert.match(a.authorization, /SignedHeaders=host;x-amz-content-sha256;x-amz-date/);
+  assert.strictEqual(s3.canonicalQuery({ b: '1', a: 'x y/' }), 'a=x%20y%2F&b=1');
+});

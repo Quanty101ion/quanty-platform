@@ -119,7 +119,8 @@ async function connect(d: any, token: string, privileged: boolean) {
   client.on('shardDisconnect', () => {
     if (isShuttingDown()) return;
     setDiscordStatus('disconnected');
-    reportError('discord', 'соединение с Discord разорвано').catch(() => {});
+    // Short drops reconnect by themselves; the monitor watcher alerts only on a long outage.
+    reportError('discord', 'соединение с Discord разорвано', { alert: false }).catch(() => {});
   });
   client.once('clientReady', async () => {
     setDiscordStatus('ready');

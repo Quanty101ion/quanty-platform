@@ -9,7 +9,7 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { db, restoredOnBoot } from './db.ts';
 import { ownerTelegramId } from './auth.ts';
-import { tg, TOKEN } from './tgapi.ts';
+import { tg, TOKEN, tgStats } from './tgapi.ts';
 import { errText, logError, redact } from './net.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { backupConfig, listBackupFiles, newestBackupMs, planBackup, stampIso, stampToMs } from './backup.ts';
@@ -189,6 +189,99 @@ export async function reportError(source: string, message: string, opts: { alert
   }
 }
 
+/**
+ * Owner notice that is not an error (start, recovery): same anti-spam book and sender as alerts,
+ * but not recorded in monitor_events, so it never counts towards the error-burst watcher.
+ */
+export async function notifyOwner(source: string, message: string, key = message): Promise<boolean> {
+  const text = redact(String(message || '')).slice(0, 900);
+  console.log(`[monitor] ${source}: ${text.replace(/\s+/g, ' ').slice(0, 200)}`);
+  if (!alertsEnabled()) return false;
+  const book = loadBook();
+  const decision = admitAlert(book, `${source}:${key}`, Date.now(), alertPolicy());
+  saveBook(book);
+  if (!decision.ok) return false;
+  try { return !!(await alertSender(`ℹ️ <b>Quanty</b>\n<code>${esc(source)}</code>\n${esc(text)}`)).ok; }
+  catch { return false; }
+}
+
+// ---------- watchers: memory, Discord outage, error bursts, Telegram delivery failures ----------
+export type WatchConfig = { memoryMb: number; discordDownMs: number; errorBurst: number; tgFailBurst: number; startupNotice: boolean };
+export function watchConfig(env: NodeJS.ProcessEnv = process.env): WatchConfig {
+  return {
+    memoryMb: positiveInt(env.MONITOR_MEMORY_MB, 450, 50, 65_536),
+    discordDownMs: positiveInt(env.MONITOR_DISCORD_DOWN_SEC, 300, 30, 86_400) * 1000,
+    errorBurst: positiveInt(env.MONITOR_ERROR_BURST, 10, 2, 10_000),
+    tgFailBurst: positiveInt(env.MONITOR_TG_FAIL_BURST, 5, 1, 10_000),
+    startupNotice: !OFF.has((env.MONITOR_STARTUP_NOTICE ?? '').trim().toLowerCase()),
+  };
+}
+export type WatchInput = {
+  now: number; rssMb: number; discordConfigured: boolean; discordState: DiscordState; discordBadSince: number | null;
+  errors10m: number; topSource: string | null; tgFailed10m: number; discordAlerted: boolean;
+};
+export type WatchAction = { kind: 'alert' | 'notice'; source: string; message: string };
+/** Pure decision for one watcher tick (unit-tested). Alerts still go through the cooldown book. */
+export function evaluateWatch(i: WatchInput, c: WatchConfig): { actions: WatchAction[]; discordAlerted: boolean } {
+  const actions: WatchAction[] = [];
+  if (i.rssMb > c.memoryMb) actions.push({ kind: 'alert', source: 'memory', message: `Высокая память: RSS ${Math.round(i.rssMb)} МБ (порог ${c.memoryMb} МБ)` });
+  let discordAlerted = i.discordAlerted;
+  const bad = i.discordConfigured && i.discordState !== 'ready' && i.discordState !== 'disabled';
+  if (bad && i.discordBadSince != null && i.now - i.discordBadSince >= c.discordDownMs && !discordAlerted) {
+    actions.push({ kind: 'alert', source: 'discord', message: `Discord-бот не на связи уже ${Math.round((i.now - i.discordBadSince) / 60_000)} мин (состояние: ${i.discordState})` });
+    discordAlerted = true;
+  }
+  if (!bad && discordAlerted) { actions.push({ kind: 'notice', source: 'discord', message: 'Discord-бот снова на связи ✅' }); discordAlerted = false; }
+  if (i.errors10m >= c.errorBurst) actions.push({ kind: 'alert', source: 'errors', message: `Повторяющиеся ошибки: ${i.errors10m} за 10 мин${i.topSource ? `, чаще всего ${i.topSource}` : ''}` });
+  if (i.tgFailed10m >= c.tgFailBurst) actions.push({ kind: 'alert', source: 'telegram-send', message: `Не доставлено ${i.tgFailed10m} запросов в Telegram за 10 мин` });
+  return { actions, discordAlerted };
+}
+
+let discordBadSince: number | null = null;
+let discordAlerted = false;
+let watchTimer: ReturnType<typeof setInterval> | null = null;
+export async function watchTick(now = Date.now()) {
+  const cfg = watchConfig();
+  const discordConfigured = !!process.env.DISCORD_BOT_TOKEN;
+  const state = !discordConfigured ? 'disabled' : discordState;
+  if (state === 'ready' || state === 'disabled') discordBadSince = null;
+  else if (discordBadSince == null) discordBadSince = now;
+  const since = now - 10 * 60_000;
+  let errors10m = 0, topSource: string | null = null;
+  try {
+    const rows = db.prepare(`SELECT source, COUNT(*) c FROM monitor_events WHERE ts > ? AND source NOT IN ('errors', 'memory', 'telegram-send') GROUP BY source ORDER BY c DESC`).all(since) as { source: string; c: number }[];
+    for (const r of rows) errors10m += Number(r.c);
+    topSource = rows[0]?.source ?? null;
+  } catch { /* db closed */ }
+  const r = evaluateWatch({
+    now, rssMb: process.memoryUsage().rss / 1_048_576, discordConfigured, discordState: state as DiscordState, discordBadSince,
+    errors10m, topSource, tgFailed10m: tgStats().failedLast10m, discordAlerted,
+  }, cfg);
+  discordAlerted = r.discordAlerted;
+  for (const a of r.actions) {
+    if (a.kind === 'notice') await notifyOwner(a.source, a.message).catch(() => {});
+    else await reportError(a.source, a.message).catch(() => {});
+  }
+  return r.actions;
+}
+export function startWatchers(everyMs = 60_000) {
+  if (watchTimer) return;
+  watchTimer = setInterval(() => { if (!isShuttingDown()) watchTick().catch(() => {}); }, everyMs);
+  watchTimer.unref?.();
+}
+export function stopWatchers() { if (watchTimer) clearInterval(watchTimer); watchTimer = null; }
+
+/** Start notice: deploy (new commit) or restart (same commit; says when it was not clean). */
+export function startupNotice(unclean: string | null, env: NodeJS.ProcessEnv = process.env): { message: string; key: string } {
+  const commit = String(env.RAILWAY_GIT_COMMIT_SHA || env.DEPLOY_REV || '').slice(0, 7);
+  const deployment = String(env.RAILWAY_DEPLOYMENT_ID || '').slice(0, 8);
+  const prev = kvGet('monitor.last_commit');
+  kvSet('monitor.last_commit', commit);
+  const kind = commit && prev !== commit ? 'деплой' : 'рестарт';
+  const lines = [`🚀 Quanty Hub запущен (${kind})`, commit ? `коммит ${commit}` : '', deployment ? `деплой ${deployment}` : '', unclean ? `⚠️ ${unclean}` : ''].filter(Boolean);
+  return { message: lines.join('\n'), key: `${kind}:${commit}:${deployment}:${unclean ? 'unclean' : 'clean'}` };
+}
+
 export function databaseBytes(dir = process.env.DATA_DIR || './data'): number {
   let n = 0;
   for (const name of ['quanty.db', 'quanty.db-wal', 'quanty.db-shm']) {
@@ -233,7 +326,9 @@ export function metrics() {
       mode: token ? 'full' : botId ? 'webhook-reply' : 'off',
       lastUpdateAt: lastTgAt ? new Date(lastTgAt).toISOString() : null,
       lastError: lastTgError,
+      delivery: tgStats(),
     },
+    memory: { rssMb: Math.round(process.memoryUsage().rss / 1_048_576), limitMb: watchConfig().memoryMb },
     discord: {
       configured: discordConfigured,
       state: !discordConfigured ? 'disabled' : discordState === 'unknown' ? 'starting' : discordState,
@@ -311,6 +406,7 @@ export function stopBeat() {
 export function stopMonitor() {
   markShuttingDown();
   stopBeat();
+  stopWatchers();
   if (crashing) return;
   try { markCleanExit(); } catch { /* db already closed */ }
 }
@@ -322,7 +418,11 @@ export function startMonitor() {
   if (restoredOnBoot?.ok) restoredFrom = restoredOnBoot.from;
   const msg = noteBoot();
   if (restoredOnBoot && !restoredOnBoot.ok) reportError('restore', `Восстановление при старте не выполнено: ${restoredOnBoot.error}`).catch(() => {});
-  if (msg) reportError('process', msg).catch(() => {});
+  // One message per start: deploy/restart (+ unclean exit). Still recorded as an event when unclean.
+  if (msg) reportError('process', msg, { alert: false }).catch(() => {});
+  if (watchConfig().startupNotice) { const n = startupNotice(msg); notifyOwner('start', n.message, n.key).catch(() => {}); }
+  else if (msg) reportError('process', msg).catch(() => {});
+  startWatchers();
   if (restoredFrom) reportError('restore', `База восстановлена из бэкапа при старте (${restoredFrom})`).catch(() => {});
   startBeat();
   onShutdown(stopMonitor, 'monitor');
@@ -332,6 +432,9 @@ export function startMonitor() {
 /** Tests only. */
 export function _resetMonitorForTests() {
   stopBeat();
+  stopWatchers();
+  discordBadSince = null;
+  discordAlerted = false;
   monitorStarted = false;
   stopping = false;
   crashing = false;
