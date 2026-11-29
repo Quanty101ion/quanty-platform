@@ -20,6 +20,7 @@ import { verifyInitData } from './telegram.ts';
 import { awardGalleryLike } from './xp-hook.ts';
 import { normalizeXUrl as normalizeXPostUrl } from './artmeta.ts';
 import { columnExists } from './migrate.ts';
+import { weekTopView } from './weektop.ts';
 import { hit, resetLimits } from './ratelimit.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { readEnvInt } from './net.ts';
@@ -368,7 +369,9 @@ function setLike(artId: number, user: { id: number; name: string }, on: boolean)
   const row = db.prepare('SELECT id, author_key, hidden FROM gallery_arts WHERE id = ?').get(artId) as any;
   if (!row || row.hidden) return { status: 404, body: { error: 'Арт не найден' } };
   if (on) {
-    const inserted = db.prepare('INSERT OR IGNORE INTO gallery_likes (art_id, user_id, created_at) VALUES (?, ?, ?)').run(artId, user.id, nowFn()).changes;
+    const inserted = columnExists('gallery_likes', 'user_key')
+      ? db.prepare('INSERT OR IGNORE INTO gallery_likes (art_id, user_id, created_at, user_key) VALUES (?, ?, ?, ?)').run(artId, user.id, nowFn(), `tg:${user.id}`).changes
+      : db.prepare('INSERT OR IGNORE INTO gallery_likes (art_id, user_id, created_at) VALUES (?, ?, ?)').run(artId, user.id, nowFn()).changes;
     if (inserted) {
       try { awardGalleryLike(artId, user, String(row.author_key || ''), nowFn()); }
       catch (e: any) { console.error('[gallery] xp', e?.message); }
@@ -653,6 +656,19 @@ export async function handleGallery(method: string, url: URL, auth: GalleryAuth 
     const row = getArtRow(pick.artId, userOf(auth)?.id ?? null);
     if (!row) return { status: 404, body: { error: 'В галерее пока нет артов' } };
     return { status: 200, body: { date: pick.date, art: toPublic(row) } };
+  }
+
+  if (p === '/api/gallery/week-top') {
+    if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
+    const view = weekTopView(nowFn());
+    const userId = userOf(auth)?.id ?? null;
+    const arts: (ReturnType<typeof toPublic> & { place: number; weekLikes: number })[] = [];
+    for (const item of view.arts) {
+      const row = getArtRow(item.id, userId);
+      if (!row) continue;
+      arts.push({ ...toPublic(row), place: item.place, weekLikes: item.likes });
+    }
+    return { status: 200, body: { week: view.week, from: view.from, to: view.to, tz: view.tz, posted: view.posted, arts } };
   }
 
   const one = /^\/api\/gallery\/(\d+)$/.exec(p);
