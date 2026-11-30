@@ -12,6 +12,7 @@ import { migrate } from './migrate.ts';
 import { logPublishError } from './artmeta.ts';
 import { reportError } from './monitor.ts';
 import { backfillPublishedArts, pickPhotoSizes, recordGalleryArt } from './gallery.ts';
+import { postArtToX, type XArtResult } from './xpost.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS published_arts (
@@ -42,6 +43,10 @@ export type DiscordResult = { status: 'sent' | 'skipped' | 'failed'; error?: str
 export type DiscordSender = (bytes: Uint8Array, filename: string) => Promise<{ status: 'sent' | 'skipped'; reason?: string; messageId?: string }>;
 let discordSender: DiscordSender = async () => ({ status: 'skipped', reason: 'Discord не подключён' });
 export const setDiscordSender = (f: DiscordSender) => { discordSender = f; };
+export type XArtPoster = (bytes: Uint8Array, mime: string) => Promise<XArtResult>;
+let xArtPoster: XArtPoster = (bytes, mime) => postArtToX(bytes, mime);
+/** Tests replace the X step. null restores the real one. */
+export const _setXArtPoster = (f: XArtPoster | null) => { xArtPoster = f || ((bytes, mime) => postArtToX(bytes, mime)); };
 
 /** Bearer check for the publish endpoint: ADMIN_TOKEN or the dedicated PUBLISH_KEY (scoped to this endpoint only). */
 export function isPublishAuth(authorization: string | undefined, env = process.env): boolean {
@@ -178,6 +183,24 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
   console.log(`[publish] art #${id} -> discord ${discord.status}${discord.error ? ` (${discord.error})` : ''}`);
   if (discord.status === 'failed') await reportError('publish', `Discord: ${discord.error || 'cross-post failed'}`).catch(() => {});
 
+  // 3) X (optional, X_ART_AUTOPOST=1 + keys): same file, after Telegram and Discord; never rolls them back.
+  // A link given by the caller means the X post already exists: nothing is posted twice.
+  let x: XArtResult;
+  if (opts.xUrl) x = { status: 'skipped', reason: 'ссылка на пост в X уже есть' };
+  else {
+    try { x = await xArtPoster(bytes, img.mime); }
+    catch (e: any) { x = { status: 'failed', error: String(e?.message || e).slice(0, 200) }; }
+  }
+  if (x.status === 'posted') {
+    db.prepare(`UPDATE published_arts SET x_url = ? WHERE id = ? AND x_url = ''`).run(x.url, id);
+    console.log(`[publish] art #${id} -> x posted`);
+  } else if (x.status === 'failed') {
+    console.error(redact(`[publish] art #${id}: X post failed (Telegram/Discord kept): ${x.error}`));
+    logPublishError({ stage: 'x', status: 502, error: x.error, sha, artId: id });
+    await reportError('publish', `X: ${x.error}`).catch(() => {});
+  }
+
   if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });
+  // The X result is not in the response (the publish contract stays id/telegram/discord); see x_url and publish_errors.
   return { ok: true, id, galleryId, telegram: { messageId: mid, url }, discord };
 }
