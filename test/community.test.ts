@@ -81,11 +81,13 @@ test('opt-out: no XP and hidden from boards', () => {
 });
 
 test('weekly board and last-week champion', () => {
-  const lastWeek = c.weekStart() - 2 * DAY;
+  // A fixed far-away week: other tests write XP at T0 and at the real clock, which must not leak into it.
+  const now = c.weekStart(Date.UTC(2030, 0, 16, 12)) + DAY;
+  const lastWeek = c.weekStart(now) - 2 * DAY;
   c.awardXp('tg:50', 'idea_accepted', { eventKey: 'idea:w1', name: 'Чемпион', now: lastWeek });
   c.awardXp('tg:51', 'idea_submitted', { eventKey: 'idea:w2', name: 'Второй', now: lastWeek });
-  assert.strictEqual(c.lastWeekChampion()?.userKey, 'tg:50');
-  assert.ok(!c.weeklyTop(50).some(r => r.userKey === 'tg:50' || r.userKey === 'tg:51')); // last week isn't in this week's top
+  assert.strictEqual(c.lastWeekChampion(now)?.userKey, 'tg:50');
+  assert.ok(!c.weeklyTop(50, now).some(r => r.userKey === 'tg:50' || r.userKey === 'tg:51')); // last week isn't in this week's top
 });
 
 test('linking Discord to Telegram merges XP and is one-to-one', () => {
