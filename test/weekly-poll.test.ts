@@ -57,15 +57,17 @@ test('planNextOptions: ideas first (max N, unused), then pool themes never used 
   assert.strictEqual(wp.planNextOptions({ ideas: [], history: all, usedIdeas: [], weekKey: 'x', maxIdeas: 0 }).options.length, 10);
 });
 
-test('bootstrap picks up the live poll: TG 443, Discord message 1576528112550674433, 10 options; schedule Monday 11:00 Ekb, off by default', () => {
+test('bootstrap picks up the live poll: TG 443, Discord message 1576528112550674433, 10 options; schedule Monday 00:00 Ekb, off by default', () => {
   const cur = wp.currentPoll();
   assert.strictEqual(cur.tg?.messageId, 443);
   assert.strictEqual(cur.dc?.messageId, '1576528112550674433');
   assert.strictEqual(cur.options.length, 10);
   const cfg = wp.weeklyPollConfig({});
-  assert.deepStrictEqual([cfg.enabled, cfg.weekday, cfg.hour, cfg.minute], [false, 1, 11, 0]);
+  assert.deepStrictEqual([cfg.enabled, cfg.weekday, cfg.hour, cfg.minute], [false, 1, 0, 0]);
   assert.strictEqual(wp.weeklyPollConfig({ WEEKLY_POLL: '1' }).enabled, true);
-  // Monday 2026-11-30 11:00 Ekb = 06:00 UTC
+  // Monday 2026-11-30 00:00 Ekb = Sunday 19:00 UTC; the whole Monday belongs to that week
+  assert.strictEqual(wp.slotFor(Date.UTC(2026, 10, 29, 19, 5), cfg).weekKey, '2026-11-30');
+  assert.strictEqual(wp.slotFor(Date.UTC(2026, 10, 29, 18, 55), cfg).weekKey, '2026-11-23');
   assert.strictEqual(wp.slotFor(Date.UTC(2026, 10, 30, 6, 5), cfg).weekKey, '2026-11-30');
 });
 

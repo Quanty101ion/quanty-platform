@@ -1,7 +1,7 @@
 /**
  * Weekly art-theme poll (moved from the box routine «Еженедельный опрос тем артов»).
  *
- * Every Monday 11:00 Asia/Yekaterinburg (WEEKLY_POLL_AT): close the Telegram poll (stopPoll), add up
+ * Every Monday 00:00 Asia/Yekaterinburg (night Sun→Mon) (WEEKLY_POLL_AT): close the Telegram poll (stopPoll), add up
  * Telegram votes and Discord reactions 1️⃣–🔟, publish bilingual results in both places, build the next
  * poll from the best /idea ideas plus a theme pool (no repeats), send + pin it in Telegram, duplicate it
  * in #🗳голосования with reactions, and tell the owner which leaders need arts.
@@ -66,7 +66,7 @@ export const THEME_POOL = [
 // ---------- config & state ----------
 export type WeeklyPollConfig = { enabled: boolean; weekday: number; hour: number; minute: number; tgChat: string | number | null; dcChannelId: string; maxIdeas: number; ideaDays: number };
 export function weeklyPollConfig(env: NodeJS.ProcessEnv = process.env): WeeklyPollConfig {
-  const at = parseWeekTopAt(String(env.WEEKLY_POLL_AT ?? '').trim() || 'mon 11:00');
+  const at = parseWeekTopAt(String(env.WEEKLY_POLL_AT ?? '').trim() || 'mon 00:00');
   const n = (raw: string | undefined, d: number, lo: number, hi: number) => { const v = Number(raw); return Number.isInteger(v) && v >= lo && v <= hi ? v : d; };
   const chatRaw = String(env.WEEKLY_POLL_TG_CHAT ?? '').trim();
   return {
