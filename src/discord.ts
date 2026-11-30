@@ -11,7 +11,7 @@ import { checkBot } from './ratelimit.ts';
 import { errText, fetchWithTimeout, logError, retryConnect } from './net.ts';
 import { onShutdown } from './shutdown.ts';
 import {
-  ALL_ROLES, planRoles, roleCreateBody, resolveChannels, isGateButton, gateAction, welcomeDm, welcomePublic,
+  ALL_ROLES, planRoles, roleCreateBody, resolveChannels, pickArtChannel, isGateButton, gateAction, welcomeDm, welcomePublic,
   pickArtOfWeek, artOfWeekPayload, ideaPostPayload, ideaThanks, IDEA_LIKE, type ChannelMap, type DcArtCandidate,
 } from './discord-server.ts';
 import {
@@ -471,8 +471,8 @@ async function telegramFile(fileId: string): Promise<Uint8Array | undefined> {
   const r = await retryConnect(() => fetchWithTimeout(`https://api.telegram.org/file/bot${TG_TOKEN}/${f.result.file_path}`, {}, uploadTimeoutMs()));
   return r.ok ? new Uint8Array(await r.arrayBuffer()) : undefined;
 }
-/** Cross-post target: /setchannel, otherwise the server's #арты channel. */
-const artTarget = () => crosspostChannelId() || channels.art || null;
+/** Cross-post target: DISCORD_ART_CHANNEL_ID, /setchannel (never #основной while #арты exists), otherwise #арты. */
+const artTarget = () => pickArtChannel(crosspostChannelId(), channels);
 
 /** Process-wide hooks (art cross-post, level-ups, engagement): registered once, always use the live client. */
 function wireHooksOnce(_first: any) {
