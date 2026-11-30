@@ -1,0 +1,128 @@
+/**
+ * Public portfolio site (/portfolio): approved arts + social links, RU/EN, no 18+.
+ *
+ * Safe by default: only arts the owner put into the portfolio (PORTFOLIO_MODE=curated, default). With
+ * PORTFOLIO_MODE=all every visible gallery art is shown. In both modes an art is never public when it is
+ * hidden in the gallery or carries an adult tag (ADULT_TAGS + PORTFOLIO_BLOCK_TAGS); the owner cannot override that.
+ */
+import { db } from './db.ts';
+import { getChannel } from './channel.ts';
+
+db.exec(`CREATE TABLE IF NOT EXISTS portfolio_arts (
+  art_id INTEGER PRIMARY KEY,
+  added_at INTEGER NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0
+)`);
+
+/** Tags that keep an art off the public page. Compared lower-case. */
+export const ADULT_TAGS = ['nsfw', '18', '18plus', '18plus_', 'r18', 'r-18', 'adult', 'lewd', 'spicy', 'nude', 'nudity', 'explicit', 'hentai', 'ecchi', 'erotic', 'эротика', 'хентай', 'откровенное', 'пикантное', '18плюс'];
+export const PORTFOLIO_PAGE = 24;
+
+export function portfolioMode(env = process.env): 'curated' | 'all' {
+  return String(env.PORTFOLIO_MODE || '').trim().toLowerCase() === 'all' ? 'all' : 'curated';
+}
+export function blockedTags(env = process.env): Set<string> {
+  const extra = String(env.PORTFOLIO_BLOCK_TAGS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  return new Set([...ADULT_TAGS, ...extra]);
+}
+const parseTags = (raw: unknown): string[] => {
+  try { const t = JSON.parse(String(raw || '[]')); return Array.isArray(t) ? t.map(x => String(x)) : []; } catch { return []; }
+};
+/** Parts that block a tag wherever they appear (pool_18plus, nsfw-art…). Over-blocking is the safe side. */
+const ADULT_PARTS = ['nsfw', '18plus', '18+', 'r18', 'r-18', 'hentai', 'lewd', 'spicy', 'nude', 'explicit', 'ecchi', 'эрот', 'хентай', '18плюс'];
+export function isAdult(tags: string[], blocked = blockedTags()): boolean {
+  return tags.some(raw => {
+    const t = raw.toLowerCase();
+    return blocked.has(t) || ADULT_PARTS.some(p => t.includes(p)) || /(^|[_-])18([_-]|$)/.test(t);
+  });
+}
+
+export type Links = { telegram: string; discord: string; x: string; instagram: string; vk: string; vkName: string; miniApp: string };
+/** Social links. Overridable by env; defaults are Quanty's public profiles. */
+export function portfolioLinks(env = process.env): Links {
+  const ch = getChannel();
+  const bot = String(env.BOT_USERNAME || 'Quanty101bot').replace(/^@/, '');
+  const tg = String(env.PORTFOLIO_TELEGRAM_URL || '').trim() || (ch?.username ? `https://t.me/${ch.username}` : `https://t.me/${bot}`);
+  return {
+    telegram: tg,
+    discord: String(env.PORTFOLIO_DISCORD_URL || env.DISCORD_INVITE || '').trim() || 'https://discord.gg/RuEzVfbWYt',
+    x: String(env.PORTFOLIO_X_URL || '').trim() || 'https://x.com/Quanty_101_ion',
+    instagram: String(env.PORTFOLIO_INSTAGRAM_URL || '').trim() || 'https://www.instagram.com/quanty_101_ion/',
+    vk: String(env.PORTFOLIO_VK_URL || '').trim() || 'https://vk.ru/quanty__family',
+    vkName: 'Quanty family',
+    miniApp: `https://t.me/${bot}`,
+  };
+}
+
+export type PortfolioArt = { id: number; title: string | null; tags: string[]; createdAt: string; thumb: string; image: string; postUrl: string };
+
+type Row = { id: number; title: string; tags: string; created_at: number; url: string; in_portfolio: number; position: number | null; hidden: number; file_id: string };
+function rows(): Row[] {
+  return db.prepare(`
+    SELECT g.id, g.title, g.tags, g.created_at, g.url, g.hidden, g.file_id,
+      (p.art_id IS NOT NULL) AS in_portfolio, p.position
+    FROM gallery_arts g LEFT JOIN portfolio_arts p ON p.art_id = g.id
+    ORDER BY g.created_at DESC, g.id DESC`).all() as Row[];
+}
+
+/** What the public page may show, newest first (curated: the owner's order, then newest). */
+export function publicArts(env = process.env): PortfolioArt[] {
+  const blocked = blockedTags(env);
+  const mode = portfolioMode(env);
+  const list = rows().filter(r => !r.hidden && r.file_id && !isAdult(parseTags(r.tags), blocked) && (mode === 'all' || Number(r.in_portfolio) === 1));
+  if (mode === 'curated') list.sort((a, b) => (Number(b.position) || 0) - (Number(a.position) || 0) || Number(b.created_at) - Number(a.created_at));
+  return list.map(r => ({
+    id: Number(r.id),
+    title: String(r.title || '') || null,
+    tags: parseTags(r.tags).filter(t => !blocked.has(t.toLowerCase())),
+    createdAt: new Date(Number(r.created_at)).toISOString(),
+    thumb: `/api/portfolio/${r.id}/thumb`,
+    image: `/api/portfolio/${r.id}/image`,
+    postUrl: String(r.url || ''),
+  }));
+}
+
+export function portfolioPage(page: number, env = process.env) {
+  const all = publicArts(env);
+  const p = Number.isInteger(page) && page >= 1 ? page : 1;
+  const start = (p - 1) * PORTFOLIO_PAGE;
+  return { arts: all.slice(start, start + PORTFOLIO_PAGE), page: p, pageSize: PORTFOLIO_PAGE, total: all.length, hasMore: start + PORTFOLIO_PAGE < all.length, links: portfolioLinks(env) };
+}
+
+/** True when this art id is on the public page right now (image proxy checks this). */
+export function isPublicArt(id: number, env = process.env): boolean {
+  return publicArts(env).some(a => a.id === id);
+}
+
+/** Owner view: every gallery art with its portfolio state and why it may be blocked. */
+export function adminList(env = process.env) {
+  const blocked = blockedTags(env);
+  return {
+    mode: portfolioMode(env),
+    arts: rows().map(r => {
+      const tags = parseTags(r.tags);
+      const adult = isAdult(tags, blocked);
+      return {
+        id: Number(r.id), title: String(r.title || '') || null, tags, createdAt: new Date(Number(r.created_at)).toISOString(),
+        thumb: `/api/gallery/${r.id}/thumb`, inPortfolio: Number(r.in_portfolio) === 1, hidden: !!r.hidden, adult,
+        public: !r.hidden && !!r.file_id && !adult && (portfolioMode(env) === 'all' || Number(r.in_portfolio) === 1),
+      };
+    }),
+  };
+}
+
+export function setInPortfolio(ids: number[], on: boolean, now = Date.now()): { ok: true; changed: number } | { ok: false; status: number; error: string } {
+  const clean = [...new Set(ids.map(Number))].filter(n => Number.isInteger(n) && n > 0);
+  if (!clean.length) return { ok: false, status: 400, error: 'Нужен id арта' };
+  if (clean.length > 200) return { ok: false, status: 400, error: 'Не больше 200 за раз' };
+  let changed = 0;
+  for (const id of clean) {
+    if (on) {
+      if (!db.prepare('SELECT 1 FROM gallery_arts WHERE id = ?').get(id)) continue;
+      changed += Number(db.prepare('INSERT OR IGNORE INTO portfolio_arts (art_id, added_at, position) VALUES (?, ?, 0)').run(id, now).changes);
+    } else {
+      changed += Number(db.prepare('DELETE FROM portfolio_arts WHERE art_id = ?').run(id).changes);
+    }
+  }
+  return { ok: true, changed };
+}

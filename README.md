@@ -125,6 +125,18 @@
 - Галерея (см. [docs/gallery-api.md](docs/gallery-api.md)): `GET /api/gallery`, `GET /api/gallery/tags`, `GET /api/gallery/art-of-day`, `GET /api/gallery/week-top`, `GET /api/gallery/:id`, `POST`/`DELETE /api/gallery/:id/like`, `POST /api/gallery/:id/share`, `GET`/`POST /api/gallery/:id/reactions`, `GET`/`POST /api/gallery/:id/comments`, `DELETE /api/gallery/:id/comments/:commentId`
 - Опросы, идеи и конкурсы (см. [docs/votes.md](docs/votes.md)): `GET /api/polls`, `GET /api/polls/:id`, `POST /api/polls/:id/vote` `{optionIds}`, `POST /api/polls/:id/options` `{title}`, `GET /api/ideas`, `POST /api/ideas/:id/vote`, `GET /api/contests`, `GET /api/contests/:id`, `POST /api/contests/:id/entries` `{title,body}`, `POST /api/contests/:id/vote` `{entryId}`. Голос — из Mini App (initData). Админ: `POST /api/admin/polls`, `POST /api/admin/polls/:id/close`, `POST /api/admin/polls/:id/channel` (sendPoll), `POST /api/admin/ideas/:id/close`, `POST /api/admin/contests`, `POST /api/admin/contests/:id/phase` `{phase}`, `POST /api/admin/contests/:id/jury` `{userKey,on}`, `POST /api/admin/contests/:id/entries/:eid/reject`
 
+## Сайт-портфолио
+
+Публичная страница `/portfolio` (`https://quanty-hub-production.up.railway.app/portfolio`): галерея артов и ссылки на Telegram, Discord, X, Instagram и VK «Quanty family». Тексты RU/EN (переключатель, `?lang=en`), оформление как у Mini App. Telegram не нужен.
+
+Без 18+: по умолчанию (`PORTFOLIO_MODE=curated`) на сайте только арты, которые владелец отметил в карточке «Сайт-портфолио» (Mini App → Управление, или дашборд). Скрытые в галерее арты и арты с тегами 18+ (`nsfw`, `spicy`, `18plus`, `r18`, `lewd`, `nude`, `explicit`, `хентай`… и всё, что их содержит, плюс `PORTFOLIO_BLOCK_TAGS`) не показываются никогда, даже если отмечены. `PORTFOLIO_MODE=all` показывает все видимые арты без таких тегов.
+
+- `GET /api/portfolio?page=` — публично: арты страницы (24), `total`, `hasMore`, `links`
+- `GET /api/portfolio/:id/thumb|image` — картинка, только для арта, который сейчас на сайте (иначе 404)
+- `GET /api/admin/portfolio`, `POST /api/admin/portfolio` `{ ids: [..], on: true|false }` — владелец
+
+Ссылки можно переопределить: `PORTFOLIO_TELEGRAM_URL` (по умолчанию канал, привязанный к боту, иначе бот), `PORTFOLIO_DISCORD_URL` (иначе `DISCORD_INVITE`, иначе https://discord.gg/RuEzVfbWYt), `PORTFOLIO_X_URL`, `PORTFOLIO_INSTAGRAM_URL`, `PORTFOLIO_VK_URL` (по умолчанию https://vk.ru/quanty__family).
+
 ## Публикация артов
 
 `POST /api/publish-art` публикует картинку без подписи: сначала в Telegram-канал, затем тот же файл в Discord-канал из `/setchannel`. Дедуп 24 часа, лимит 30 публикаций в час, ответ `{ ok, id, telegram, discord }`. Авторизация: `Authorization: Bearer` с `ADMIN_TOKEN` или `PUBLISH_KEY`.
