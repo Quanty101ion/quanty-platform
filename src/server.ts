@@ -22,6 +22,7 @@ import { readLimited } from './limit-body.ts';
 import { addToInbox, approveInbox, cancelInbox, inboxImage, listInbox, rejectInbox, scheduleInbox, startArtScheduler } from './artqueue.ts';
 import { publishStats, setArtXUrl } from './artmeta.ts';
 import * as backups from './backup.ts';
+import { artBackupStatus, autoEnabled as artBackupAuto, runArtBackup } from './art-backup.ts';
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
 import { startWeekTopScheduler } from './weektop.ts';
@@ -494,6 +495,11 @@ export const server = createServer(async (req, res) => {
         const r = await backups.createBackupNow(Date.now(), 'manual');
         return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
       }
+      if (m === 'GET' && p === '/api/admin/art-backup') return json(res, 200, artBackupStatus());
+      if (m === 'POST' && p === '/api/admin/art-backup') {
+        const r = await runArtBackup({ verify: url.searchParams.get('verify') !== '0' });
+        return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+      }
       const bfile = /^\/api\/admin\/backups\/([^/]+)$/.exec(p);
       if (m === 'GET' && bfile) {
         const info = backups.openBackup(bfile[1]);
@@ -829,6 +835,13 @@ export function start() {
     startVotesSweep();
     setFatalDrain(() => gracefulShutdown({ exit: false, signal: 'crash' }));
     startMonitor();
+    backups.setAfterDailyBackupHook(() => {
+      if (!artBackupAuto()) return;
+      runArtBackup({ verify: true }).then(r => {
+        if (!r.ok) { if (r.status !== 503 && r.status !== 409) reportError('backup', `арты: ${r.error}`).catch(() => {}); return; }
+        if (r.failed) reportError('backup', `арты: не сохранено ${r.failed} из ${r.total}`).catch(() => {});
+      }, e => logError('art-backup', e));
+    });
     backups.startBackupScheduler();
   });
   installSignalHandlers();

@@ -123,7 +123,7 @@ export function s3Target(cfg: S3Config, objectKey: string) {
 }
 
 export type S3PutResult = { ok: true } | { ok: false; error: string };
-type S3Raw = { ok: true; status: number; body: string } | { ok: false; error: string };
+type S3Raw = { ok: true; status: number; body: string; buf: Buffer; headers: Record<string, string | string[] | undefined> } | { ok: false; error: string };
 
 /**
  * DNS for the bucket host: refuses any private answer and pins the connection to the checked address.
@@ -144,7 +144,7 @@ export function s3Lookup(hostname: string, options: unknown, cb: (err: NodeJS.Er
 }
 
 /** One signed request. Resolves the host and refuses a private address before connecting. Does not follow redirects. */
-function s3Request(cfg: S3Config, method: 'GET' | 'PUT' | 'DELETE', objectKey: string, query: Record<string, string>, body: Uint8Array, timeoutMs: number): Promise<S3Raw> {
+function s3Request(cfg: S3Config, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', objectKey: string, query: Record<string, string>, body: Uint8Array, timeoutMs: number, maxBody = 2_000_000): Promise<S3Raw> {
   const t = s3Target(cfg, objectKey);
   const signed = signS3(cfg, method, t.host, t.path, query, body);
   const qs = canonicalQuery(query);
@@ -161,10 +161,13 @@ function s3Request(cfg: S3Config, method: 'GET' | 'PUT' | 'DELETE', objectKey: s
       const code = res.statusCode || 0;
       const chunks: Buffer[] = [];
       let size = 0;
-      res.on('data', (c: Buffer) => { size += c.length; if (size <= 2_000_000) chunks.push(c); });
+      let over = false;
+      res.on('data', (c: Buffer) => { size += c.length; if (size <= maxBody) chunks.push(c); else over = true; });
       res.on('end', () => {
         if (code >= 300 && code < 400) return finish({ ok: false, error: `s3 redirect ${code} refused` });
-        finish({ ok: true, status: code, body: Buffer.concat(chunks).toString('utf8') });
+        if (over) return finish({ ok: false, error: `s3 body over ${maxBody} bytes` });
+        const buf = Buffer.concat(chunks);
+        finish({ ok: true, status: code, body: buf.toString('utf8'), buf, headers: res.headers });
       });
       res.on('error', e => finish({ ok: false, error: `s3 ${e.message}` }));
     });
@@ -195,12 +198,12 @@ export function parseListObjects(xml: string): { objects: S3Object[]; next: stri
   const next = truncated ? (/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)?.[1] ?? null) : null;
   return { objects, next };
 }
-/** All objects under the backup prefix (ListObjectsV2, paged, at most 10 pages). */
-export async function listS3Objects(cfg: S3Config, timeoutMs = 30_000): Promise<{ ok: true; objects: S3Object[] } | { ok: false; error: string }> {
+/** All objects under the backup prefix, or under `prefix` when given (ListObjectsV2, paged, at most 10 pages). */
+export async function listS3Objects(cfg: S3Config, timeoutMs = 30_000, prefix = cfg.prefix): Promise<{ ok: true; objects: S3Object[] } | { ok: false; error: string }> {
   const out: S3Object[] = [];
   let token: string | null = null;
   for (let page = 0; page < 10; page++) {
-    const query: Record<string, string> = { 'list-type': '2', prefix: cfg.prefix, 'max-keys': '1000', ...(token ? { 'continuation-token': token } : {}) };
+    const query: Record<string, string> = { 'list-type': '2', prefix, 'max-keys': '1000', ...(token ? { 'continuation-token': token } : {}) };
     const r = await s3Request(cfg, 'GET', '', query, new Uint8Array(), timeoutMs);
     if (!r.ok) return r;
     if (r.status !== 200) return { ok: false, error: `s3 list ${r.status}` };
@@ -210,6 +213,14 @@ export async function listS3Objects(cfg: S3Config, timeoutMs = 30_000): Promise<
     token = p.next;
   }
   return { ok: true, objects: out };
+}
+/** GET one object as bytes (art backup verification). `null` bytes when the object does not exist. */
+export async function getS3Object(cfg: S3Config, objectKey: string, maxBytes = 16 * 1024 * 1024, timeoutMs = 60_000): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; error: string }> {
+  const r = await s3Request(cfg, 'GET', objectKey, {}, new Uint8Array(), timeoutMs, maxBytes);
+  if (!r.ok) return r;
+  if (r.status === 404) return { ok: true, bytes: null };
+  if (r.status !== 200) return { ok: false, error: `s3 get ${r.status}` };
+  return { ok: true, bytes: new Uint8Array(r.buf) };
 }
 export async function deleteS3Object(cfg: S3Config, objectKey: string, timeoutMs = 30_000): Promise<S3PutResult> {
   const r = await s3Request(cfg, 'DELETE', objectKey, {}, new Uint8Array(), timeoutMs);
