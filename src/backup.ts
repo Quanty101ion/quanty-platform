@@ -257,6 +257,10 @@ let offboxUploader: OffboxUploader = (name, bytes) => uploadBackupObject(name, b
 /** Tests: replace the S3 upload. null restores the real one. */
 export function _setOffboxUploader(f: OffboxUploader | null) { offboxUploader = f || ((name, bytes) => uploadBackupObject(name, bytes)); }
 
+let afterDaily: (() => void) | null = null;
+/** Called (not awaited) after each successful scheduled daily snapshot, e.g. the art backup. */
+export function setAfterDailyBackupHook(fn: (() => void) | null) { afterDaily = fn; }
+
 let onFailure: (message: string) => void = (message) => console.error('[backup]', message);
 export function setBackupFailureHook(fn: (message: string) => void) { onFailure = fn; }
 function fail(message: string) {
@@ -400,8 +404,10 @@ export async function backupTick(now = Date.now()): Promise<number> {
     const plan = planBackup(now, cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
     if (plan.run) {
       const r = await createBackupNow(now, 'daily');
-      if (r.ok) failures = 0;
-      else { failures++; fail(r.error); }
+      if (r.ok) {
+        failures = 0;
+        try { afterDaily?.(); } catch (e) { console.error(`[backup] after-daily hook: ${errText(e)}`); }
+      } else { failures++; fail(r.error); }
     }
     if (failures > 0) return retryDelayMs(failures);
     // Same clock as the plan (tests pass a fixed `now`), advanced by how long the snapshot took.
