@@ -187,3 +187,13 @@ test('intents: disallowed-intents errors are recognised; DISCORD_PRIVILEGED_INTE
   assert.strictEqual(discord.wantPrivilegedIntents({ DISCORD_PRIVILEGED_INTENTS: '0' }), false);
   assert.strictEqual(discord.discordPrivilegedIntents(), false);
 });
+
+test('pickArtChannel: arts never go to #основной by accident', () => {
+  const map = { art: '111111', general: '222222' };
+  assert.strictEqual(s.pickArtChannel(null, map, {}), '111111');
+  assert.strictEqual(s.pickArtChannel('222222', map, {}), '111111', '/setchannel on general is ignored while #арты exists');
+  assert.strictEqual(s.pickArtChannel('333333', map, {}), '333333', 'another /setchannel choice is kept');
+  assert.strictEqual(s.pickArtChannel('222222', map, { DISCORD_ART_CHANNEL_ID: '444444' }), '444444', 'env wins');
+  assert.strictEqual(s.pickArtChannel('222222', { general: '222222' }, {}), '222222', 'no art channel: keep the explicit choice');
+  assert.strictEqual(s.pickArtChannel(null, {}, {}), null);
+});

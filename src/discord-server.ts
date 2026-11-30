@@ -98,6 +98,19 @@ export function resolveChannels(channels: { id: string; name: string; type: numb
   return out;
 }
 
+/**
+ * Where published arts are cross-posted. Priority: DISCORD_ART_CHANNEL_ID (explicit env), then the /setchannel
+ * choice, then the resolved #арты channel. A /setchannel that points at the general chat is ignored when a
+ * real art channel exists: arts must never land in #основной by accident.
+ */
+export function pickArtChannel(saved: string | null | undefined, map: ChannelMap, env: Record<string, string | undefined> = process.env): string | null {
+  const forced = String(env.DISCORD_ART_CHANNEL_ID || '').trim();
+  if (/^\d{5,25}$/.test(forced)) return forced;
+  const s = String(saved || '').trim();
+  if (s && !(map.art && map.general && s === map.general)) return s;
+  return map.art || s || null;
+}
+
 // ---------- rules / 18+ gate ----------
 export const GATE = { rules: 'gate:rules', age: 'gate:age', ageYes: 'gate:age:yes', ageNo: 'gate:age:no' } as const;
 export const isGateButton = (customId: string) => String(customId || '').startsWith('gate:');
