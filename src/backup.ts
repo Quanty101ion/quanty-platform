@@ -396,6 +396,7 @@ export function _resetBackupFailures() { failures = 0; }
 export async function backupTick(now = Date.now()): Promise<number> {
   try {
     const cfg = backupConfig();
+    const started = Date.now();
     const plan = planBackup(now, cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
     if (plan.run) {
       const r = await createBackupNow(now, 'daily');
@@ -403,7 +404,8 @@ export async function backupTick(now = Date.now()): Promise<number> {
       else { failures++; fail(r.error); }
     }
     if (failures > 0) return retryDelayMs(failures);
-    const after = planBackup(Date.now(), cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
+    // Same clock as the plan (tests pass a fixed `now`), advanced by how long the snapshot took.
+    const after = planBackup(now + Math.max(0, Date.now() - started), cfg.hour, cfg.minute, newestBackupMs(cfg.dir));
     return after.run ? retryDelayMs(1) : after.waitMs;
   } catch (e) {
     failures++;
