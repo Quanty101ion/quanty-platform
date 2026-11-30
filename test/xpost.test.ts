@@ -15,7 +15,7 @@ const { db } = await import('../src/db.ts');
 const KEYS = { X_API_KEY: 'ck', X_API_SECRET: 'cs', X_ACCESS_TOKEN: 'at', X_ACCESS_TOKEN_SECRET: 'ats-secret-value' };
 const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, n, n]);
 
-type Call = { url: string; body: any; auth: string };
+type Call = { url: string; body: Record<string, any>; auth: string };
 function fakeX(calls: Call[], opts: { uploadStatus?: number } = {}) {
   x._setXFetch((async (url: any, init: any) => {
     const body = JSON.parse(String(init.body));
@@ -54,7 +54,8 @@ test('upload then post with media_ids, OAuth 1.0a header, picture only unless X_
   assert.ok(!calls[0].auth.includes('ats-secret-value') && !calls[0].auth.includes('cs"'));
   calls.length = 0;
   await x.postArtToX(jpeg(3), 'image/jpeg', { ...KEYS, X_ART_AUTOPOST: '1', X_ART_TEXT: 'Новый арт Кванти' });
-  assert.strictEqual(calls[1].body.text, 'Новый арт Кванти');
+  const withText: Record<string, unknown> = calls[1].body;
+  assert.strictEqual(withText.text, 'Новый арт Кванти');
 });
 
 test('limits and errors: >5 MB and HTTP errors fail without throwing', async () => {
