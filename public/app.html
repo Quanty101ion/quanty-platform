@@ -163,6 +163,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   <section class="tab" id="tab-status"><div class="card"><h2><i data-px="laptop"></i> <span data-i18n="status.title">Ноутбук</span></h2><div id="status" style="margin-top:10px"></div></div></section>
   <section class="tab" id="tab-tasks"><div class="card"><h2><i data-px="tasks"></i> <span data-i18n="tasks.title">Задачи</span></h2><div id="tasks" style="margin-top:6px"></div></div></section>
   <section class="tab" id="tab-admin">
+    <div class="card"><h2><i data-px="stats"></i> <span>Статистика каналов / Channel stats</span></h2><div id="ownerStats"></div><script src="/static/stats.js" defer></script></div>
     <div class="card"><h2><i data-px="gear"></i> <span data-i18n="admin.vote">Голосование</span></h2>
       <div class="form"><input id="optTitle" placeholder="Новый вариант" maxlength="120" data-i18n-placeholder="admin.optTitle"><input id="optDesc" placeholder="Описание (необязательно)" maxlength="300" data-i18n-placeholder="admin.optDesc"><button id="addOpt" data-i18n="admin.add">Добавить</button></div>
       <div id="optList"></div>

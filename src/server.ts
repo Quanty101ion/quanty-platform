@@ -26,6 +26,7 @@ import { artBackupStatus, autoEnabled as artBackupAuto, runArtBackup } from './a
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
 import { startWeekTopScheduler } from './weektop.ts';
+import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio } from './portfolio.ts';
@@ -634,6 +635,9 @@ export const server = createServer(async (req, res) => {
         if (!r.ok) return json(res, r.status, { error: r.error });
         return json(res, 200, { ok: true });
       }
+      if (m === 'GET' && p === '/api/admin/stats-overview') {
+        return json(res, 200, await statsOverview({ days: Number(url.searchParams.get('days') || 30), refresh: url.searchParams.get('refresh') === '1' }));
+      }
       if (m === 'GET' && p === '/api/admin/discord') return json(res, 200, { enabled: !!process.env.DISCORD_BOT_TOKEN, invite: getInviteUrl(), crosspostChannelSet: !!crosspostChannelId() });
       if (m === 'GET' && p === '/api/admin/channel') {
         const ch = getChannel();
@@ -825,6 +829,7 @@ export function start() {
     startArtOfDayScheduler();
     startWeekTopScheduler();
     startWeeklyPollScheduler();
+    startStatsSnapshots();
     setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {
       logError('tg', e);
       reportError('telegram', `setup: ${errText(e)}`).catch(() => {});
