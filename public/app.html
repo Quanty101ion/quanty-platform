@@ -171,12 +171,14 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
     </div>
     <div class="card"><h2><i data-px="idea"></i> <span data-i18n="admin.ideas">Идеи</span> <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
     <div class="card"><h2><i data-px="spark"></i> <span data-i18n="admin.orders">Заказы арта</span></h2><div id="adminOrders"></div></div>
+    <div class="card"><h2><i data-px="gallery"></i> <span>Сайт-портфолио / Portfolio site</span></h2><div id="portfolioAdmin"></div><script src="/static/portfolio-admin.js" defer></script></div>
     <div id="adminCommunity"></div>
     <div class="card"><h2><i data-px="megaphone"></i> <span data-i18n="admin.channel">Канал</span></h2>
       <p class="lead" id="chInfo">Загрузка…</p>
       <div class="form"><button id="chVote"><i data-px="vote"></i> <span data-i18n="admin.postVote">Опубликовать голосование</span></button><button id="chPin" class="ghost"><i data-px="pin"></i> <span data-i18n="admin.pin">Закрепить «Открыть Quanty»</span></button></div>
     </div>
     <div class="card"><h2><i data-px="calendar"></i> <span data-i18n="admin.queue">Очередь публикаций</span></h2><div id="sched"></div></div>
+    <div class="card"><h2><i data-px="disk"></i> <span>Бэкап артов / Art backup</span></h2><div id="artBackup"></div><script src="/static/artbackup.js" defer></script></div>
     <div class="card"><h2><i data-px="note"></i> <span data-i18n="admin.tasks">Задачи</span></h2>
       <div class="form"><input id="taskTitle" placeholder="Новая задача" maxlength="200" data-i18n-placeholder="admin.taskPh"><button id="addTask" data-i18n="admin.add">Добавить</button></div>
       <div id="adminTasks"></div>

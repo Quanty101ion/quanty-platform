@@ -616,6 +616,9 @@ async function loadTelegramFile(fileId: string): Promise<Loaded> {
   return { ok: true, bytes, mime: img.mime };
 }
 
+/** Full-size bytes of a Telegram file (art backup). Same checks as the public image endpoint. */
+export const downloadTelegramFile = (fileId: string): Promise<Loaded> => loadTelegramFile(fileId);
+
 /** Per-IP limit for /image and /thumb. */
 function imageAllowed(client: string, now: number): { ok: true } | { ok: false; retryAfter: number } {
   const c = imageRate();

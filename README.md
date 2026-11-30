@@ -41,6 +41,8 @@
 | `GALLERY_WEEK_TOP_N` | сколько артов в топе, по умолчанию `5` (от 1 до 10) |
 | `GALLERY_WEEK_TOP` | пусто — планировщик включён. `0` выключает только расписание, `/weektop now` остаётся |
 | `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET` | необязательно, все четыре: после поста в Telegram отправить ту же подборку в X. Нет любого — шаг пропускается, в логе `X post skipped`. Значения не пишутся в лог |
+| `X_ART_AUTOPOST` | необязательно: `1` — каждый опубликованный арт (сразу, из очереди на одобрение, из календаря и из «Очереди публикаций») после Telegram и Discord уходит в X той же картинкой. Нужны те же четыре `X_API_*`. По умолчанию выключено, чтобы не задвоить пост, сделанный вручную. Если при публикации передан `x_url`, X пропускается. Картинка до 5 МБ (лимит X). Ошибка X пост в Telegram/Discord не отменяет: она в `publish_errors` (этап `x`) и алертом владельцу; ссылка на пост пишется в `x_url` |
+| `X_ART_TEXT` | необязательно: текст под картинкой в X (до 280 символов). Пусто — только картинка, как в Telegram |
 | `ART_ORDER_MAX_OPEN` | необязательно, по умолчанию `3`: сколько заказов арта в статусе «новый» или «принят» может быть у одного пользователя |
 | `ART_ORDER_RATE_MAX` | необязательно, по умолчанию `3`: сколько новых заказов за окно `ART_ORDER_RATE_WINDOW_MS` |
 | `ART_ORDER_RATE_WINDOW_MS` | необязательно, по умолчанию `3600000` (час) |
@@ -101,6 +103,23 @@
 
 Снимки по-прежнему лежат на том же volume, что и база. От потери volume спасает внешняя копия (`BACKUP_S3_*`) или `BACKUP_SEND_TELEGRAM=1`, либо скачивание через `GET /api/admin/backups/<имя>`.
 
+### Бэкап артов
+
+Все арты Hub копируются в тот же бакет (`BACKUP_S3_*`), в `<префикс>arts/`:
+
+- `arts/gallery/<id>.jpg` — опубликованные арты галереи. Берётся самая большая версия, которую хранит Telegram (Telegram пережимает фото, оригинала у Hub нет);
+- `arts/inbox/<id>.<ext>` — арты в очереди на одобрение и в календаре, файл как загружен;
+- `arts/manifest.json` — список: id, ключ, sha256, размер, дата, теги, ссылка на пост.
+
+Каждый файл после PUT читается обратно (GET) и сверяется по sha256. Только тогда он считается сохранённым. Перед загрузкой листинг бакета сверяется с базой: пропавший объект или объект другого размера загружается заново. Ротация снимков `arts/` не трогает.
+
+Запуск — после каждого успешного ежедневного снимка (`BACKUP_AT`). Загружаются только новые или непроверенные арты, до 200 за запуск. `ART_BACKUP=0` выключает автозапуск. Ошибка уходит владельцу алертом.
+
+- `GET /api/admin/art-backup` — сколько артов, сколько проверено в бакете, ошибки, последний запуск
+- `POST /api/admin/art-backup` — сохранить и проверить сейчас (`?verify=0` без сверки листинга)
+
+Карточка «Бэкап артов» есть в Mini App (вкладка «Управление») и на дашборде.
+
 ### Восстановление на Railway
 
 Остановленный сервис на Railway недоступен для shell, поэтому подмена делается при старте процесса, до открытия базы.
@@ -125,6 +144,18 @@
 - Галерея (см. [docs/gallery-api.md](docs/gallery-api.md)): `GET /api/gallery`, `GET /api/gallery/tags`, `GET /api/gallery/art-of-day`, `GET /api/gallery/week-top`, `GET /api/gallery/:id`, `POST`/`DELETE /api/gallery/:id/like`, `POST /api/gallery/:id/share`, `GET`/`POST /api/gallery/:id/reactions`, `GET`/`POST /api/gallery/:id/comments`, `DELETE /api/gallery/:id/comments/:commentId`
 - Опросы, идеи и конкурсы (см. [docs/votes.md](docs/votes.md)): `GET /api/polls`, `GET /api/polls/:id`, `POST /api/polls/:id/vote` `{optionIds}`, `POST /api/polls/:id/options` `{title}`, `GET /api/ideas`, `POST /api/ideas/:id/vote`, `GET /api/contests`, `GET /api/contests/:id`, `POST /api/contests/:id/entries` `{title,body}`, `POST /api/contests/:id/vote` `{entryId}`. Голос — из Mini App (initData). Админ: `POST /api/admin/polls`, `POST /api/admin/polls/:id/close`, `POST /api/admin/polls/:id/channel` (sendPoll), `POST /api/admin/ideas/:id/close`, `POST /api/admin/contests`, `POST /api/admin/contests/:id/phase` `{phase}`, `POST /api/admin/contests/:id/jury` `{userKey,on}`, `POST /api/admin/contests/:id/entries/:eid/reject`
 
+## Сайт-портфолио
+
+Публичная страница `/portfolio` (`https://quanty-hub-production.up.railway.app/portfolio`): галерея артов и ссылки на Telegram, Discord, X, Instagram и VK «Quanty family». Тексты RU/EN (переключатель, `?lang=en`), оформление как у Mini App. Telegram не нужен.
+
+Без 18+: по умолчанию (`PORTFOLIO_MODE=curated`) на сайте только арты, которые владелец отметил в карточке «Сайт-портфолио» (Mini App → Управление, или дашборд). Скрытые в галерее арты и арты с тегами 18+ (`nsfw`, `spicy`, `18plus`, `r18`, `lewd`, `nude`, `explicit`, `хентай`… и всё, что их содержит, плюс `PORTFOLIO_BLOCK_TAGS`) не показываются никогда, даже если отмечены. `PORTFOLIO_MODE=all` показывает все видимые арты без таких тегов.
+
+- `GET /api/portfolio?page=` — публично: арты страницы (24), `total`, `hasMore`, `links`
+- `GET /api/portfolio/:id/thumb|image` — картинка, только для арта, который сейчас на сайте (иначе 404)
+- `GET /api/admin/portfolio`, `POST /api/admin/portfolio` `{ ids: [..], on: true|false }` — владелец
+
+Ссылки можно переопределить: `PORTFOLIO_TELEGRAM_URL` (по умолчанию канал, привязанный к боту, иначе бот), `PORTFOLIO_DISCORD_URL` (иначе `DISCORD_INVITE`, иначе https://discord.gg/RuEzVfbWYt), `PORTFOLIO_X_URL`, `PORTFOLIO_INSTAGRAM_URL`, `PORTFOLIO_VK_URL` (по умолчанию https://vk.ru/quanty__family).
+
 ## Публикация артов
 
 `POST /api/publish-art` публикует картинку без подписи: сначала в Telegram-канал, затем тот же файл в Discord-канал из `/setchannel`. Дедуп 24 часа, лимит 30 публикаций в час, ответ `{ ok, id, telegram, discord }`. Авторизация: `Authorization: Bearer` с `ADMIN_TOKEN` или `PUBLISH_KEY`.
@@ -146,6 +177,8 @@
 - `POST /api/admin/inbox/:id/cancel` — снять с календаря обратно в очередь на одобрение
 - `POST /api/publish-art/:id/x-url` `{ url }` — ссылка на пост в X после публикации (`PUBLISH_KEY`, `ADMIN_TOKEN` или initData владельца). Пустая строка стирает ссылку. Сам пост в X пишет внешний ассистент
 - `GET /api/admin/publish-stats?days=14&live=1` — сколько опубликовано по дням и каналам, ошибки, просмотры/реакции где они уже известны. `live=1` запрашивает реакции Discord по сохранённому id сообщения
+
+С `X_ART_AUTOPOST=1` и ключами `X_API_*` тот же арт уходит и в X (после Telegram и Discord, `POST /2/media/upload` + `POST /2/tweets`), ссылка на пост сохраняется в `x_url`. VK и Instagram сервис не трогает. Посты других ботов в канале (например, рекламного) сервис не редактирует и не удаляет: он работает только со своими сообщениями.
 
 Просмотры и реакции Telegram берутся из обновлений `channel_post` и `message_reaction_count`: Bot API не отдаёт историю просмотров. У обычных сообщений Discord просмотров нет.
 

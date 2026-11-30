@@ -22,12 +22,14 @@ import { readLimited } from './limit-body.ts';
 import { addToInbox, approveInbox, cancelInbox, inboxImage, listInbox, rejectInbox, scheduleInbox, startArtScheduler } from './artqueue.ts';
 import { publishStats, setArtXUrl } from './artmeta.ts';
 import * as backups from './backup.ts';
+import { artBackupStatus, autoEnabled as artBackupAuto, runArtBackup } from './art-backup.ts';
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
 import { startWeekTopScheduler } from './weektop.ts';
 import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
+import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio } from './portfolio.ts';
 import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -208,13 +210,14 @@ export const server = createServer(async (req, res) => {
     if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
     if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim() });
     // Gallery image/thumb have their own limiter (gallery.ts): a feed of 20 thumbnails would trip the generic burst.
-    if (p.startsWith('/api/') && !/^\/api\/gallery\/\d+\/(image|thumb)$/.test(p)) {
+    if (p.startsWith('/api/') && !/^\/api\/(gallery|portfolio)\/\d+\/(image|thumb)$/.test(p)) {
       const user = telegramUser(req);
       const decision = checkHttp(clientIp(req.headers, req.socket.remoteAddress), user ? `tg:${user.id}` : null);
       if (!decision.ok) return json(res, 429, { error: 'Слишком часто. Подожди немного.' }, { 'retry-after': String(decision.retryAfterSec) });
     }
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
+    if (m === 'GET' && (p === '/portfolio' || p === '/portfolio/')) return sendFile(res, 'portfolio.html');
     if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'favicon.ico');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
@@ -283,6 +286,15 @@ export const server = createServer(async (req, res) => {
       return json(res, gal.status, gal.body, gal.headers);
     }
 
+    // Public portfolio: only arts the owner approved for it, never hidden or adult-tagged (src/portfolio.ts).
+    if (m === 'GET' && p === '/api/portfolio') return json(res, 200, portfolioPage(Number(url.searchParams.get('page') || 1)), { 'cache-control': 'public, max-age=60' });
+    const pfImg = /^\/api\/portfolio\/(\d+)\/(image|thumb)$/.exec(p);
+    if (m === 'GET' && pfImg) {
+      if (!isPublicArt(Number(pfImg[1]))) return json(res, 404, { error: 'not found' });
+      const gal = await handleGallery('GET', new URL(`/api/gallery/${pfImg[1]}/${pfImg[2]}`, 'http://x'), { client: clientIp(req.headers, req.socket.remoteAddress) });
+      if (gal?.file) { res.writeHead(gal.status, { ...gal.file.headers, ...gal.headers }); res.end(gal.file.bytes); return; }
+      return json(res, gal?.status || 404, gal?.body || { error: 'not found' }, gal?.headers);
+    }
     if (m === 'GET' && p === '/api/me') {
       const user = telegramUser(req);
       if (user) votes.noteAccount(`tg:${user.id}`);
@@ -482,6 +494,11 @@ export const server = createServer(async (req, res) => {
       if (m === 'GET' && p === '/api/admin/backups') return json(res, 200, backups.listBackups());
       if (m === 'POST' && p === '/api/admin/backups') {
         const r = await backups.createBackupNow(Date.now(), 'manual');
+        return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+      }
+      if (m === 'GET' && p === '/api/admin/art-backup') return json(res, 200, artBackupStatus());
+      if (m === 'POST' && p === '/api/admin/art-backup') {
+        const r = await runArtBackup({ verify: url.searchParams.get('verify') !== '0' });
         return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
       }
       const bfile = /^\/api\/admin\/backups\/([^/]+)$/.exec(p);
@@ -696,6 +713,14 @@ export const server = createServer(async (req, res) => {
         const r = await approveInbox(id, { force: url.searchParams.get('force') === '1' });
         return r.ok ? json(res, 200, { ok: true, id: r.id, publishedId: r.publishedId }) : json(res, r.status, { error: r.error });
       }
+      if (m === 'GET' && p === '/api/admin/portfolio') return json(res, 200, portfolioAdminList());
+      if (m === 'POST' && p === '/api/admin/portfolio') {
+        const body = await readBody(req);
+        const ids = Array.isArray(body?.ids) ? body.ids : body?.id != null ? [body.id] : [];
+        if (typeof body?.on !== 'boolean') return json(res, 400, { error: 'on должен быть true или false' });
+        const r = setInPortfolio(ids, body.on);
+        return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+      }
       if (m === 'GET' && p === '/api/admin/publish-stats') {
         const days = Number(url.searchParams.get('days') || 14);
         return json(res, 200, await publishStats({ days, live: url.searchParams.get('live') === '1' }));
@@ -815,6 +840,13 @@ export function start() {
     startVotesSweep();
     setFatalDrain(() => gracefulShutdown({ exit: false, signal: 'crash' }));
     startMonitor();
+    backups.setAfterDailyBackupHook(() => {
+      if (!artBackupAuto()) return;
+      runArtBackup({ verify: true }).then(r => {
+        if (!r.ok) { if (r.status !== 503 && r.status !== 409) reportError('backup', `арты: ${r.error}`).catch(() => {}); return; }
+        if (r.failed) reportError('backup', `арты: не сохранено ${r.failed} из ${r.total}`).catch(() => {});
+      }, e => logError('art-backup', e));
+    });
     backups.startBackupScheduler();
   });
   installSignalHandlers();
