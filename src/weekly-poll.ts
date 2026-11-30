@@ -199,6 +199,13 @@ export async function discordCounts(dc: { channelId: string; messageId: string }
   });
   return { ok: true, counts };
 }
+/** Owner-supplied Telegram counts for a poll that was closed by hand ("5,5,3,..." in option order). */
+export function manualTgCounts(raw: string | undefined, n: number): number[] | null {
+  const parts = String(raw ?? '').split(/[,;\s]+/).filter(Boolean);
+  if (parts.length !== n) return null;
+  const v = parts.map(Number);
+  return v.every(x => Number.isInteger(x) && x >= 0 && x <= 1_000_000) ? v : null;
+}
 const isNetwork = (j: any) => /^network error/i.test(String(j?.description || ''));
 
 export function slotFor(now: number, cfg = weeklyPollConfig()) {
@@ -257,7 +264,11 @@ export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; forc
       if (cur.tg) {
         const s = await ops.tg('stopPoll', { chat_id: cur.tg.chat, message_id: cur.tg.messageId });
         if (s?.ok) tgCounts = (s.result?.options || []).map((o: any) => Number(o.voter_count) || 0);
-        else if (/already been closed|poll has already/i.test(String(s?.description || ''))) warnings.push('TG-опрос уже был закрыт: голоса TG не учтены');
+        else if (/already been closed|poll has already/i.test(String(s?.description || ''))) {
+          const manual = manualTgCounts(process.env.WEEKLY_POLL_TG_COUNTS, cur.options.length);
+          if (manual) { tgCounts = manual; warnings.push('TG-опрос уже был закрыт: голоса TG взяты из WEEKLY_POLL_TG_COUNTS'); }
+          else return fail('failed', 'TG-опрос уже закрыт вручную: голоса TG не прочитать. Задайте WEEKLY_POLL_TG_COUNTS (через запятую, по порядку вариантов) и запустите снова');
+        }
         else return fail('failed', `stopPoll: ${s?.description || 'error'}`);
       }
       let dcC: number[] | null = null;
