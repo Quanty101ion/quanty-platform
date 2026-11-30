@@ -161,3 +161,11 @@ test('hidden ideas: not public, not in topIdeas; admin hide/restore + XP top + p
   assert.strictEqual(pv.json.next.length, 10);
   assert.strictEqual(pv.json.enabled, false);
 });
+
+test('manualTgCounts: parses owner counts only when they match the options', async () => {
+  const { manualTgCounts } = await import('../src/weekly-poll.ts');
+  assert.deepEqual(manualTgCounts('5,5,3', 3), [5, 5, 3]);
+  assert.equal(manualTgCounts('5,5', 3), null);
+  assert.equal(manualTgCounts('5,x,3', 3), null);
+  assert.equal(manualTgCounts(undefined, 3), null);
+});
