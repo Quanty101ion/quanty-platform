@@ -348,7 +348,7 @@ export function xConfig(env: NodeJS.ProcessEnv = process.env): XCreds | null {
   const key = String(env.X_API_KEY || '').trim();
   const secret = String(env.X_API_SECRET || '').trim();
   const token = String(env.X_ACCESS_TOKEN || '').trim();
-  const tokenSecret = String(env.X_ACCESS_TOKEN_SECRET || '').trim();
+  const tokenSecret = String(env.X_ACCESS_TOKEN_SECRET || env.X_ACCESS_SECRET || '').trim(); // X_ACCESS_SECRET: alias
   if (!key || !secret || !token || !tokenSecret) return null;
   return { key, secret, token, tokenSecret };
 }
