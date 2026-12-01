@@ -99,7 +99,7 @@ export function isBlockedTelegram(userId: number | string | undefined | null, no
 /** Reason the user can never be a moderation target, or null. */
 export function protectedReason(id: number, username = '', isBot = false): string | null {
   const uname = username.replace(/^@/, '').toLowerCase();
-  if (isTelegramOwner(id) || isOwnerUsername(uname)) return '🛡 Это же ты, хозяин. Себя банить не дам 🦊';
+  if (isTelegramOwner(id) || isOwnerUsername(uname)) return '🛡 Это твой аккаунт, Кванти. Владельца модерировать нельзя.';
   if (id === botId()) return '🦊 Себя банить? Хитро, но нет.';
   if (SERVICE_IDS.has(id)) return '🛡 Это служебный аккаунт Telegram, его не трогаю.';
   if (envList('PROTECTED_TG_IDS', 'AD_BOT_ID').includes(String(id))) return '🛡 Этот аккаунт в списке защищённых.';
@@ -144,7 +144,7 @@ export function resolveTarget(m: any, args: string[]): Resolved {
     return { target: { id: Number(a), username: s?.username || '', name: s?.name || '', isBot: !!s?.is_bot }, rest: args.slice(1) };
   }
   if (/^@[A-Za-z0-9_]{3,32}$/.test(a)) {
-    if (isOwnerUsername(a)) return { error: '🛡 Это же ты, хозяин. Себя банить не дам 🦊' };
+    if (isOwnerUsername(a)) return { error: '🛡 Это твой аккаунт, Кванти. Владельца модерировать нельзя.' };
     const s = seenByUsername(a);
     if (!s) return { error: `🤔 Не видел ${h(a)} в чатах, поэтому не знаю его ID. Ответь командой на его сообщение или укажи числовой ID.` };
     return { target: { id: Number(s.user_id), username: s.username, name: s.name, isBot: !!s.is_bot }, rest: args.slice(1) };
@@ -207,7 +207,7 @@ export async function ownerModeration(m: any, api: Api | null, now = Date.now())
     if ('error' in r) return r.error;
     const t = r.target; const s = seenUser(t.id);
     const ban = activeSanction(t.id, 'ban', now), mute = activeSanction(t.id, 'mute', now);
-    return `🪪 ${who(t)}${t.isBot ? ' · бот' : ''}${isTelegramOwner(t.id) ? ' · 👑 хозяин' : ''}\n` +
+    return `🪪 ${who(t)}${t.isBot ? ' · бот' : ''}${isTelegramOwner(t.id) ? ' · 👑 владелец' : ''}\n` +
       (s ? `Впервые видел: ${fmtUntil(s.first_seen).replace('до ', '')}\n` : 'Пока не видел в чатах\n') +
       `Статус: ${ban ? `🔨 бан ${fmtUntil(ban.until)}` : mute ? `🔇 мут ${fmtUntil(mute.until)}` : '✅ чист'}`;
   }

@@ -46,7 +46,7 @@ test('non-owner cannot moderate, even with the owner username', async () => {
   const fake = { id: 777, first_name: 'Fake', username: 'QuantyOwner' };
   const r = await mod.moderationGate(msg(fake, `/ban ${alice.id}`), api, T);
   assert.ok(r && r.length === 1);
-  assert.match(String(r[0].text), /хозя|создател|Кванти/);
+  assert.match(String(r[0].text), /Кванти|владельц/);
   assert.strictEqual(mod.isBlockedTelegram(alice.id, T), null);
   assert.strictEqual(calls.length, 0);
 });
@@ -108,8 +108,8 @@ test('/mute and /unmute restrict in groups; /kick bans then unbans', async () =>
 test('never a target: owner (id or nick), bots incl. the ad bot, protected ids, channel posts', async () => {
   calls = [];
   const cases: [any, RegExp][] = [
-    [msg(ownerU, `/ban ${OWNER}`), /Себя банить не дам/],
-    [msg(ownerU, '/ban @QuantyOwner'), /Себя банить не дам/],
+    [msg(ownerU, `/ban ${OWNER}`), /Владельца модерировать нельзя/],
+    [msg(ownerU, '/ban @QuantyOwner'), /Владельца модерировать нельзя/],
     [msg(ownerU, '/ban', { reply_to_message: { message_id: 3, from: { id: 999, is_bot: true, username: 'quanty_ads_bot', first_name: 'Ads' } } }), /Ботов|защищённых/],
     [msg(ownerU, '/ban', { reply_to_message: { message_id: 6, from: { id: 998, is_bot: true, username: 'other_bot', first_name: 'B' } } }), /Ботов/],
     [msg(ownerU, '/mute 5555'), /защищённых/],
