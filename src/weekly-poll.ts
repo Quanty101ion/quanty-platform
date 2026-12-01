@@ -289,7 +289,7 @@ export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; forc
       if (cur.tg) {
         const s = await ops.tg('stopPoll', { chat_id: cur.tg.chat, message_id: cur.tg.messageId });
         if (s?.ok) tgCounts = (s.result?.options || []).map((o: any) => Number(o.voter_count) || 0);
-        else if (/already been closed|poll has already/i.test(String(s?.description || ''))) {
+        else if (/already been closed|poll has already|poll can't be stopped|POLL_CANT_BE_STOPPED/i.test(String(s?.description || ''))) {
           const manual = opts.tgCounts?.length === cur.options.length ? opts.tgCounts : manualTgCounts(process.env.WEEKLY_POLL_TG_COUNTS, cur.options.length);
           if (manual) { tgCounts = manual; warnings.push(`TG-опрос уже был закрыт: голоса TG взяты из ${opts.tgCounts ? 'запроса админа (tgCounts)' : 'WEEKLY_POLL_TG_COUNTS'}`); }
           else return fail('failed', 'TG-опрос уже закрыт вручную: голоса TG не прочитать. Передайте tgCounts в POST (или WEEKLY_POLL_TG_COUNTS, через запятую, по порядку вариантов) и запустите снова');
