@@ -12,7 +12,7 @@ import { getChannel, publishVotePost, publishPinPost, publishNativePoll, schedul
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
 import { startDiscord, discordAdmin, discordEnabled, discordPrivilegedIntents } from './discord.ts';
-import { previewWeeklyPoll, runWeeklyPoll, startWeeklyPollScheduler } from './weekly-poll.ts';
+import { previewWeeklyPoll, runWeeklyPoll, startWeeklyPollScheduler, manualTgCounts, normTheme } from './weekly-poll.ts';
 import { topIdeas } from './discord-community.ts';
 import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
@@ -542,7 +542,24 @@ export const server = createServer(async (req, res) => {
       if (m === 'POST' && p === '/api/admin/discord/weekly-poll') {
         const body = await readBody(req);
         if (body.confirm !== true) return json(res, 400, { error: 'Нужно подтверждение (confirm: true)' });
-        const r = await runWeeklyPoll({ manual: true, force: body.force === true });
+        // Optional: tgCounts — Telegram votes of a poll closed by hand ("3,1,0,…" or [3,1,0,…] in option order);
+        // themes — exact 2–10 options for the new poll (≤ 100 chars each), instead of the seasonal plan.
+        let tgCounts: number[] | undefined;
+        if (body.tgCounts !== undefined) {
+          const raw = Array.isArray(body.tgCounts) ? body.tgCounts.join(',') : String(body.tgCounts);
+          const v = manualTgCounts(raw, raw.split(/[,;\s]+/).filter(Boolean).length);
+          if (!v) return json(res, 400, { error: 'tgCounts: целые числа ≥ 0 через запятую, по порядку вариантов' });
+          tgCounts = v;
+        }
+        let themes: string[] | undefined;
+        if (body.themes !== undefined) {
+          const t = Array.isArray(body.themes) ? body.themes.map((x: unknown) => String(x ?? '').replace(/\s+/g, ' ').trim()) : [];
+          if (t.length < 2 || t.length > 10 || t.some((x: string) => !x || x.length > 100) || new Set(t.map(normTheme)).size !== t.length) {
+            return json(res, 400, { error: 'themes: 2–10 разных вариантов, каждый до 100 символов' });
+          }
+          themes = t;
+        }
+        const r = await runWeeklyPoll({ manual: true, force: body.force === true, tgCounts, themes });
         return json(res, r.ok ? 200 : r.status === 'skipped' ? 409 : 502, r);
       }
       if (m === 'GET' && p === '/api/admin/discord/xp-top') {

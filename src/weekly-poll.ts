@@ -20,6 +20,7 @@ import { parseWeekTopAt, slotOnOrBefore, weekKeyFrom, fmtYekt, WEEK_MS } from '.
 import { onShutdown } from './shutdown.ts';
 import { h } from './format.ts';
 import { reportError } from './monitor.ts';
+import { seasonPlan, ideaFits, type SeasonPlan } from './poll-seasons.ts';
 
 export const KEYCAPS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
 export const QUESTION = 'Какие фурри-фембой арты делаем? / Which furry femboy arts next?';
@@ -48,7 +49,10 @@ export const BOOTSTRAP: PollState = {
   createdAt: Date.UTC(2026, 10, 29, 9, 20),
 };
 
-/** Bilingual theme pool. Used themes are remembered (wp.history) and not offered again until the pool runs out. */
+/**
+ * Legacy all-year pool (fallback when no season plan is given). The live poll uses seasonal/holiday pools from
+ * poll-seasons.ts. Used themes are remembered (wp.history) and not offered again until the pool runs out.
+ */
 export const THEME_POOL = [
   'Пижамная вечеринка / Pajama party 🛌', 'Кофейня-бариста / Barista café ☕', 'Осенний парк / Autumn park 🍂', 'Дождливый вечер / Rainy evening 🌧️',
   'Новогодняя ёлка / New Year tree 🎄', 'Горячий шоколад и плед / Cocoa & blanket 🍫', 'Рок-концерт / Rock concert 🎸', 'Диджей-пульт / DJ booth 🎧',
@@ -86,7 +90,7 @@ export function usedIdeaIds(): number[] { return readJson<number[]>('wp.used_ide
 
 export type WeekRun = {
   weekKey: string; status: 'running' | 'done' | 'failed' | 'uncertain'; manual: boolean;
-  steps: Record<string, unknown>; results?: TallyRow[]; next?: PollOption[]; error?: string; updatedAt: number;
+  steps: Record<string, unknown>; results?: TallyRow[]; next?: PollOption[]; question?: string; error?: string; updatedAt: number;
 };
 export const weekRun = (weekKey: string): WeekRun | null => readJson<WeekRun | null>(`wp.run.${weekKey}`, null);
 const saveRun = (r: WeekRun) => { r.updatedAt = Date.now(); kvSet(`wp.run.${r.weekKey}`, JSON.stringify(r)); };
@@ -118,8 +122,8 @@ export function resultsText(rows: TallyRow[], html: boolean): string {
   lines.push('', 'Спасибо всем! Новый опрос ниже 👇 / Thanks everyone! New poll below 👇');
   return lines.join('\n');
 }
-export function discordPollText(options: PollOption[]): string {
-  return [`**${QUESTION}**`, 'Голосуйте реакциями, можно несколько / Vote with reactions, multiple allowed', '',
+export function discordPollText(options: PollOption[], question = QUESTION): string {
+  return [`**${question}**`, 'Голосуйте реакциями, можно несколько / Vote with reactions, multiple allowed', '',
     ...options.map((o, i) => `${KEYCAPS[i]} ${o.label}`)].join('\n');
 }
 export const ideaLabel = (text: string) => {
@@ -133,7 +137,7 @@ function seeded(list: string[], seed: string) {
   for (let i = a.length - 1; i > 0; i--) { x = (x * 1103515245 + 12345) >>> 0; const j = x % (i + 1); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
-export function planNextOptions(input: { ideas: TopIdea[]; history: string[]; usedIdeas: number[]; pool?: string[]; weekKey: string; maxIdeas: number; count?: number }): { options: PollOption[]; poolReset: boolean } {
+export function planNextOptions(input: { ideas: TopIdea[]; history: string[]; usedIdeas: number[]; pool?: string[]; season?: SeasonPlan; weekKey: string; maxIdeas: number; count?: number }): { options: PollOption[]; poolReset: boolean } {
   const count = Math.min(10, Math.max(2, input.count ?? 10));
   const seen = new Set(input.history.map(normTheme));
   const out: PollOption[] = [];
@@ -141,11 +145,13 @@ export function planNextOptions(input: { ideas: TopIdea[]; history: string[]; us
   for (const idea of input.ideas) {
     if (out.length >= Math.min(input.maxIdeas, count)) break;
     if (input.usedIdeas.includes(idea.id)) continue;
+    if (input.season && !ideaFits(input.season, idea.text)) continue; // off-season ideas wait for their season
     const label = ideaLabel(idea.text);
     const k = normTheme(label);
     if (!k || seen.has(k) || taken.has(k)) continue;
     out.push({ label, ideaId: idea.id }); taken.add(k);
   }
+  if (input.season) return planSeasonal(input.season, input.weekKey, input.history, seen, out, taken, count);
   const pool = seeded(input.pool ?? THEME_POOL, input.weekKey);
   let fresh = pool.filter(t => !seen.has(normTheme(t)) && !taken.has(normTheme(t)));
   let poolReset = false;
@@ -156,6 +162,24 @@ export function planNextOptions(input: { ideas: TopIdea[]; history: string[]; us
     fresh = [...fresh, ...pool.filter(t => recent.has(normTheme(t)) === false && seen.has(normTheme(t)))];
   }
   for (const t of fresh) { if (out.length >= count) break; const k = normTheme(t); if (taken.has(k)) continue; out.push({ label: t }); taken.add(k); }
+  return { options: out, poolReset };
+}
+/** Holiday groups first (each up to its max), the season pool fills the rest; unused themes first, then not-recent ones. */
+function planSeasonal(plan: SeasonPlan, weekKey: string, history: string[], seen: Set<string>, out: PollOption[], taken: Set<string>, count: number) {
+  let poolReset = false;
+  const recent = new Set(history.slice(-20).map(normTheme));
+  const add = (t: string) => { const k = normTheme(t); if (taken.has(k)) return false; out.push({ label: t }); taken.add(k); return true; };
+  for (const g of plan.groups) {
+    const pool = seeded(g.themes, `${weekKey}:${g.key}`);
+    const limit = Math.min(count, out.length + g.max);
+    for (const t of pool) { if (out.length >= limit) break; if (!seen.has(normTheme(t))) add(t); }
+    if (out.length < limit) {
+      for (const t of pool) { if (out.length >= limit) break; const k = normTheme(t); if (!recent.has(k) && add(t)) poolReset = true; }
+    }
+    if (out.length < limit) {
+      for (const t of pool) { if (out.length >= limit) break; if (add(t)) poolReset = true; }
+    }
+  }
   return { options: out, poolReset };
 }
 export function ownerLeadersText(rows: TallyRow[], weekKey: string): string {
@@ -215,8 +239,9 @@ export function slotFor(now: number, cfg = weeklyPollConfig()) {
 export function nextPollPlan(now = Date.now(), cfg = weeklyPollConfig()) {
   const weekKey = slotFor(now, cfg).weekKey;
   const run = weekRun(weekKey);
-  if (run?.next) return { options: run.next, poolReset: false };
-  return planNextOptions({ ideas: topIdeas({ limit: 25, days: cfg.ideaDays, now }), history: themeHistory(), usedIdeas: usedIdeaIds(), weekKey, maxIdeas: cfg.maxIdeas });
+  const season = seasonPlan(slotFor(now, cfg).at);
+  if (run?.next) return { options: run.next, poolReset: false, season, question: run.question ?? season.question };
+  return { ...planNextOptions({ ideas: topIdeas({ limit: 25, days: cfg.ideaDays, now }), history: themeHistory(), usedIdeas: usedIdeaIds(), season, weekKey, maxIdeas: cfg.maxIdeas }), season, question: season.question };
 }
 
 export type RunResult =
@@ -228,7 +253,7 @@ let running = false;
  * One weekly run. Scheduled: only when WEEKLY_POLL=1, inside 36 h after the slot, once per week.
  * Manual (admin): any time; still once per week unless `force` (a finished/uncertain week is run again).
  */
-export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; force?: boolean } = {}): Promise<RunResult> {
+export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; force?: boolean; tgCounts?: number[]; themes?: string[] } = {}): Promise<RunResult> {
   const now = opts.now ?? Date.now();
   const cfg = weeklyPollConfig();
   const slot = slotFor(now, cfg);
@@ -265,9 +290,9 @@ export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; forc
         const s = await ops.tg('stopPoll', { chat_id: cur.tg.chat, message_id: cur.tg.messageId });
         if (s?.ok) tgCounts = (s.result?.options || []).map((o: any) => Number(o.voter_count) || 0);
         else if (/already been closed|poll has already/i.test(String(s?.description || ''))) {
-          const manual = manualTgCounts(process.env.WEEKLY_POLL_TG_COUNTS, cur.options.length);
-          if (manual) { tgCounts = manual; warnings.push('TG-опрос уже был закрыт: голоса TG взяты из WEEKLY_POLL_TG_COUNTS'); }
-          else return fail('failed', 'TG-опрос уже закрыт вручную: голоса TG не прочитать. Задайте WEEKLY_POLL_TG_COUNTS (через запятую, по порядку вариантов) и запустите снова');
+          const manual = opts.tgCounts?.length === cur.options.length ? opts.tgCounts : manualTgCounts(process.env.WEEKLY_POLL_TG_COUNTS, cur.options.length);
+          if (manual) { tgCounts = manual; warnings.push(`TG-опрос уже был закрыт: голоса TG взяты из ${opts.tgCounts ? 'запроса админа (tgCounts)' : 'WEEKLY_POLL_TG_COUNTS'}`); }
+          else return fail('failed', 'TG-опрос уже закрыт вручную: голоса TG не прочитать. Передайте tgCounts в POST (или WEEKLY_POLL_TG_COUNTS, через запятую, по порядку вариантов) и запустите снова');
         }
         else return fail('failed', `stopPoll: ${s?.description || 'error'}`);
       }
@@ -282,10 +307,14 @@ export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; forc
     }
     // 2. next poll (fixed once, so retries post the same options)
     if (!r.next) {
-      r.next = planNextOptions({ ideas: topIdeas({ limit: 25, days: cfg.ideaDays, now }), history: themeHistory(), usedIdeas: usedIdeaIds(), weekKey: slot.weekKey, maxIdeas: cfg.maxIdeas }).options;
+      const season = seasonPlan(slot.at);
+      r.next = opts.themes?.length
+        ? opts.themes.map(label => ({ label }))
+        : planNextOptions({ ideas: topIdeas({ limit: 25, days: cfg.ideaDays, now }), history: themeHistory(), usedIdeas: usedIdeaIds(), season, weekKey: slot.weekKey, maxIdeas: cfg.maxIdeas }).options;
+      r.question = season.question;
       saveRun(r);
     }
-    const results = r.results, next = r.next;
+    const results = r.results, next = r.next, question = r.question ?? QUESTION;
     // 3. results in Telegram
     if (!r.steps.tgResults) {
       const m = await ops.tg('sendMessage', { chat_id: chat, text: resultsText(results, true), parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
@@ -303,7 +332,7 @@ export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; forc
     }
     // 5. new Telegram poll (+ pin, unpin the old one)
     if (!r.steps.tgPoll) {
-      const p = await ops.tg('sendPoll', { chat_id: chat, question: QUESTION, options: next.map(o => ({ text: o.label.slice(0, 100) })), is_anonymous: true, allows_multiple_answers: true });
+      const p = await ops.tg('sendPoll', { chat_id: chat, question, options: next.map(o => ({ text: o.label.slice(0, 100) })), is_anonymous: true, allows_multiple_answers: true });
       if (!p?.ok) return fail(isNetwork(p) ? 'uncertain' : 'failed', `новый опрос в TG: ${p?.description || 'error'}`);
       r.steps.tgPoll = Number(p.result?.message_id); saveRun(r);
     }
@@ -318,7 +347,7 @@ export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; forc
     let dcMessageId: string | undefined = typeof r.steps.dcPoll === 'string' ? r.steps.dcPoll : undefined;
     if (!r.steps.dcPoll && process.env.DISCORD_BOT_TOKEN) {
       let d: DcResult;
-      try { d = await ops.discord('POST', `/channels/${dcChannel}/messages`, { content: discordPollText(next), allowed_mentions: { parse: [] } }); }
+      try { d = await ops.discord('POST', `/channels/${dcChannel}/messages`, { content: discordPollText(next, question), allowed_mentions: { parse: [] } }); }
       catch (e) { return fail('uncertain', `опрос в Discord: ${errText(e)}`); }
       if (d.status !== 200) return fail('failed', `опрос в Discord: ${d.status} ${d.body?.message || ''}`);
       dcMessageId = String(d.body?.id || ''); r.steps.dcPoll = dcMessageId; saveRun(r);
@@ -384,7 +413,8 @@ export async function previewWeeklyPoll(now = Date.now()) {
     discordCounts: dc, discordError: dcError,
     standings: tally(cur.options, null, dc),
     next: plan.options, poolReset: plan.poolReset,
-    question: QUESTION,
+    question: plan.question,
+    season: { key: plan.season.season, name: plan.season.seasonName, exclusive: plan.season.exclusive, holidays: plan.season.holidays, week: plan.season.week },
   };
 }
 
