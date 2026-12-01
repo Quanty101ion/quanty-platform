@@ -16,6 +16,7 @@ import { previewWeeklyPoll, runWeeklyPoll, startWeeklyPollScheduler, manualTgCou
 import { topIdeas } from './discord-community.ts';
 import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
+import { isBlockedTelegram } from './moderation.ts';
 import { clientIp, errText, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
 import { checkHttp } from './ratelimit.ts';
 import { readLimited } from './limit-body.ts';
@@ -308,6 +309,7 @@ export const server = createServer(async (req, res) => {
     if (m === 'POST' && p === '/api/vote') {
       const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Голосовать можно только из Telegram Mini App' });
+      if (isBlockedTelegram(user.id)) return json(res, 403, { error: 'Голосование недоступно' });
       const body = await readBody(req);
       const optionId = Number(body.optionId);
       if (!Number.isInteger(optionId) || optionId <= 0 || !store.castVote(`tg:${user.id}`, optionId, user.name)) return json(res, 404, { error: 'Вариант не найден' });

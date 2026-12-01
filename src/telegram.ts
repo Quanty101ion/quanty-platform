@@ -14,6 +14,9 @@ import { orderOwnerHtml, ordersListHtml, orderUserHtml, setOrderStatus, type Art
 import { applyTelegramPoll, type CloseEffect } from './votes.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
 import { reportError } from './monitor.ts';
+import { moderationGate, isBlockedTelegram } from './moderation.ts';
+import { callApi } from './channel.ts';
+import { pick, startIntro, smallTalk, unknownCommandIntro, IDEA_THANKS, IDEA_THANKS_OWNER, VOTE_THANKS, VOTE_THANKS_OWNER } from './persona.ts';
 
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
 const BOT_ID = process.env.TELEGRAM_BOT_ID || TOKEN.split(':')[0] || '';
@@ -120,9 +123,16 @@ export const OWNER_COMMANDS = [
   { command: 'cancel', description: 'Отменить пост из очереди: /cancel номер' },
   { command: 'linkchannel', description: 'Привязать канал: /linkchannel @username' },
   { command: 'weektop', description: 'Топ артов недели: предпросмотр, /weektop now — опубликовать' },
+  { command: 'ban', description: 'Бан: ответом или /ban ID|@ник [1d] [причина]' },
+  { command: 'unban', description: 'Снять бан: /unban ID|@ник' },
+  { command: 'mute', description: 'Мут: ответом или /mute ID|@ник [30m] [причина]' },
+  { command: 'unmute', description: 'Снять мут' },
+  { command: 'kick', description: 'Выкинуть из группы (сможет вернуться)' },
+  { command: 'bans', description: 'Список банов и мутов' },
+  { command: 'whois', description: 'Кто это: ID, ник, статус' },
 ];
 const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /orders, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel, /weektop';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /orders, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel, /weektop, /ban, /unban, /mute, /unmute, /kick, /bans, /whois, /id';
 
 const IDEA_PROMPT = '💡 Напиши идею арта';
 const ideaOwnerKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ В голосование', callback_data: `idea:${id}:ok`, style: 'success' }, { text: '🗑 Отклонить', callback_data: `idea:${id}:no`, style: 'danger' }]] });
@@ -195,7 +205,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       const r = addIdea('tg', `tg:${fromId}`, [u.message.from?.first_name, u.message.from?.last_name].filter(Boolean).join(' ') || u.message.from?.username || String(fromId), text);
       if (!r.ok) return [html(`⚠️ ${h(r.error)}`)];
       const note = ideaOwnerCall(getIdea(r.id));
-      return [html('💡 <b>Спасибо за идею!</b> Я передал её Кванти 💜'), ...(note ? [note] : [])];
+      return [html(pick(owner ? IDEA_THANKS_OWNER : IDEA_THANKS)), ...(note ? [note] : [])];
     };
     if (!u.message.text.startsWith('/') && u.message.reply_to_message?.text?.startsWith(IDEA_PROMPT)) return ideaFrom(u.message.text);
     if (cmd === '/idea') {
@@ -211,11 +221,10 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     if (cmd === '/stats') return owner ? [typing(), html(statsHtml())] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/start' && payload === 'vote') return voteReply();
     if (cmd === '/start') {
-      const name = h(u.message.from?.first_name || 'друг');
       const caption =
-        `✨ <b>Привет, ${name}!</b>\nЯ бот <b>Кванти</b> 🦊💜\n\n` +
+        `${startIntro(u.message.from?.first_name, owner)}\n\n` +
         (owner
-          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n🎨 /orders — заказы арта\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n📱 Всё это есть и в Mini App</blockquote>`
+          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n🎨 /orders — заказы арта\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n🔨 /ban, /mute, /kick, /bans, /whois — порядок в чатах\n📱 Всё это есть и в Mini App</blockquote>`
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🎨 Заказать арт — в Mini App\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
@@ -252,7 +261,9 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       if (payload === 'now' || payload === 'post') return [html(`Публикация нужна боту с токеном. Предпросмотр:\n\n${preview}`)];
       return [typing(), html(preview)];
     }
-    if (cmd.startsWith('/')) return [html(`🤔 ${owner ? UNKNOWN_OWNER : UNKNOWN_PUBLIC}`), react('🤔')];
+    if (cmd.startsWith('/')) return [html(owner ? `${unknownCommandIntro(true)}\n${UNKNOWN_OWNER.replace(/^Не знаю такую команду\. /, '')}` : `🤔 ${UNKNOWN_PUBLIC}`), react(pick(['🤔', '🤨', '👀']))];
+    // free text in a private chat: a short live answer in Кванти's voice
+    if (isPrivate) return [typing(), html(smallTalk(u.message.text, u.message.from?.first_name, owner))];
   } else if (u.callback_query) {
     const q = u.callback_query;
     const chat_id = q.message?.chat?.id; const message_id = q.message?.message_id;
@@ -283,10 +294,11 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     if (m) {
       const name = [q.from.first_name, q.from.last_name].filter(Boolean).join(' ');
       const ok = castVote(`tg:${q.from.id}`, Number(m[1]), name);
+      const voterOwner = isTelegramOwner(q.from.id);
       console.log(`[tg] vote ${m[1]} by user ${q.from.id}: ${ok}`);
       const title = pollResults().options.find(o => o.id === Number(m[1]))?.title || '';
       const calls: Call[] = [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: ok ? `Голос за «${title}» учтён ✅` : 'Вариант не найден' }];
-      if (ok && q.message) calls.push(edit(pollHtml() + '\n\n💜 <b>Спасибо за голос!</b> Можно передумать — нажми на другой вариант.', voteKeyboard(Number(m[1]))));
+      if (ok && q.message) calls.push(edit(pollHtml() + '\n\n' + pick(voterOwner ? VOTE_THANKS_OWNER : VOTE_THANKS), voteKeyboard(Number(m[1]))));
       return calls;
     }
     if (q.data === 'open:vote' && chat_id) return [{ method: 'answerCallbackQuery', callback_query_id: q.id }, { method: 'sendMessage', chat_id, text: pollHtml() + '\n\n👇 <b>Нажми на вариант</b>', parse_mode: 'HTML', reply_markup: voteKeyboard(null) }];
@@ -366,10 +378,16 @@ export async function handleUpdate(u: any, publicUrl: string): Promise<Call | nu
   const subject = botSubject(u);
   if (subject) {
     const decision = checkBot('tg', subject.userId, subject.chatId, subject.fingerprint);
-    if (!decision.ok) return limitedReply(u, decision.notify);
+    if (!decision.ok) return isBlockedTelegram(subject.userId) ? null : limitedReply(u, decision.notify);
   }
+  // owner moderation + silence for banned/muted users; runs before channel logic so it also works in groups
+  const gated = await moderationGate(u, TOKEN ? callApi : null);
+  if (gated) return deliver(gated);
   if (TOKEN && await handleChannelUpdate(u)) return null;
-  const calls = buildReplies(u, publicUrl);
+  return deliver(buildReplies(u, publicUrl));
+}
+
+async function deliver(calls: Call[]): Promise<Call | null> {
   if (!calls.length) return null;
   if (!TOKEN) { const first = calls.find(c => !c.optional); if (!first) return null; const { optional, ...rest } = first; return rest; }
   for (const { method, optional, ...body } of calls) {
