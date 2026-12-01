@@ -197,3 +197,20 @@ test('admin POST: force re-run after a hand-closed TG poll with tgCounts + exact
   assert.deepStrictEqual(poll.body.options.map((o: any) => o.text), themes);
   assert.strictEqual(wp.currentPoll().tg?.messageId, 777);
 });
+
+test('Telegram "poll can\'t be stopped" (closed by hand) is treated as closed: needs tgCounts, then runs', async () => {
+  const sent: string[] = [];
+  wp._setOps({
+    sleep: async () => {},
+    tg: async (method) => { sent.push(method); if (method === 'stopPoll') return { ok: false, description: "Bad Request: poll can't be stopped" }; if (method === 'sendPoll') return { ok: true, result: { message_id: 778 } }; return { ok: true, result: { message_id: 1 } }; },
+    discord: async (method, _p, body: any) => method === 'GET' ? { status: 200, body: { content: 'old', reactions: [] } } : method === 'POST' ? { status: 200, body: { id: body.content.includes('Итоги') ? '960' : '961' } } : { status: 204, body: null },
+  });
+  const n = wp.currentPoll().options.length;
+  const noCounts = await call('POST', '/api/admin/discord/weekly-poll', { confirm: true, force: true });
+  assert.strictEqual(noCounts.status, 502);
+  assert.match(noCounts.json.reason, /tgCounts/);
+  assert.deepStrictEqual(sent, ['stopPoll']);
+  const ok = await call('POST', '/api/admin/discord/weekly-poll', { confirm: true, force: true, tgCounts: Array(n).fill(1).join(',') });
+  assert.strictEqual(ok.status, 200, JSON.stringify(ok.json));
+  assert.ok(sent.includes('sendPoll'));
+});
