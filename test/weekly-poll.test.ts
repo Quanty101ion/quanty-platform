@@ -214,3 +214,30 @@ test('Telegram "poll can\'t be stopped" (closed by hand) is treated as closed: n
   assert.strictEqual(ok.status, 200, JSON.stringify(ok.json));
   assert.ok(sent.includes('sendPoll'));
 });
+
+test('admin POST pin-current-poll: pins the current Discord copy with the bot, checks messageId, reports 403', async () => {
+  const cur = wp.currentPoll();
+  assert.ok(cur.dc, 'current poll has a Discord copy');
+  const dcCalls: { method: string; path: string }[] = [];
+  let status = 204;
+  wp._setOps({ discord: async (method, path) => { dcCalls.push({ method, path }); return { status, body: status === 403 ? { message: 'Missing Permissions' } : null }; } });
+  assert.strictEqual((await call('POST', '/api/admin/discord/pin-current-poll', {})).status, 400, 'confirm required');
+  assert.strictEqual((await call('POST', '/api/admin/discord/pin-current-poll', { confirm: true, messageId: 'abc' })).status, 400);
+  const wrong = await call('POST', '/api/admin/discord/pin-current-poll', { confirm: true, messageId: '1234567890' });
+  assert.strictEqual(wrong.status, 409);
+  assert.strictEqual(dcCalls.length, 0, 'a stale id pins nothing');
+  const ok = await call('POST', '/api/admin/discord/pin-current-poll', { confirm: true, messageId: cur.dc!.messageId });
+  assert.strictEqual(ok.status, 200, JSON.stringify(ok.json));
+  assert.strictEqual(ok.json.messageId, cur.dc!.messageId);
+  assert.deepStrictEqual(dcCalls, [{ method: 'PUT', path: `/channels/${cur.dc!.channelId}/pins/${cur.dc!.messageId}` }]);
+  status = 403;
+  const denied = await call('POST', '/api/admin/discord/pin-current-poll', { confirm: true });
+  assert.strictEqual(denied.status, 502);
+  assert.match(denied.json.error, /403.*Закреплять/);
+  const noAuth = await new Promise<number>((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: '/api/admin/discord/pin-current-poll', method: 'POST', headers: { 'content-type': 'application/json' } }, res => { res.resume(); resolve(res.statusCode || 0); });
+    req.on('error', reject); req.end(JSON.stringify({ confirm: true }));
+  });
+  assert.ok(noAuth === 401 || noAuth === 403, `no ADMIN_TOKEN → ${noAuth}`);
+  wp._setOps(null);
+});

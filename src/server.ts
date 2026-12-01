@@ -12,7 +12,7 @@ import { getChannel, publishVotePost, publishPinPost, publishNativePoll, schedul
 import * as sched from './schedule.ts';
 import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
 import { startDiscord, discordAdmin, discordEnabled, discordPrivilegedIntents } from './discord.ts';
-import { previewWeeklyPoll, runWeeklyPoll, startWeeklyPollScheduler, manualTgCounts, normTheme } from './weekly-poll.ts';
+import { previewWeeklyPoll, runWeeklyPoll, startWeeklyPollScheduler, manualTgCounts, normTheme, pinCurrentDiscordPoll } from './weekly-poll.ts';
 import { topIdeas } from './discord-community.ts';
 import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
@@ -563,6 +563,13 @@ export const server = createServer(async (req, res) => {
         }
         const r = await runWeeklyPoll({ manual: true, force: body.force === true, tgCounts, themes });
         return json(res, r.ok ? 200 : r.status === 'skipped' ? 409 : 502, r);
+      }
+      if (m === 'POST' && p === '/api/admin/discord/pin-current-poll') {
+        const body = await readBody(req);
+        if (body.confirm !== true) return json(res, 400, { error: 'Нужно подтверждение (confirm: true)' });
+        if (body.messageId !== undefined && !/^\d{1,25}$/.test(String(body.messageId))) return json(res, 400, { error: 'messageId: числовой id сообщения Discord' });
+        const r = await pinCurrentDiscordPoll(body.messageId === undefined ? undefined : String(body.messageId));
+        return json(res, r.ok ? 200 : r.status, r);
       }
       if (m === 'GET' && p === '/api/admin/discord/xp-top') {
         const n = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 15));
