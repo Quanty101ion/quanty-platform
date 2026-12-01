@@ -171,3 +171,29 @@ test('manualTgCounts: parses owner counts only when they match the options', asy
   assert.equal(manualTgCounts('5,x,3', 3), null);
   assert.equal(manualTgCounts(undefined, 3), null);
 });
+
+test('admin POST: force re-run after a hand-closed TG poll with tgCounts + exact themes; bad input → 400', async () => {
+  const tgCalls: any[] = [];
+  wp._setOps({
+    sleep: async () => {},
+    tg: async (method, body) => {
+      tgCalls.push({ method, body });
+      if (method === 'stopPoll') return { ok: false, description: 'Bad Request: poll has already been closed' };
+      if (method === 'sendPoll') return { ok: true, result: { message_id: 777 } };
+      return { ok: true, result: { message_id: 776 } };
+    },
+    discord: async (method, _path, body: any) => method === 'GET' ? { status: 200, body: { content: 'old', reactions: [] } } : method === 'POST' ? { status: 200, body: { id: body.content.includes('Итоги') ? '950' : '951' } } : { status: 204, body: null },
+  });
+  const n = wp.currentPoll().options.length;
+  assert.strictEqual((await call('POST', '/api/admin/discord/weekly-poll', { confirm: true, force: true, themes: ['A / A'] })).status, 400);
+  assert.strictEqual((await call('POST', '/api/admin/discord/weekly-poll', { confirm: true, force: true, tgCounts: '1,x' })).status, 400);
+  assert.strictEqual(tgCalls.length, 0);
+  const themes = ['Наряжаем ёлку / Decorating the tree 🎄', 'Снегурочка / Snow Maiden ❄️', 'Бой курантов / Midnight countdown 🥂'];
+  const counts = Array.from({ length: n }, (_, i) => (i === 1 ? 3 : 0));
+  const r = await call('POST', '/api/admin/discord/weekly-poll', { confirm: true, force: true, tgCounts: counts.join(','), themes });
+  assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+  assert.strictEqual(r.json.results[0].tg, 3);
+  const poll = tgCalls.find(c => c.method === 'sendPoll');
+  assert.deepStrictEqual(poll.body.options.map((o: any) => o.text), themes);
+  assert.strictEqual(wp.currentPoll().tg?.messageId, 777);
+});
