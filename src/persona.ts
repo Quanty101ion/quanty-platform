@@ -29,12 +29,6 @@ const HELLO: Record<DayPart, readonly string[]> = {
   evening: ['Добрый вечер', 'Вечер добрый', 'Привет-привет'],
   night: ['Доброй ночи', 'Ночной привет', 'Не спится?'],
 };
-const OWNER_HELLO: Record<DayPart, readonly string[]> = {
-  morning: ['Доброе утро, хозяин', 'Утро, создатель! Хвост уже распушил', 'С добрым утром, хозяин. Кофе себе, арт мне?'],
-  day: ['Привет, хозяин', 'О, создатель пришёл', 'Хозяин! Я как раз тебя ждал'],
-  evening: ['Добрый вечер, хозяин', 'Вечер, создатель. Порисуем?', 'Хозяин вернулся, ура'],
-  night: ['Хозяин, уже ночь, а ты не спишь', 'Ночной дозор, создатель? Я с тобой', 'Тсс, хозяин, все спят, только мы с тобой'],
-};
 const SEASON_NOTE: Record<SeasonKey, readonly string[]> = {
   newyear: ['🎄 Скоро Новый год, мандарины уже на подходе', '❄️ В норке пахнет ёлкой и мандаринами', '🎁 Новогодний режим включён'],
   winter: ['❄️ Зима, хвост греет лучше шарфа', '☃️ Снежно, уютно, самое время для артов'],
@@ -43,29 +37,29 @@ const SEASON_NOTE: Record<SeasonKey, readonly string[]> = {
   autumn: ['🍂 Осень, листья шуршат под лапами', '🎃 Осенний лис в деле'],
 };
 
-/** Greeting line with the user's name. The owner gets a warm "хозяин/создатель" variant. */
+/** How the bot addresses the owner: OWNER_NAME, default «Кванти». */
+export const ownerName = () => (process.env.OWNER_NAME || '').trim() || 'Кванти';
+/** Greeting line with the user's name. The owner is greeted the same friendly-neutral way, by name (Кванти). */
 export function greet(name: string | undefined, owner: boolean, now = Date.now()): string {
-  const part = dayPart(now);
-  if (owner) return `${pick(OWNER_HELLO[part])} 🦊💜`;
-  return `${pick(HELLO[part])}, ${h(name || 'друг')}! 🦊`;
+  return `${pick(HELLO[dayPart(now)])}, ${h(owner ? ownerName() : name || 'друг')}! 🦊`;
 }
 export const seasonNote = (now = Date.now()) => pick(SEASON_NOTE[seasonNow(now)]);
 
 export const IDEA_THANKS = ['💡 <b>Спасибо за идею!</b> Уже несу её Кванти в зубах 🦊', '💡 <b>Спасибо за идею!</b> Хитрая, мне нравится 😏', '💡 <b>Спасибо за идею!</b> Кванти посмотрит и решит 💜'];
-export const IDEA_THANKS_OWNER = ['💡 <b>Спасибо за идею, хозяин!</b> Себе же и отправил 😏', '💡 <b>Спасибо за идею, создатель!</b> Она в списке 💜'];
+export const IDEA_THANKS_OWNER = ['💡 <b>Идея записана.</b> Она в списке на рассмотрение.', '💡 <b>Готово, Кванти.</b> Идея в списке.'];
 export const VOTE_THANKS = ['💜 <b>Спасибо за голос!</b> Можно передумать: нажми на другой вариант.', '🦊 <b>Голос в норке!</b> Передумаешь, жми другой вариант.', '✨ <b>Учёл!</b> Если что, голос можно поменять.'];
-export const VOTE_THANKS_OWNER = ['💜 <b>Голос хозяина учтён!</b> Можно поменять: нажми другой вариант.', '🦊 <b>Создатель проголосовал.</b> Остальным придётся постараться.'];
+export const VOTE_THANKS_OWNER = ['✅ <b>Голос учтён.</b> Можно поменять: нажми другой вариант.', '🦊 <b>Учёл, Кванти.</b> Если что, голос можно поменять.'];
 
 export function unknownCommandIntro(owner: boolean): string {
   return owner
-    ? pick(['🤔 Хозяин, такой команды я не знаю.', '🦊 Хм, создатель, это что-то новенькое. Не умею.', '🤔 Не понял, хозяин.'])
+    ? pick(['🤔 Кванти, такой команды я не знаю.', '🦊 Хм, такую команду я пока не умею.', '🤔 Не понял команду.'])
     : pick(['🤔 Не знаю такую команду.', '🦊 Хм, такому я не обучен.', '🤔 Эту команду я не знаю.']);
 }
 
 /** Non-owner tries a moderation command. */
 export const notOwnerModeration = () => pick([
-  '🦊 Банхаммер только у хозяина. Даже не проси.',
-  '😏 Хитро, но нет. Модерация только у создателя.',
+  '🦊 Модерация доступна только Кванти.',
+  '😏 Хитро, но нет. Модерация только у владельца.',
   '🔒 Эта кнопка только для Кванти.',
 ]);
 
@@ -73,26 +67,26 @@ type Topic = { re: RegExp; any: readonly string[]; owner?: readonly string[] };
 const TOPICS: Topic[] = [
   { re: /(спок(ойной|и)|сладких снов|good ?night|иду спать)/i,
     any: ['Спокойной ночи! Пусть приснится что-то пушистое 🌙', 'Сладких снов 🦊 Я посторожу'],
-    owner: ['Спокойной ночи, хозяин 🌙 Я присмотрю за каналом', 'Спи, создатель. Утром будут новые голоса 💜'] },
+    owner: ['Спокойной ночи, Кванти 🌙 Я присмотрю за каналом', 'Спокойной ночи! Утром будут новые голоса 🌙'] },
   { re: /(доброе утро|с добрым утром|good ?morning)/i,
     any: ['И тебе доброе! ☀️', 'Утро! Голосование уже ждёт: /vote'],
-    owner: ['Доброе, хозяин! ☀️ Глянь /stats, там новенькое', 'Утро, создатель! Кофе и арты, всё по плану'] },
+    owner: ['Доброе утро, Кванти! ☀️ Свежие цифры в /stats', 'Утро! Голоса и задачи на месте: /stats, /tasks'] },
   { re: /(спасиб|благодар|thanks|thank you|сенкс)/i,
     any: ['Всегда пожалуйста 🦊', 'Обращайся, я тут 💜', 'Хе-хе, мне приятно'],
-    owner: ['Для тебя всё, хозяин 💜', 'Служу создателю 🦊'] },
+    owner: ['Пожалуйста, Кванти 🦊', 'Обращайся 👍'] },
   { re: /(как дела|как ты|чё как|что как|how are you)/i,
     any: ['Хвост пушистый, настроение хитрое. А у тебя?', 'Отлично! Считаю голоса и ем мандарины 🍊'],
-    owner: ['Пока ты рядом, хозяин, всё отлично 💜', 'Работаю, создатель. Ноутбук смотрю, голоса считаю: /status'] },
+    owner: ['Всё работает: голоса считаю, ноутбук смотрю. Подробности: /status', 'Нормально, Кванти. Сервис в порядке, статус: /status'] },
   { re: /(люблю|обожаю|ты лучший|ты милый|ты классный|love you)/i,
     any: ['Ой, смущаюсь 🦊💜', 'Взаимно! Только никому не говори'],
-    owner: ['И я тебя, хозяин 💜 Ты меня нарисовал, между прочим', 'Создатель, я сейчас хвостом завиляю 🦊'] },
+    owner: ['Спасибо, приятно 🦊', 'Спасибо! Стараюсь 🦊'] },
   { re: /(кто ты|ты кто|что ты умеешь|что умеешь|помощь|help)/i,
     any: ['Я Кванти, хитрый лис-бот 🦊 Голосования: /vote, идеи: /idea, всё остальное в Mini App: /start'],
-    owner: ['Твой лис, хозяин 🦊 Всё как обычно: /status, /tasks, /stats, а для порядка /ban, /mute, /bans'] },
+    owner: ['Я Кванти, лис-бот 🦊 Для тебя: /status, /tasks, /stats, модерация: /ban, /mute, /bans'] },
   { re: /^(привет|здравствуй|хай|хей|ку|салют|hello|hi|hey|йо)(?=$|[\s,!.?)])/i, any: [] },
 ];
 const FALLBACK = ['Я лис простой: голосую /vote, идеи ловлю /idea 🦊', 'Хм, интересно. Если это идея арта, отправь через /idea 💡', 'Записал бы, да лапки 🦊 Попробуй /vote или /idea'];
-const FALLBACK_OWNER = ['Слушаю, хозяин 🦊', 'Понял тебя, создатель. Если надо, я на /status', 'Как скажешь, хозяин 💜'];
+const FALLBACK_OWNER = ['Понял, Кванти 🦊', 'Принято. Если нужно, статус: /status', 'Хм, интересно. Команды: /status, /tasks, /stats 🦊'];
 
 /** Free-text reply in a private chat. Greetings get the time-of-day greeting; sometimes a seasonal touch is appended. */
 export function smallTalk(text: string, name: string | undefined, owner: boolean, now = Date.now()): string {
@@ -109,6 +103,6 @@ export function smallTalk(text: string, name: string | undefined, owner: boolean
 /** Short intro line for /start. */
 export function startIntro(name: string | undefined, owner: boolean, now = Date.now()): string {
   const head = owner ? greet(name, true, now) : greet(name, false, now);
-  const who = owner ? pick(['Я твой лис-бот <b>Кванти</b>, всё под контролем 💜', 'Твой хитрый лис на посту 🦊']) : 'Я бот <b>Кванти</b>, хитрый лис 💜';
+  const who = owner ? pick(['Бот <b>Кванти</b> на связи, всё работает 🦊', 'Лис-бот на посту, всё в порядке 🦊']) : 'Я бот <b>Кванти</b>, хитрый лис 💜';
   return `✨ <b>${head}</b>\n${who}\n${seasonNote(now)}`;
 }

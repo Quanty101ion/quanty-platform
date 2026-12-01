@@ -23,12 +23,12 @@ test('time of day follows Yekaterinburg (UTC+5) and the New Year season starts D
   assert.strictEqual(p.seasonNow(Date.UTC(2026, 6, 1)), 'summer');
 });
 
-test('greetings: name for everyone, хозяин/создатель for the owner, names are escaped', () => {
+test('greetings: name for everyone, the owner is greeted neutrally by name (Кванти), names are escaped', () => {
   for (let i = 0; i < 10; i++) {
     p._setPersonaRng(() => i / 10);
     assert.match(p.greet('<Ann>', false, at(9)), /&lt;Ann&gt;/);
-    assert.match(p.greet('Q', true, at(9)), /хозя|создател/i);
-    assert.match(p.smallTalk('спасибо', 'Q', true, at(13)), /хозя|создател/i);
+    assert.match(p.greet('Q', true, at(9)), /Кванти/);
+    assert.match(p.smallTalk('спасибо', 'Q', true, at(13)), /Кванти|Обращайся/);
   }
   p._setPersonaRng(() => 0);
   assert.match(p.smallTalk('привет!', 'Ann', false, at(21)), /^Добрый вечер, Ann!/);
@@ -41,7 +41,7 @@ test('greetings: name for everyone, хозяин/создатель for the owne
 
 test('bot: private free text gets a live answer, owner is recognised by id only', () => {
   const r = buildReplies({ message: { message_id: 1, text: 'спасибо', chat: { id: OWNER, type: 'private' }, from: { id: OWNER, first_name: 'Q' } } }, 'https://ex.test').filter(c => !c.optional);
-  assert.match(String(r[0].text), /хозя|создател/i);
+  assert.match(String(r[0].text), /Кванти|Обращайся/);
   const fake = buildReplies({ message: { message_id: 2, text: 'спасибо', chat: { id: 9, type: 'private' }, from: { id: 9, first_name: 'Q', username: 'quanty' } } }, 'https://ex.test').filter(c => !c.optional);
   assert.doesNotMatch(String(fake[0].text), /хозя|создател/i);
   const start = buildReplies({ message: { message_id: 3, text: '/start', chat: { id: OWNER, type: 'private' }, from: { id: OWNER, first_name: 'Q' } } }, 'https://ex.test').find(c => c.method === 'sendPhoto')!;
@@ -59,5 +59,20 @@ test('handleUpdate: banned user gets no answer; owner /ban works in reply-only m
   assert.strictEqual(silent, null);
   const refused = await handleUpdate({ update_id: 3, message: { message_id: 12, text: '/ban 4243', chat: { id: 7, type: 'private' }, from: { id: 7, first_name: 'Y' } } }, 'https://ex.test');
   assert.strictEqual(mod.isBlockedTelegram(4243), null);
-  assert.ok(refused && /хозя|создател|Кванти/.test(String(refused.text)));
+  assert.ok(refused && /Кванти|владельц/.test(String(refused.text)));
+});
+
+test('owner replies are friendly but neutral: no хозяин/создатель, no love talk, no hearts', () => {
+  const bad = /хозя|создател|люблю тебя|И я тебя|служу|💜|❤|🥰|💕/i;
+  const texts: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    p._setPersonaRng(() => i / 20);
+    for (const hr of [2, 9, 14, 20]) {
+      texts.push(p.greet('Q', true, at(hr)), p.startIntro('Q', true, at(hr)), p.unknownCommandIntro(true), p.notOwnerModeration());
+      for (const t of ['привет', 'спасибо', 'как дела', 'люблю тебя', 'кто ты', 'доброе утро', 'спокойной ночи', 'ну такое']) texts.push(p.smallTalk(t, 'Q', true, at(hr)));
+    }
+    texts.push(p.pick(p.IDEA_THANKS_OWNER), p.pick(p.VOTE_THANKS_OWNER));
+  }
+  p._setPersonaRng(Math.random);
+  for (const t of texts) assert.doesNotMatch(t, bad, t);
 });
