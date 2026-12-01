@@ -248,3 +248,11 @@ API: `GET /api/admin/stats-overview?days=30&refresh=1` (владелец Mini Ap
 
 Каждые 6 часов сохраняется снимок (`stats_snapshots`) — из них считается прирост за 7 и 30 дней.
 Охват VK/Instagram (просмотры) требует прав администратора приложения — пока «нет данных».
+
+## Арты в X (@Quanty_101_ion) с картинкой
+
+- `POST /api/publish-art` (ADMIN_TOKEN или PUBLISH_KEY): поля/параметры `x` (`1` — опубликовать в X сразу, `0` — не публиковать; без поля решает `X_ART_AUTOPOST`) и `caption` (подпись в X, до 280 символов; пост в Telegram остаётся без подписи). При `x`/`caption` в ответе есть поле `x` (`posted` + `url` / `skipped` / `failed`).
+- `POST /api/admin/arts/<id>/x` (ADMIN_TOKEN) `{"confirm": true, "caption": "…", "force": false}` — публикует уже сохранённый арт (картинка из галереи) и сохраняет `x_url`. Уже есть `x_url` → 409, пока не передан `force: true`.
+- `GET /api/health` → `x: true|false` (готовы ли ключи; сами ключи не показываются). `GET /api/admin/x` → режим (`oauth1` / `oauth2`) и автопостинг.
+- Ключи: OAuth 1.0a (`X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET` или `X_ACCESS_SECRET`; приложение с правами Read and write) — или для новых приложений OAuth 2.0: `X_CLIENT_ID` (+ `X_CLIENT_SECRET`), затем `GET /api/admin/x/oauth2/start` и согласие в x.com (scopes `tweet.read tweet.write users.read media.write offline.access`; токены хранятся в SQLite и обновляются сами).
+- Загрузка: `POST /2/media/upload` (base64, `media_category: tweet_image`, JPEG/PNG/WEBP до 5 МБ), затем `POST /2/tweets` с `media.media_ids`.

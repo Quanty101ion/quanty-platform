@@ -10,12 +10,14 @@ import { weekStats, isSubscribed, subscribe, unsubscribe, subscriberCount, addId
 import { getInviteUrl, crosspostChannelId } from './discord-logic.ts';
 import { getChannel, publishVotePost, publishPinPost, publishNativePoll, scheduleChannelRefresh, startChannelScheduler, runScheduleNow, logChannelStatus } from './channel.ts';
 import * as sched from './schedule.ts';
-import { publishPlainArt, isPublishAuth, MAX_BYTES } from './publish.ts';
+import { publishPlainArt, publishStoredArtToX, isPublishAuth, MAX_BYTES } from './publish.ts';
 import { startDiscord, discordAdmin, discordEnabled, discordPrivilegedIntents } from './discord.ts';
 import { previewWeeklyPoll, runWeeklyPoll, startWeeklyPollScheduler, manualTgCounts, normTheme, pinCurrentDiscordPoll } from './weekly-poll.ts';
 import { topIdeas } from './discord-community.ts';
 import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
+import { xReady, xAuthMode, oauth2StartUrl, oauth2Callback, oauth2Disconnect } from './xauth.ts';
+import { xArtAutopostEnabled } from './xpost.ts';
 import { isBlockedTelegram } from './moderation.ts';
 import { clientIp, errText, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
 import { checkHttp } from './ratelimit.ts';
@@ -79,7 +81,9 @@ function canAccessOwnerData(req: IncomingMessage) {
 
 const textField = (fd: FormData, key: string) => { const v = fd.get(key); return typeof v === 'string' ? v : undefined; };
 
-type PublishImage = { bytes: Uint8Array; tags: string[]; xUrl: string; authorKey?: string };
+type PublishImage = { bytes: Uint8Array; tags: string[]; xUrl: string; authorKey?: string; x?: boolean; caption?: string };
+/** "1/true/yes/on" → true, "0/false/no/off" → false, anything else → undefined. */
+const flagParam = (v: unknown): boolean | undefined => v === true || v === false ? v : /^(1|true|yes|on)$/i.test(String(v ?? '')) ? true : /^(0|false|no|off)$/i.test(String(v ?? '')) ? false : undefined;
 /** Image from multipart (field "image"), JSON {url} or JSON {image: base64}. Optional gallery meta: tags, x_url, author. */
 async function readPublishImage(req: IncomingMessage): Promise<PublishImage | { status: number; error: string }> {
   const ct = String(req.headers['content-type'] || '');
@@ -96,7 +100,7 @@ async function readPublishImage(req: IncomingMessage): Promise<PublishImage | { 
     if (!(f instanceof Blob)) return { status: 400, error: 'Нужно поле image (файл)' };
     bytes = new Uint8Array(await f.arrayBuffer());
     if (bytes.length > MAX_BYTES) return { status: 413, error: 'Файл больше 10 МБ' };
-    meta = { tags: textField(fd, 'tags'), x_url: textField(fd, 'x_url') ?? textField(fd, 'xUrl'), author: textField(fd, 'author') ?? textField(fd, 'authorKey') };
+    meta = { tags: textField(fd, 'tags'), x_url: textField(fd, 'x_url') ?? textField(fd, 'xUrl'), author: textField(fd, 'author') ?? textField(fd, 'authorKey'), x: textField(fd, 'x'), caption: textField(fd, 'caption') };
   } else {
     const raw = await readLimited(req, 16 * 1024 * 1024);
     if ('status' in raw) return raw;
@@ -119,7 +123,9 @@ async function readPublishImage(req: IncomingMessage): Promise<PublishImage | { 
   if (!bytes) return { status: 400, error: 'Передай multipart-поле image, либо JSON {url} / {image: base64}' };
   const parsed = parsePublishMeta(meta);
   if (!parsed.ok) return { status: 400, error: parsed.error };
-  return { bytes, tags: parsed.tags, xUrl: parsed.xUrl, authorKey: parsed.authorKey };
+  const x = flagParam(meta.x);
+  const caption = meta.caption == null ? undefined : String(meta.caption);
+  return { bytes, tags: parsed.tags, xUrl: parsed.xUrl, authorKey: parsed.authorKey, ...(x !== undefined ? { x } : {}), ...(caption !== undefined ? { caption } : {}) };
 }
 
 let draining = false;
@@ -208,7 +214,12 @@ export const server = createServer(async (req, res) => {
       const ok = store.dbHealthy();
       return json(res, ok ? 200 : 503, ok ? { ok: true } : { ok: false, status: 'db' });
     }
-    if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, time: new Date().toISOString() });
+    if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, x: xReady(), time: new Date().toISOString() });
+    if (m === 'GET' && p === '/x/oauth2/callback') {
+      const r = await oauth2Callback(String(url.searchParams.get('code') || ''), String(url.searchParams.get('state') || ''));
+      res.writeHead(r.ok ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(r.ok ? 'X подключён ✅ Можно закрыть вкладку.' : `X не подключён: ${r.error}`);
+    }
     if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim() });
     // Gallery image/thumb have their own limiter (gallery.ts): a feed of 20 thumbnails would trip the generic burst.
     if (p.startsWith('/api/') && !/^\/api\/(gallery|portfolio)\/\d+\/(image|thumb)$/.test(p)) {
@@ -256,7 +267,11 @@ export const server = createServer(async (req, res) => {
       }
       // author decides who gets like_received XP: only ADMIN_TOKEN may set it, PUBLISH_KEY may not.
       if (authorKey && !isAdmin(req)) return json(res, 403, { error: 'author можно задать только с ADMIN_TOKEN' });
-      const r = await publishPlainArt(got.bytes, { force: url.searchParams.get('force') === '1', notify: url.searchParams.get('notify') === '1', tags, xUrl, authorKey });
+      const xFlag = got.x ?? flagParam(url.searchParams.get('x'));
+      const caption = got.caption ?? (url.searchParams.has('caption') ? String(url.searchParams.get('caption')) : undefined);
+      if (caption !== undefined && caption.trim().length > 280) return json(res, 400, { error: 'caption: до 280 символов (лимит X)' });
+      const r = await publishPlainArt(got.bytes, { force: url.searchParams.get('force') === '1', notify: url.searchParams.get('notify') === '1', tags, xUrl, authorKey,
+        ...(xFlag !== undefined ? { x: xFlag } : {}), ...(caption !== undefined ? { caption } : {}) });
       return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
     }
     const xm = /^\/api\/publish-art\/(\d+)\/x-url$/.exec(p);
@@ -564,6 +579,22 @@ export const server = createServer(async (req, res) => {
         const r = await runWeeklyPoll({ manual: true, force: body.force === true, tgCounts, themes });
         return json(res, r.ok ? 200 : r.status === 'skipped' ? 409 : 502, r);
       }
+      const xa = /^\/api\/admin\/arts\/(\d+)\/x$/.exec(p);
+      if (m === 'POST' && xa) {
+        const body = await readBody(req);
+        if (body.confirm !== true) return json(res, 400, { error: 'Нужно подтверждение (confirm: true)' });
+        if (body.caption != null && (typeof body.caption !== 'string' || body.caption.trim().length > 280)) return json(res, 400, { error: 'caption: строка до 280 символов' });
+        const r = await publishStoredArtToX(Number(xa[1]), { ...(body.caption != null ? { caption: body.caption } : {}), force: body.force === true });
+        return json(res, r.ok ? 200 : r.status, r);
+      }
+      if (m === 'GET' && p === '/api/admin/x') return json(res, 200, { ready: xReady(), mode: xAuthMode(), autopost: xArtAutopostEnabled() });
+      if (m === 'GET' && p === '/api/admin/x/oauth2/start') {
+        const base = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
+        if (!base) return json(res, 503, { error: 'Нужен PUBLIC_URL' });
+        const r = oauth2StartUrl(`${base}/x/oauth2/callback`);
+        return r.ok ? json(res, 200, { url: r.url, redirectUri: `${base}/x/oauth2/callback` }) : json(res, 400, { error: r.error });
+      }
+      if (m === 'POST' && p === '/api/admin/x/oauth2/disconnect') { oauth2Disconnect(); return json(res, 200, { ok: true }); }
       if (m === 'POST' && p === '/api/admin/discord/pin-current-poll') {
         const body = await readBody(req);
         if (body.confirm !== true) return json(res, 400, { error: 'Нужно подтверждение (confirm: true)' });

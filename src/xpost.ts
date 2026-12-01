@@ -1,12 +1,12 @@
 /**
  * Optional: the same art goes to X right after Telegram and Discord.
- * Needs X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET (OAuth 1.0a user context, the same four
- * as the weekly top) and X_ART_AUTOPOST=1. Off by default, so a post made by hand is never doubled.
+ * Needs X credentials (xauth.ts: OAuth 1.0a keys, or OAuth 2.0 connected by the owner) and X_ART_AUTOPOST=1 for the
+ * automatic step. Off by default, so a post made by hand is never doubled. An explicit request (publish-art x=1,
+ * POST /api/admin/arts/:id/x) posts with `force` even when the autopost flag is off.
  * Upload: POST /2/media/upload (base64 JSON, media_category tweet_image, up to 5 MB), then POST /2/tweets with media_ids.
  * Keys never reach a log line.
  */
-import { randomBytes } from 'node:crypto';
-import { oauth1Header, xConfig } from './weektop.ts';
+import { xAuthorization, xReady } from './xauth.ts';
 import { errText, redact } from './net.ts';
 
 export const X_MEDIA_UPLOAD = 'https://api.x.com/2/media/upload';
@@ -19,7 +19,7 @@ export type XArtResult = { status: 'posted'; url: string; id: string } | { statu
 const truthy = (v: unknown) => /^(1|true|yes|on)$/i.test(String(v ?? '').trim());
 /** Auto-post is on only with X_ART_AUTOPOST=1 and all four keys. */
 export function xArtAutopostEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return truthy(env.X_ART_AUTOPOST) && !!xConfig(env);
+  return truthy(env.X_ART_AUTOPOST) && xReady(env);
 }
 /** Optional text under the picture (X_ART_TEXT, up to 280 chars). Empty = picture only, like the Telegram post. */
 export function xArtText(env: NodeJS.ProcessEnv = process.env): string {
@@ -32,19 +32,10 @@ let fetchImpl: Fetch = (input, init) => fetch(input, init);
 /** Tests replace fetch. null restores the real one. */
 export function _setXFetch(f: Fetch | null) { fetchImpl = f || ((input, init) => fetch(input, init)); }
 
-function authHeader(url: string, env: NodeJS.ProcessEnv) {
-  const c = xConfig(env)!;
-  return oauth1Header({
-    method: 'POST', url,
-    consumerKey: c.key, consumerSecret: c.secret, token: c.token, tokenSecret: c.tokenSecret,
-    nonce: randomBytes(16).toString('hex'), timestamp: String(Math.floor(Date.now() / 1000)),
-  });
-}
-
 async function postJson(url: string, body: unknown, env: NodeJS.ProcessEnv): Promise<{ ok: true; json: any } | { ok: false; error: string }> {
   const res = await fetchImpl(url, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
-    headers: { authorization: authHeader(url, env), 'content-type': 'application/json' },
+    headers: { authorization: await xAuthorization('POST', url, env), 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
   let json: any = null;
@@ -56,10 +47,13 @@ async function postJson(url: string, body: unknown, env: NodeJS.ProcessEnv): Pro
   return { ok: true, json };
 }
 
-/** Upload one picture and post it. Never throws. */
-export async function postArtToX(bytes: Uint8Array, mime: string, env: NodeJS.ProcessEnv = process.env): Promise<XArtResult> {
-  if (!truthy(env.X_ART_AUTOPOST)) return { status: 'skipped', reason: 'X_ART_AUTOPOST выключен' };
-  if (!xConfig(env)) return { status: 'skipped', reason: 'нет ключей X API' };
+export type XPostOpts = { text?: string; force?: boolean };
+/** Normalised caption for X: trimmed, max 280 chars. */
+export const xCaption = (raw: unknown) => String(raw ?? '').replace(/\r\n?/g, '\n').trim().slice(0, 280);
+/** Upload one picture and post it. `force` = explicit request, ignores X_ART_AUTOPOST. `text` overrides X_ART_TEXT. Never throws. */
+export async function postArtToX(bytes: Uint8Array, mime: string, env: NodeJS.ProcessEnv = process.env, opts: XPostOpts = {}): Promise<XArtResult> {
+  if (!opts.force && !truthy(env.X_ART_AUTOPOST)) return { status: 'skipped', reason: 'X_ART_AUTOPOST выключен' };
+  if (!xReady(env)) return { status: 'skipped', reason: 'нет ключей X API' };
   if (bytes.length > X_IMAGE_MAX) return { status: 'failed', error: 'картинка больше 5 МБ (лимит X)' };
   if (!/^image\/(jpeg|png|webp)$/.test(mime)) return { status: 'failed', error: 'X принимает JPEG, PNG или WEBP' };
   try {
@@ -67,7 +61,7 @@ export async function postArtToX(bytes: Uint8Array, mime: string, env: NodeJS.Pr
     if (!up.ok) return { status: 'failed', error: `загрузка: ${up.error}` };
     const mediaId = String(up.json?.data?.id || up.json?.media_id_string || '');
     if (!/^\d+$/.test(mediaId)) return { status: 'failed', error: 'загрузка: X не вернул id медиа' };
-    const text = xArtText(env);
+    const text = opts.text !== undefined ? xCaption(opts.text) : xArtText(env);
     const tw = await postJson(X_TWEETS, { ...(text ? { text } : {}), media: { media_ids: [mediaId] } }, env);
     if (!tw.ok) return { status: 'failed', error: `пост: ${tw.error}` };
     const id = String(tw.json?.data?.id || '');

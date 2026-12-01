@@ -11,8 +11,8 @@ import { emitArtPublished } from './features.ts';
 import { migrate } from './migrate.ts';
 import { logPublishError } from './artmeta.ts';
 import { reportError } from './monitor.ts';
-import { backfillPublishedArts, pickPhotoSizes, recordGalleryArt } from './gallery.ts';
-import { postArtToX, type XArtResult } from './xpost.ts';
+import { backfillPublishedArts, pickPhotoSizes, recordGalleryArt, downloadTelegramFile } from './gallery.ts';
+import { postArtToX, xCaption, type XArtResult, type XPostOpts } from './xpost.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS published_arts (
@@ -43,10 +43,10 @@ export type DiscordResult = { status: 'sent' | 'skipped' | 'failed'; error?: str
 export type DiscordSender = (bytes: Uint8Array, filename: string) => Promise<{ status: 'sent' | 'skipped'; reason?: string; messageId?: string }>;
 let discordSender: DiscordSender = async () => ({ status: 'skipped', reason: 'Discord не подключён' });
 export const setDiscordSender = (f: DiscordSender) => { discordSender = f; };
-export type XArtPoster = (bytes: Uint8Array, mime: string) => Promise<XArtResult>;
-let xArtPoster: XArtPoster = (bytes, mime) => postArtToX(bytes, mime);
+export type XArtPoster = (bytes: Uint8Array, mime: string, opts?: XPostOpts) => Promise<XArtResult>;
+let xArtPoster: XArtPoster = (bytes, mime, opts) => postArtToX(bytes, mime, process.env, opts);
 /** Tests replace the X step. null restores the real one. */
-export const _setXArtPoster = (f: XArtPoster | null) => { xArtPoster = f || ((bytes, mime) => postArtToX(bytes, mime)); };
+export const _setXArtPoster = (f: XArtPoster | null) => { xArtPoster = f || ((bytes, mime, opts) => postArtToX(bytes, mime, process.env, opts)); };
 
 /** Bearer check for the publish endpoint: ADMIN_TOKEN or the dedicated PUBLISH_KEY (scoped to this endpoint only). */
 export function isPublishAuth(authorization: string | undefined, env = process.env): boolean {
@@ -63,7 +63,7 @@ export function sniffImage(b: Uint8Array): { ext: string; mime: string } | null 
 }
 
 export type PublishResult =
-  | { ok: true; id: number; galleryId: number; telegram: { messageId: number; url: string }; discord: DiscordResult }
+  | { ok: true; id: number; galleryId: number; telegram: { messageId: number; url: string }; discord: DiscordResult; x?: XArtResult }
   | { ok: false; status: number; error: string; retryAfter?: number; uncertain?: boolean };
 
 /** When the oldest post in the current hour ages out, one hourly slot frees. */
@@ -78,6 +78,10 @@ export type PublishOpts = {
   force?: boolean; notify?: boolean; source?: 'api' | 'queue' | 'schedule';
   /** Gallery metadata (optional). x_url goes to published_arts.x_url, tags/author to gallery_arts. */
   tags?: string[]; xUrl?: string; authorKey?: string;
+  /** X step: true = post now (even with X_ART_AUTOPOST off), false = skip, undefined = X_ART_AUTOPOST decides. */
+  x?: boolean;
+  /** Text under the picture in X (≤ 280). Undefined = X_ART_TEXT. The Telegram post stays picture-only. */
+  caption?: string;
 };
 export function publishPlainArt(bytes: Uint8Array, opts: PublishOpts = {}): Promise<PublishResult> {
   const run = chain.then(() => doPublish(bytes, opts), () => doPublish(bytes, opts));
@@ -187,8 +191,10 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
   // A link given by the caller means the X post already exists: nothing is posted twice.
   let x: XArtResult;
   if (opts.xUrl) x = { status: 'skipped', reason: 'ссылка на пост в X уже есть' };
+  else if (opts.x === false) x = { status: 'skipped', reason: 'x=0 в запросе' };
   else {
-    try { x = await xArtPoster(bytes, img.mime); }
+    const xo: XPostOpts = { ...(opts.x ? { force: true } : {}), ...(opts.caption !== undefined ? { text: opts.caption } : {}) };
+    try { x = await xArtPoster(bytes, img.mime, xo); }
     catch (e: any) { x = { status: 'failed', error: String(e?.message || e).slice(0, 200) }; }
   }
   if (x.status === 'posted') {
@@ -202,5 +208,43 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
 
   if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });
   // The X result is not in the response (the publish contract stays id/telegram/discord); see x_url and publish_errors.
-  return { ok: true, id, galleryId, telegram: { messageId: mid, url }, discord };
+  // x is in the response only when the caller asked about X (x flag or caption); the old contract is unchanged.
+  return { ok: true, id, galleryId, telegram: { messageId: mid, url }, discord, ...(opts.x !== undefined || opts.caption !== undefined ? { x } : {}) };
+}
+
+export type StoredXResult =
+  | { ok: true; id: number; x_url: string; xId: string }
+  | { ok: false; status: number; error: string; x_url?: string };
+/**
+ * Admin: post an already published art (published_arts.id) to X with an optional caption, save x_url.
+ * The picture is the gallery copy (Telegram file). An existing x_url blocks a second post unless `force`.
+ * Serialised with publishPlainArt, so a double click never posts twice.
+ */
+export function publishStoredArtToX(id: number, opts: { caption?: string; force?: boolean } = {}): Promise<StoredXResult> {
+  const run = chain.then(() => doStoredX(id, opts), () => doStoredX(id, opts));
+  chain = run.catch(() => {});
+  return run;
+}
+async function doStoredX(id: number, opts: { caption?: string; force?: boolean }): Promise<StoredXResult> {
+  const row = db.prepare(`SELECT id, x_url, status FROM published_arts WHERE id = ?`).get(id) as { id: number; x_url: string; status: string } | undefined;
+  if (!row || row.status !== 'published') return { ok: false, status: 404, error: 'Публикация не найдена' };
+  if (row.x_url && !opts.force) return { ok: false, status: 409, error: 'Уже есть пост в X (force: true — опубликовать ещё раз)', x_url: row.x_url };
+  const g = db.prepare(`SELECT file_id FROM gallery_arts WHERE published_id = ? AND file_id != '' ORDER BY id DESC LIMIT 1`).get(id) as { file_id: string } | undefined;
+  if (!g) return { ok: false, status: 409, error: 'У этой публикации нет сохранённой картинки' };
+  const file = await downloadTelegramFile(g.file_id);
+  if (!file.ok) return { ok: false, status: 502, error: `картинка: ${file.error}` };
+  const img = sniffImage(file.bytes);
+  if (!img) return { ok: false, status: 502, error: 'файл не похож на картинку' };
+  let x: XArtResult;
+  try { x = await xArtPoster(file.bytes, img.mime, { force: true, ...(opts.caption !== undefined ? { text: xCaption(opts.caption) } : {}) }); }
+  catch (e: any) { x = { status: 'failed', error: String(e?.message || e).slice(0, 200) }; }
+  if (x.status === 'posted') {
+    db.prepare('UPDATE published_arts SET x_url = ? WHERE id = ?').run(x.url, id);
+    console.log(`[publish] art #${id} -> x posted (admin)`);
+    return { ok: true, id, x_url: x.url, xId: x.id };
+  }
+  if (x.status === 'skipped') return { ok: false, status: 503, error: `X: ${x.reason}` };
+  console.error(redact(`[publish] art #${id}: X post failed (admin): ${x.error}`));
+  logPublishError({ stage: 'x', status: 502, error: x.error, artId: id });
+  return { ok: false, status: 502, error: `X: ${x.error}` };
 }
