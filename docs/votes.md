@@ -28,3 +28,8 @@ Discord: `/polls`, `/poll id`, кнопки или select. Тот же `poll_bal
 ## Env
 
 `VOTE_MIN_ACCOUNT_AGE_HOURS` (по умолчанию 0 — проверка выключена), `POLL_MEMBERS_ONLY` (по умолчанию 1).
+
+### Закреп текущего опроса в Discord
+
+`POST /api/admin/discord/pin-current-poll` (заголовок `Authorization: Bearer $ADMIN_TOKEN`), тело `{"confirm": true, "messageId": "<id>"}`.
+Бот своим токеном внутри сервера закрепляет Discord-копию **текущего** опроса (`wp.current.dc`). `messageId` необязателен; если указан и не совпадает с текущим — 409, ничего не закрепляется. Ничего не публикует и не редактирует; повторный вызов безопасен. 403 от Discord → ответ 502 с подсказкой про право «Закреплять сообщения».

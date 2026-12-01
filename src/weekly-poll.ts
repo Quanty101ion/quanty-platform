@@ -397,6 +397,30 @@ export async function runWeeklyPoll(opts: { now?: number; manual?: boolean; forc
   }
 }
 
+export type PinResult =
+  | { ok: true; channelId: string; messageId: string; weekKey: string }
+  | { ok: false; status: number; error: string; channelId?: string; messageId?: string };
+/**
+ * Pin the Discord copy of the CURRENT weekly poll (wp.current.dc) with the bot's own token, inside the server.
+ * `expectMessageId` (optional) must match the current copy, so a stale id never pins the wrong message.
+ * Idempotent: Discord answers 204 for an already pinned message too. Nothing is posted or edited.
+ */
+export async function pinCurrentDiscordPoll(expectMessageId?: string): Promise<PinResult> {
+  const cur = currentPoll();
+  if (!cur.dc) return { ok: false, status: 404, error: 'У текущего опроса нет копии в Discord' };
+  const { channelId, messageId } = cur.dc;
+  if (expectMessageId !== undefined && String(expectMessageId) !== String(messageId)) {
+    return { ok: false, status: 409, error: `messageId ${expectMessageId} — не текущий опрос (текущий ${messageId})`, channelId, messageId };
+  }
+  const r = await ops.discord('PUT', `/channels/${channelId}/pins/${messageId}`).catch(e => ({ status: 0, body: { message: errText(e) } }) as DcResult);
+  if (r.status === 204 || r.status === 200) {
+    console.log(`[weekly-poll] pinned Discord poll ${messageId} in ${channelId}`);
+    return { ok: true, channelId, messageId, weekKey: cur.weekKey };
+  }
+  const hint = r.status === 403 ? ' (нет права «Закреплять сообщения» / Manage Messages в этом канале)' : r.status === 404 ? ' (сообщение или канал не найдены)' : '';
+  return { ok: false, status: 502, error: `Discord ${r.status}: ${String(r.body?.message || 'error').slice(0, 200)}${hint}`, channelId, messageId };
+}
+
 /** Admin preview: live Discord counts, next poll options, schedule and this week's status. Sends nothing. */
 export async function previewWeeklyPoll(now = Date.now()) {
   const cfg = weeklyPollConfig();
