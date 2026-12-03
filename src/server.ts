@@ -287,7 +287,7 @@ export const server = createServer(async (req, res) => {
 
     // initData is verified inside gallery, and only on routes that need the user (not on image/thumb).
     let galleryBody: unknown;
-    if ((m === 'POST' || m === 'PUT') && /^\/api\/gallery\/\d+\/(reactions|comments)$/.test(p)) {
+    if ((m === 'POST' || m === 'PUT') && /^\/api\/gallery\/\d+\/(reactions|comments|tags)$/.test(p)) {
       try {
         galleryBody = await readBody(req, 8 * 1024);
       } catch (e: any) {

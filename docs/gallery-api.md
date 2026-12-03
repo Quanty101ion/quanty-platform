@@ -224,3 +224,14 @@ X — только если заданы все четыре `X_API_*`. Инач
 ## Проверка
 
 `npm test` на Node 24. Тесты галереи не ходят на `api.telegram.org`: где нужен токен, он фейковый, а `fetch` подменён.
+
+
+## Группы тегов, поиск, избранное
+
+Код: `src/gallery-tags.ts`. Теги по-прежнему свободные строки (латиница, нижний регистр); группа определяется по словарю: `species` (вид: fox, wolf, hyena, lynx, raccoon, redpanda, tiger, snowleopard, hare, jackal, marten, …), `season` (winter, newyear, spring, summer, autumn, halloween, valentine), всё остальное — `theme`.
+
+- `GET /api/gallery/tags` — к каждому тегу добавлены `group` и `label: { ru, en }` (для неизвестных тегов label равен самому тегу), сверху `groups: ["species","season","theme"]`.
+- `GET /api/gallery?q=&group=&fav=1` — к `page`, `sort`, `tag` добавлены: `q` (поиск до 40 символов по тегам, названию, подписи и русским/английским названиям известных тегов: «лиса» найдёт `fox`; `%` и `_` ищутся буквально), `group` (`species|season|theme`, иначе `400`), `fav=1` (только избранное пользователя, без initData `401`).
+- В объекте арта новое поле `favorite` (в избранном ли у текущего пользователя, без initData всегда `false`).
+- `POST` / `DELETE /api/gallery/:id/favorite` — в избранное и обратно, нужен initData (`401`), скрытый арт `404`. Ответ `{ favorite, count }`.
+- `PUT /api/gallery/:id/tags` `{ tags: [...] }` — задать теги арта, только владелец (initData с id владельца) или `ADMIN_TOKEN`; правила те же, что у `tags` при публикации (до 8).

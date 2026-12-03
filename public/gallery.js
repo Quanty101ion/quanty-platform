@@ -34,6 +34,12 @@
     q.set('page', String(Math.max(1, Number(page) || 1)));
     q.set('sort', sort === 'top' ? 'top' : 'new');
     if (tag) q.set('tag', String(tag));
+    var f = root.QGalleryFilter && root.QGalleryFilter.query && root.QGalleryFilter.query();
+    if (f) {
+      if (f.q) q.set('q', String(f.q));
+      if (f.group) q.set('group', String(f.group));
+      if (f.fav) q.set('fav', '1');
+    }
     return '/api/gallery?' + q.toString();
   }
   function artPath(id, suffix) {
@@ -105,6 +111,7 @@
       createdAt: String(raw.createdAt || ''),
       likes: Math.max(0, Number(raw.likes) || 0),
       liked: !!raw.liked,
+      favorite: !!raw.favorite,
       commentCount: Math.max(0, Number(raw.commentCount) || 0),
       reactions: normalizeReactions(raw.reactions),
       tags: tags
@@ -179,8 +186,9 @@
   function normalizeTags(body) {
     var list = Array.isArray(body) ? body : ((body && body.tags) || []);
     return list.map(function (t) {
-      if (typeof t === 'string') return { name: t, count: 0 };
-      return { name: String((t && (t.name || t.tag)) || ''), count: Math.max(0, Number(t && t.count) || 0) };
+      if (typeof t === 'string') return { name: t, count: 0, group: '', label: null };
+      var lb = t && t.label && typeof t.label === 'object' ? { ru: String(t.label.ru || ''), en: String(t.label.en || '') } : null;
+      return { name: String((t && (t.name || t.tag)) || ''), count: Math.max(0, Number(t && t.count) || 0), group: String((t && t.group) || ''), label: lb };
     }).filter(function (t) { return t.name; });
   }
   function normalizeArtOfDay(body) {
@@ -255,6 +263,8 @@
       artOfDay: function () { return request('GET', '/api/gallery/art-of-day'); },
       weekTop: function () { return request('GET', '/api/gallery/week-top'); },
       one: function (id) { return request('GET', artPath(id)); },
+      favorite: function (id, on) { return request(on ? 'POST' : 'DELETE', artPath(id, '/favorite')); },
+      setTags: function (id, tags) { return request('PUT', artPath(id, '/tags'), { tags: tags }); },
       like: function (id, on) { return request(on ? 'POST' : 'DELETE', artPath(id, '/like')); },
       share: function (id) { return request('POST', artPath(id, '/share')); },
       reactions: function (id) { return request('GET', artPath(id, '/reactions')); },
@@ -556,6 +566,8 @@
     var likeBtn = doc.getElementById('gLike');
     var heartEl = doc.getElementById('gHeart');
     var countEl = doc.getElementById('gCount');
+    var favBtn = doc.getElementById('gFav');
+    var tagEditBtn = doc.getElementById('gTagEdit');
     var shareBtn = doc.getElementById('gShare');
     var closeBtn = doc.getElementById('gClose');
     var grid = doc.getElementById('gGrid');
@@ -611,7 +623,16 @@
       else if (node.dataset && node.dataset.src) node.src = node.dataset.src;
     }
 
+    function paintFav(a) {
+      if (!a || !favBtn) return;
+      favBtn.classList.toggle('on', !!a.favorite);
+      favBtn.setAttribute('aria-pressed', a.favorite ? 'true' : 'false');
+      favBtn.setAttribute('aria-label', T(a.favorite ? 'gallery.unfav' : 'gallery.fav'));
+      favBtn.innerHTML = icon('spark');
+      if (tagEditBtn) tagEditBtn.hidden = !root.__qOwner;
+    }
     function paintLike(a, bump) {
+      paintFav(a);
       if (!a || !likeBtn) return;
       likeBtn.classList.toggle('on', !!a.liked);
       likeBtn.setAttribute('aria-pressed', a.liked ? 'true' : 'false');
@@ -679,7 +700,10 @@
     function paintTags() {
       var host = $('gTags');
       if (!host) return;
-      var all = [{ name: '', label: T('gallery.all') }].concat(tags.map(function (t) { return { name: t.name, label: t.name, count: t.count }; }));
+      var gf = root.QGalleryFilter && root.QGalleryFilter.query ? root.QGalleryFilter.query() : null;
+      var lang = (root.QI && root.QI.lang === 'en') ? 'en' : 'ru';
+      var shown = tags.filter(function (t) { return !gf || !gf.group || t.group === gf.group; });
+      var all = [{ name: '', label: T('gallery.all') }].concat(shown.map(function (t) { return { name: t.name, label: (t.label && t.label[lang]) || t.name, count: t.count }; }));
       host.innerHTML = all.map(function (t) {
         var on = t.name === tag;
         return '<button type="button" class="gtag' + (on ? ' on' : '') + '" data-tag="' + esc(t.name) + '" role="tab" aria-selected="' + (on ? 'true' : 'false') + '">' +
@@ -1067,6 +1091,38 @@
         }
       }).finally(function () { likeLock = false; });
     }
+    var favLock = false;
+    function toggleFav() {
+      var a = items[index];
+      if (!a || favLock) return;
+      if (!(deps.initData && deps.initData())) { say(T('gallery.likeGuest')); return; }
+      var want = !a.favorite;
+      favLock = true;
+      items.forEach(function (x) { if (x.id === a.id) x.favorite = want; });
+      paintFav(a);
+      client.favorite(a.id, want).then(function (res) {
+        if (!res.ok) {
+          items.forEach(function (x) { if (x.id === a.id) x.favorite = !want; });
+          paintFav(a);
+          say(T('gallery.favFail'));
+          hapticError();
+          return;
+        }
+        hapticSel();
+        if (!want && root.QGalleryFilter && root.QGalleryFilter.query && root.QGalleryFilter.query().fav) reload();
+      }).finally(function () { favLock = false; });
+    }
+    function editTags() {
+      var a = items[index];
+      if (!a || !root.__qOwner || typeof root.prompt !== 'function') return;
+      var next = root.prompt(T('gallery.tagsPrompt'), (a.tags || []).join(' '));
+      if (next == null) return;
+      client.setTags(a.id, next.split(/[\s,#]+/).filter(Boolean)).then(function (res) {
+        if (!res.ok) { say((res.body && res.body.error) || T('gallery.favFail')); return; }
+        a.tags = normalizeArt(res.body) ? normalizeArt(res.body).tags : a.tags;
+        reload();
+      });
+    }
     function openLink(href) {
       var app = tg();
       if (app && app.openTelegramLink) { app.openTelegramLink(href); return; }
@@ -1205,6 +1261,9 @@
     });
     if (closeBtn) closeBtn.addEventListener('click', close);
     if (likeBtn) likeBtn.addEventListener('click', toggleLike);
+    if (favBtn) favBtn.addEventListener('click', toggleFav);
+    if (tagEditBtn) tagEditBtn.addEventListener('click', editTags);
+    if (root.QGalleryFilter && root.QGalleryFilter.attach) root.QGalleryFilter.attach(function () { return reload(); });
     if (shareBtn) shareBtn.addEventListener('click', function () { doShare(items[index]); });
     var commentsBtn = doc.getElementById('gCommentsBtn');
     var commentsClose = doc.getElementById('gCommentsClose');
@@ -1265,6 +1324,7 @@
       isOpen: function () { return open; },
       close: close,
       show: show,
+      reload: reload,
       open: openById,
       relabel: relabel
     };

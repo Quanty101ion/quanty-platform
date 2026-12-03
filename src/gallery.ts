@@ -24,6 +24,7 @@ import { weekTopView } from './weektop.ts';
 import { hit, resetLimits } from './ratelimit.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { readEnvInt } from './net.ts';
+import { favoritesAmong, favoriteCount, isGroup, likeEscape, normalizeQuery, setFavorite, tagGroup, tagLabel, tagsMatching, tagsOfGroup, TAG_GROUPS, type TagGroup } from './gallery-tags.ts';
 
 const PAGE_SIZE = 20;
 export const GALLERY_PAGE_SIZE = PAGE_SIZE;
@@ -72,6 +73,8 @@ export type PublicArt = {
   tags: string[];
   likes: number;
   liked: boolean;
+  /** In the viewer's favorites (always false without initData). */
+  favorite: boolean;
   commentCount: number;
   reactions: ReactionCount[];
   createdAt: string;
@@ -220,6 +223,7 @@ function toPublic(r: any): PublicArt {
     tags: parseTags(String(r.tags || '[]')),
     likes: Number(r.likes || 0),
     liked: Number(r.liked) === 1,
+    favorite: false,
     commentCount: Number(r.comment_count || 0),
     reactions: emptyReactions(),
     createdAt: new Date(Number(r.created_at)).toISOString(),
@@ -346,13 +350,37 @@ export function recordGalleryArt(row: GalleryRecord): number {
     .run(row.publishedId, row.fileId, thumb, thumbPx, row.url, row.sha, row.createdAt, tags, author, authorName, title, caption).lastInsertRowid);
 }
 
-function listArts(page: number, sort: 'new' | 'top', tag: string, userId: number | null) {
-  const where = `WHERE ${VISIBLE} AND (? = '' OR EXISTS (SELECT 1 FROM json_each(g.tags) j WHERE j.value = ?))`;
+export type ListFilter = { q?: string; group?: TagGroup | ''; favOnly?: boolean };
+function listArts(page: number, sort: 'new' | 'top', tag: string, userId: number | null, f: ListFilter = {}) {
+  const conds = [VISIBLE, `(? = '' OR EXISTS (SELECT 1 FROM json_each(g.tags) j WHERE j.value = ?))`];
+  const binds: (string | number)[] = [tag, tag];
+  const q = normalizeQuery(f.q);
+  if (q) {
+    const like = `%${likeEscape(q)}%`;
+    const known = tagsMatching(q);
+    conds.push(`(LOWER(g.title) LIKE ? ESCAPE '\\' OR LOWER(g.caption) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM json_each(g.tags) j WHERE j.value LIKE ? ESCAPE '\\'${known.length ? ` OR j.value IN (${known.map(() => '?').join(',')})` : ''}))`);
+    binds.push(like, like, like, ...known);
+  }
+  if (f.group === 'theme') {
+    // theme: has a tag that is neither a species nor a season
+    const other = [...tagsOfGroup('species'), ...tagsOfGroup('season')];
+    conds.push(`EXISTS (SELECT 1 FROM json_each(g.tags) j WHERE j.value NOT IN (${other.map(() => '?').join(',')}))`);
+    binds.push(...other);
+  } else if (f.group) {
+    const inGroup = tagsOfGroup(f.group);
+    conds.push(`EXISTS (SELECT 1 FROM json_each(g.tags) j WHERE j.value IN (${inGroup.map(() => '?').join(',')}))`);
+    binds.push(...inGroup);
+  }
+  if (f.favOnly) {
+    conds.push('EXISTS (SELECT 1 FROM gallery_favorites fv WHERE fv.art_id = g.id AND fv.user_id = ?)');
+    binds.push(userId ?? 0);
+  }
+  const where = `WHERE ${conds.join(' AND ')}`;
   const order = sort === 'top' ? 'ORDER BY likes DESC, g.created_at DESC, g.id DESC' : 'ORDER BY g.created_at DESC, g.id DESC';
-  const total = Number((db.prepare(`SELECT COUNT(*) c FROM gallery_arts g ${where}`).get(tag, tag) as any).c);
+  const total = Number((db.prepare(`SELECT COUNT(*) c FROM gallery_arts g ${where}`).get(...binds) as any).c);
   const pages = total === 0 ? 0 : Math.ceil(total / PAGE_SIZE);
   const rows = db.prepare(`${ART_SELECT} ${where} ${order} LIMIT ? OFFSET ?`)
-    .all(userId ?? 0, tag, tag, PAGE_SIZE, (page - 1) * PAGE_SIZE) as any[];
+    .all(userId ?? 0, ...binds, PAGE_SIZE, (page - 1) * PAGE_SIZE) as any[];
   return {
     arts: finishArts(rows, userId),
     page,
@@ -408,7 +436,10 @@ function listTags() {
     WHERE ${VISIBLE}
     GROUP BY j.value
     ORDER BY count DESC, tag ASC`).all() as any[];
-  return { tags: rows.map(r => ({ tag: String(r.tag), count: Number(r.count) })) };
+  return {
+    tags: rows.map(r => ({ tag: String(r.tag), count: Number(r.count), group: tagGroup(String(r.tag)), label: tagLabel(String(r.tag)) })),
+    groups: TAG_GROUPS,
+  };
 }
 
 function likeCount(artId: number, userId: number) {
@@ -689,6 +720,8 @@ function finishArts(rows: any[], userId: number | null): PublicArt[] {
   const arts = rows.map(toPublic);
   const bag = loadReactionBag(arts.map(a => a.id), userId);
   for (const a of arts) applyReactions(a, bag);
+  const favs = favoritesAmong(arts.map(a => a.id), userId);
+  for (const a of arts) a.favorite = favs.has(a.id);
   return arts;
 }
 
@@ -914,7 +947,11 @@ export async function handleGallery(method: string, url: URL, auth: GalleryAuth 
       tag = tags.tags[0];
     }
     const user = userOf(auth);
-    return { status: 200, body: listArts(page, sortRaw, tag, user?.id ?? null) };
+    const groupRaw = (url.searchParams.get('group') || '').trim();
+    if (groupRaw && !isGroup(groupRaw)) return { status: 400, body: { error: 'group: species, season или theme' } };
+    const favOnly = /^(1|true)$/i.test(url.searchParams.get('fav') || '');
+    if (favOnly && !user) return { status: 401, body: { error: 'Избранное только из Telegram Mini App' } };
+    return { status: 200, body: listArts(page, sortRaw, tag, user?.id ?? null, { q: url.searchParams.get('q') || '', group: groupRaw as TagGroup | '', favOnly }) };
   }
 
   if (p === '/api/gallery/tags') {
@@ -965,6 +1002,30 @@ export async function handleGallery(method: string, url: URL, auth: GalleryAuth 
   const thread = /^\/api\/gallery\/(\d+)\/(reactions|comments)(?:\/(\d+))?$/.exec(p);
   if (thread) {
     return handleSocial(m, Number(thread[1]), thread[2], thread[3] != null ? Number(thread[3]) : null, auth, url.searchParams.get('page'));
+  }
+
+  const favRoute = /^\/api\/gallery\/(\d+)\/favorite$/.exec(p);
+  if (favRoute) {
+    const user = userOf(auth);
+    if (!user) return { status: 401, body: { error: 'Только из Telegram Mini App' } };
+    if (m !== 'POST' && m !== 'DELETE') return { status: 405, body: { error: 'method not allowed' } };
+    const id = Number(favRoute[1]);
+    if (!visibleArt(id)) return { status: 404, body: { error: 'Арт не найден' } };
+    return { status: 200, body: { favorite: setFavorite(id, user.id, m === 'POST'), count: favoriteCount(user.id) } };
+  }
+
+  const tagsRoute = /^\/api\/gallery\/(\d+)\/tags$/.exec(p);
+  if (tagsRoute) {
+    if (m !== 'PUT') return { status: 405, body: { error: 'method not allowed' } };
+    const user = auth.admin ? null : userOf(auth);
+    if (!auth.admin && !(user && isTelegramOwner(user.id))) return { status: 403, body: { error: 'forbidden' } };
+    const id = Number(tagsRoute[1]);
+    if (!visibleArt(id)) return { status: 404, body: { error: 'Арт не найден' } };
+    const norm = normalizeTags((auth.body as any)?.tags);
+    if (!norm.ok) return { status: 400, body: { error: norm.error } };
+    db.prepare('UPDATE gallery_arts SET tags = ? WHERE id = ?').run(JSON.stringify(norm.tags), id);
+    const row = getArtRow(id, user?.id ?? null);
+    return { status: 200, body: row ? finishArts([row], user?.id ?? null)[0] : { ok: true, tags: norm.tags } };
   }
 
   const sub = /^\/api\/gallery\/(\d+)\/(like|share)$/.exec(p);
