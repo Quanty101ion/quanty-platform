@@ -34,6 +34,7 @@ import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProf
 import * as votes from './votes.ts';
 import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio } from './portfolio.ts';
 import { handleAdminMod } from './admin-mod.ts';
+import { handleCrops } from './crops.ts';
 import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -513,6 +514,13 @@ export const server = createServer(async (req, res) => {
         if (modReply) return json(res, modReply.status, modReply.body);
       }
       if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });
+      if (/^\/api\/admin\/arts\/\d+\/(crops|crop|focus)(\/send)?$/.test(p)) {
+        const c = await handleCrops(m, p, url.searchParams, m === 'POST' ? await readBody(req, 16 * 1024).catch(() => ({})) : {});
+        if (c) {
+          if (c.file) { res.writeHead(c.status, { 'content-type': 'image/jpeg', 'content-disposition': `attachment; filename="${c.file.filename}"`, 'cache-control': 'private, no-store' }); res.end(c.file.bytes); return; }
+          return json(res, c.status, c.body);
+        }
+      }
       if (m === 'GET' && p === '/api/admin/metrics') return json(res, 200, metrics());
       if (m === 'GET' && p === '/api/admin/backups') return json(res, 200, backups.listBackups());
       if (m === 'POST' && p === '/api/admin/backups') {

@@ -11,6 +11,7 @@ import { emitArtPublished } from './features.ts';
 import { migrate } from './migrate.ts';
 import { logPublishError } from './artmeta.ts';
 import { reportError } from './monitor.ts';
+import { autoCropsAfterPublish } from './crops.ts';
 import { backfillPublishedArts, pickPhotoSizes, recordGalleryArt, downloadTelegramFile } from './gallery.ts';
 import { postArtToX, xCaption, type XArtResult, type XPostOpts } from './xpost.ts';
 
@@ -206,6 +207,7 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
     await reportError('publish', `X: ${x.error}`).catch(() => {});
   }
 
+  autoCropsAfterPublish(galleryId, bytes); // ART_CROPS_AUTO=1: crops to the owner in Telegram, fire and forget
   if (opts.notify) emitArtPublished({ kind: 'art', caption: '', fileId: r.result.photo?.at(-1)?.file_id, url });
   // The X result is not in the response (the publish contract stays id/telegram/discord); see x_url and publish_errors.
   // x is in the response only when the caller asked about X (x flag or caption); the old contract is unchanged.

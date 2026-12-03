@@ -20,6 +20,7 @@ import { BOT_USERNAME } from './brand.ts';
 import { noteChannelPost, noteReactionCount } from './artmeta.ts';
 import { onShutdown } from './shutdown.ts';
 import { ownerWeekTop } from './weektop.ts';
+import { ownerCropCommand } from './crops.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS channel_posts (
@@ -308,9 +309,13 @@ async function onMyChatMember(u: any): Promise<boolean> {
 
 async function onOwnerCommand(m: any): Promise<boolean> {
   const cmd = String(m.text || '').trim().split(/\s+/)[0].split('@')[0].toLowerCase();
-  if (!['/channel', '/postvote', '/pin', '/linkchannel', '/weektop'].includes(cmd)) return false;
+  if (!['/channel', '/postvote', '/pin', '/linkchannel', '/weektop', '/crop'].includes(cmd)) return false;
   const chat_id = m.chat.id;
   const say = (text: string) => api('sendMessage', { chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  if (cmd === '/crop') {
+    await say(await ownerCropCommand(String(m.text || '')));
+    return true;
+  }
   if (cmd === '/weektop') {
     await say(await ownerWeekTop(String(m.text || '')));
     return true;
