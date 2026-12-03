@@ -11,6 +11,7 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="/static/icons.js"></script>
 <script src="/static/gallery-filters.js"></script>
+<script src="/static/season.js" defer></script>
 <script src="/static/i18n.js"></script>
 <script src="/static/sound.js"></script>
 <script src="/static/theme.js"></script>
@@ -168,6 +169,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
     <div class="card"><h2><i data-px="stats"></i> <span>Статистика каналов / Channel stats</span></h2><div id="ownerStats"></div><script src="/static/stats.js" defer></script></div>
     <div class="card"><h2><i data-px="gear"></i> <span>Модерация / Moderation</span></h2><div id="ownerMod"></div><script src="/static/admin-mod.js" defer></script></div>
     <div class="card"><h2><i data-px="gallery"></i> <span>Кропы 4:5 и 1:1 / Crops</span></h2><div id="ownerCrops"></div><script src="/static/crops-admin.js" defer></script></div>
+    <div class="card"><h2><i data-px="snow"></i> <span>Сезонное оформление / Seasonal theme</span></h2><div id="ownerSeason"></div><script src="/static/season-admin.js" defer></script></div>
     <div class="card"><h2><i data-px="gear"></i> <span data-i18n="admin.vote">Голосование</span></h2>
       <div class="form"><input id="optTitle" placeholder="Новый вариант" maxlength="120" data-i18n-placeholder="admin.optTitle"><input id="optDesc" placeholder="Описание (необязательно)" maxlength="300" data-i18n-placeholder="admin.optDesc"><button id="addOpt" data-i18n="admin.add">Добавить</button></div>
       <div id="optList"></div>

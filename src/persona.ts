@@ -5,6 +5,7 @@
  */
 import { h } from './format.ts';
 import { seasonOf, type SeasonKey } from './poll-seasons.ts';
+import { themedNote } from './season-theme.ts';
 
 const EKB_OFFSET_MS = 5 * 3_600_000;
 let rng: () => number = Math.random;
@@ -43,7 +44,8 @@ export const ownerName = () => (process.env.OWNER_NAME || '').trim() || 'Ква�
 export function greet(name: string | undefined, owner: boolean, now = Date.now()): string {
   return `${pick(HELLO[dayPart(now)])}, ${h(owner ? ownerName() : name || 'друг')}! 🦊`;
 }
-export const seasonNote = (now = Date.now()) => pick(SEASON_NOTE[seasonNow(now)]);
+/** Seasonal line. With SEASON_THEME / the admin switch on, it follows the themed calendar (adds Halloween and Valentine) and is bilingual. */
+export const seasonNote = (now = Date.now()) => themedNote(now, pick) ?? pick(SEASON_NOTE[seasonNow(now)]);
 
 export const IDEA_THANKS = ['💡 <b>Спасибо за идею!</b> Уже несу её Кванти в зубах 🦊', '💡 <b>Спасибо за идею!</b> Хитрая, мне нравится 😏', '💡 <b>Спасибо за идею!</b> Кванти посмотрит и решит 💜'];
 export const IDEA_THANKS_OWNER = ['💡 <b>Идея записана.</b> Она в списке на рассмотрение.', '💡 <b>Готово, Кванти.</b> Идея в списке.'];
