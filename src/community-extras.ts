@@ -26,6 +26,7 @@ import { generalChatId, GENERAL_PERMISSIONS, newcomerMs } from './community-chat
 import { themeByCalendar, type ThemeKey } from './season-theme.ts';
 import { parseWeekTopAt, slotOnOrBefore, weekKeyFrom } from './weektop.ts';
 import { isXpOptedOut } from './community.ts';
+import { recordEvent, stopwordCheck, rankAfterCount, rankTag, moreGroupCommand, moreTick } from './community-more.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS chat_captcha (
@@ -121,6 +122,7 @@ export async function captchaCallback(q: any): Promise<boolean> {
   const r = await api('restrictChatMember', { chat_id: chatId, user_id: uid, permissions: GENERAL_PERMISSIONS, use_independent_chat_permissions: true });
   if (!r?.ok) { await ans('Не вышло, попробуй ещё раз / Failed, try again'); return true; }
   db.prepare('DELETE FROM chat_captcha WHERE chat_id = ? AND user_id = ?').run(chatId, uid);
+  recordEvent('captcha_pass');
   const mid = Number(row.msg_id || q.message?.message_id);
   if (mid) await api('deleteMessage', { chat_id: chatId, message_id: mid }).catch(() => {});
   await ans('Готово ✅ / Done ✅');
@@ -134,7 +136,7 @@ export async function captchaSweep(now = Date.now()): Promise<number> {
   for (const r of rows) {
     const chat_id = Number(r.chat_id), user_id = Number(r.user_id);
     const b = await api('banChatMember', { chat_id, user_id });
-    if (b?.ok) { await api('unbanChatMember', { chat_id, user_id, only_if_banned: true }); n++; }
+    if (b?.ok) { await api('unbanChatMember', { chat_id, user_id, only_if_banned: true }); n++; recordEvent('captcha_fail'); }
     else console.log('[captcha] kick failed: ' + String(b?.description || '').slice(0, 80));
     db.prepare('DELETE FROM chat_captcha WHERE chat_id = ? AND user_id = ?').run(chat_id, user_id);
     if (r.msg_id) await api('deleteMessage', { chat_id, message_id: Number(r.msg_id) }).catch(() => {});
@@ -359,7 +361,7 @@ export function topHtml(chat: number, scope: 'week' | 'all', now = Date.now()): 
   const medal = ['🥇', '🥈', '🥉'];
   const title = scope === 'week' ? '🏆 <b>Самые активные за неделю / Most active this week</b>' : '🏆 <b>Самые активные за всё время / Most active of all time</b>';
   if (!rows.length) return `${title}\nПока нет данных / No data yet`;
-  const lines = rows.map((r, i) => `${medal[i] || `${i + 1}.`} ${h(r.name || 'аноним')} — ${r.n}`).join('\n');
+  const lines = rows.map((r, i) => `${medal[i] || `${i + 1}.`} ${h(r.name || 'аноним')}${rankTag(chat, r.user_id)} — ${r.n}`).join('\n');
   return `${title}\nсообщений / messages\n${lines}` + (scope === 'week' ? '\n\n/chattop all — за всё время / all-time' : '');
 }
 export const weeklyConfig = (env: NodeJS.ProcessEnv = process.env) => ({ enabled: /^(1|true|yes|on)$/i.test(String(env.CHAT_ACTIVITY ?? '').trim()), ...parseWeekTopAt(env.ACTIVITY_WEEKLY_AT || 'sun 19:00') });
@@ -499,7 +501,7 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
   if (!general || m?.chat?.id !== general) return false;
   try {
     if (Array.isArray(m.new_chat_members)) {
-      for (const u of m.new_chat_members) await captchaOnJoin(general, u, now);
+      for (const u of m.new_chat_members) { if (!u?.is_bot && u?.id) recordEvent('join', now, Number(u.id)); await captchaOnJoin(general, u, now); }
       return false;
     }
     if (m.left_chat_member?.id) captchaForget(general, Number(m.left_chat_member.id));
@@ -518,9 +520,11 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
         return true;
       }
     }
+    if (c && await moreGroupCommand(m, general, now)) return true;
+    if (await stopwordCheck(m, general, now)) return true;
     const from = m.from;
     if (!from || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
-    countMessage(m, now);
+    if (countMessage(m, now)) await rankAfterCount(m, now);
     if (faqOn()) await faqReply(m, now);
   } catch (e) { logError('community-extras', e); }
   return false;
@@ -535,7 +539,7 @@ export async function extrasChatMember(cm: any, now = Date.now()): Promise<void>
   if (!user?.id) return;
   const IN = ['member', 'restricted', 'administrator', 'creator'];
   try {
-    if (!IN.includes(om.status) && nm.status === 'member') await captchaOnJoin(general, user, now);
+    if (!IN.includes(om.status) && nm.status === 'member') { if (!user.is_bot) recordEvent('join', now, Number(user.id)); await captchaOnJoin(general, user, now); }
     if (['left', 'kicked'].includes(nm.status)) captchaForget(general, Number(user.id));
   } catch (e) { logError('captcha', e); }
 }
@@ -555,6 +559,7 @@ export async function extrasTick(now = Date.now()) {
     if (captchaOn() || db.prepare('SELECT 1 FROM chat_captcha LIMIT 1').get()) await captchaSweep(now);
     await dailyTick(now);
     await weeklyTick(now);
+    await moreTick(now);
   } catch (e) { logError('community-extras', e); } finally { busy = false; }
 }
 export function stopExtras() { if (timer) clearInterval(timer); timer = null; }
