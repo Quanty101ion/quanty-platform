@@ -122,6 +122,7 @@ export const OWNER_COMMANDS = [
   { command: 'queue', description: 'Очередь публикаций в канал' },
   { command: 'cancel', description: 'Отменить пост из очереди: /cancel номер' },
   { command: 'linkchannel', description: 'Привязать канал: /linkchannel @username' },
+  { command: 'crop', description: 'Кропы арта 4:5 и 1:1: /crop номер [fit]' },
   { command: 'weektop', description: 'Топ артов недели: предпросмотр, /weektop now — опубликовать' },
   { command: 'ban', description: 'Бан: ответом или /ban ID|@ник [1d] [причина]' },
   { command: 'unban', description: 'Снять бан: /unban ID|@ник' },
