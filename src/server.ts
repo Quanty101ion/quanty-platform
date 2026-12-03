@@ -35,6 +35,7 @@ import * as votes from './votes.ts';
 import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio } from './portfolio.ts';
 import { handleAdminMod } from './admin-mod.ts';
 import { handleCrops } from './crops.ts';
+import { adminSeason, publicSeason, setMode } from './season-theme.ts';
 import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -222,6 +223,7 @@ export const server = createServer(async (req, res) => {
       res.writeHead(r.ok ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(r.ok ? 'X подключён ✅ Можно закрыть вкладку.' : `X не подключён: ${r.error}`);
     }
+    if (m === 'GET' && p === '/api/season') return json(res, 200, publicSeason(), { 'cache-control': 'public, max-age=300' });
     if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim() });
     // Gallery image/thumb have their own limiter (gallery.ts): a feed of 20 thumbnails would trip the generic burst.
     if (p.startsWith('/api/') && !/^\/api\/(gallery|portfolio)\/\d+\/(image|thumb)$/.test(p)) {
@@ -520,6 +522,14 @@ export const server = createServer(async (req, res) => {
           if (c.file) { res.writeHead(c.status, { 'content-type': 'image/jpeg', 'content-disposition': `attachment; filename="${c.file.filename}"`, 'cache-control': 'private, no-store' }); res.end(c.file.bytes); return; }
           return json(res, c.status, c.body);
         }
+      }
+      if (p === '/api/admin/season') {
+        if (m === 'GET') return json(res, 200, adminSeason());
+        if (m === 'POST') {
+          const r = setMode((await readBody(req, 4 * 1024).catch(() => ({})))?.mode);
+          return r.ok ? json(res, 200, adminSeason()) : json(res, 400, { error: r.error });
+        }
+        return json(res, 405, { error: 'method not allowed' });
       }
       if (m === 'GET' && p === '/api/admin/metrics') return json(res, 200, metrics());
       if (m === 'GET' && p === '/api/admin/backups') return json(res, 200, backups.listBackups());

@@ -406,3 +406,25 @@ button.gfav.on{background:rgba(250,204,21,.16);border-color:rgba(250,204,21,.75)
 button.gfav[hidden]{display:none}
 button.gfav .px{width:22px;height:22px;margin:0;--px-a:#cbd5e1;--px-b:#475569;--px-c:#fff}
 button.gfav.on .px{--px-a:#fde047;--px-b:#a16207;--px-c:#fef9c3}
+/* seasonal look (public/season.js): 8-bit pixels, decorations never take pointer events */
+.season-fx{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+.season-fx i{position:absolute;top:-16px;display:block;image-rendering:pixelated;animation:sfall linear infinite}
+.season-fx .sf-snow{background:#fff;box-shadow:0 0 6px rgba(186,230,253,.9)}
+.season-fx .sf-petal{background:#f9a8d4;border-radius:1px;animation-name:sfall,ssway}
+.season-fx .sf-leaf{background:#fb923c;animation-name:sfall,ssway}
+.season-fx .sf-leaf:nth-child(3n){background:#ef4444}.season-fx .sf-leaf:nth-child(3n+1){background:#eab308}
+.season-fx .sf-spark{background:#fde68a;box-shadow:0 0 8px #fbbf24;animation-name:sfloat}
+.season-fx .sf-ember{background:#f97316;box-shadow:0 0 8px #f97316;animation-name:sfloat}
+.season-fx .sf-ember:nth-child(2n){background:#a855f7;box-shadow:0 0 8px #a855f7}
+.season-fx .sf-heart{background:#f472b6;clip-path:polygon(0 25%,25% 0,50% 25%,75% 0,100% 25%,100% 55%,50% 100%,0 55%);animation-name:sfloat}
+@keyframes sfall{to{transform:translateY(110vh)}}
+@keyframes sfloat{from{transform:translateY(110vh)}to{transform:translateY(-10vh)}}
+@keyframes ssway{50%{margin-left:18px}}
+.season-garland{position:fixed;left:0;right:0;top:0;height:16px;display:flex;justify-content:space-around;pointer-events:none;z-index:60;border-top:2px solid #14532d;background:linear-gradient(#14532d,#14532d) 0 0/100% 2px no-repeat}
+.season-garland i{width:8px;height:10px;margin-top:2px;border-radius:1px 1px 4px 4px;background:var(--b);box-shadow:0 0 8px var(--b);animation:sblink 1.6s steps(2) infinite;animation-delay:var(--d)}
+.season-garland i[style*="--c:0"]{--b:#ef4444}.season-garland i[style*="--c:1"]{--b:#facc15}.season-garland i[style*="--c:2"]{--b:#22c55e}.season-garland i[style*="--c:3"]{--b:#38bdf8}
+@keyframes sblink{50%{opacity:.35}}
+.season-tag{margin-left:6px;box-shadow:0 0 10px var(--season-glow,transparent)}
+.season-tag .px{width:14px;height:14px;margin:0 2px 0 0;vertical-align:-2px}
+html[data-season] .top{border-bottom-color:var(--season-glow)}
+@media (prefers-reduced-motion:reduce){.season-fx{display:none}.season-garland i{animation:none}}
