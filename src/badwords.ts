@@ -62,7 +62,7 @@ const TR: [RegExp, string][] = [
   [/shch/g, 'щ'], [/sch/g, 'щ'], [/yo/g, 'е'], [/yu/g, 'ю'], [/ya/g, 'я'], [/ye/g, 'е'],
   [/ju/g, 'ю'], [/ja/g, 'я'], [/je/g, 'е'], [/zh/g, 'ж'], [/kh/g, 'х'], [/ts/g, 'ц'],
   [/ch/g, 'ч'], [/sh/g, 'ш'], [/iy/g, 'ий'],
-].map(([a, b]) => [a as RegExp, b]);
+];
 const TR1: Record<string, string> = {
   a: 'а', b: 'б', c: 'к', d: 'д', e: 'е', f: 'ф', g: 'г', h: 'х', i: 'и', j: 'й',
   k: 'к', l: 'л', m: 'м', n: 'н', o: 'о', p: 'п', q: 'к', r: 'р', s: 'с', t: 'т',
