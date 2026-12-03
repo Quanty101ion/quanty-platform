@@ -10,6 +10,7 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="/static/icons.js"></script>
+<script src="/static/gallery-filters.js"></script>
 <script src="/static/i18n.js"></script>
 <script src="/static/sound.js"></script>
 <script src="/static/theme.js"></script>
@@ -153,6 +154,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
         <button type="button" data-sort="new" class="on" role="tab" aria-selected="true" data-i18n="gallery.new">Новые</button>
         <button type="button" data-sort="top" role="tab" aria-selected="false" data-i18n="gallery.top">Топ</button>
       </div>
+      <div class="gfilters" id="gFilters"></div>
       <div class="gtags" id="gTags" role="tablist" aria-label="Теги" data-i18n-aria="gallery.tagsAria"></div>
       <div class="ggrid" id="gGrid" aria-busy="false"></div>
       <div class="gmore" id="gMore"></div>
@@ -216,6 +218,8 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   </div>
   <div class="gbar bot">
     <button type="button" class="glike" id="gLike" aria-pressed="false" aria-label="Нравится" data-i18n-aria="gallery.like"><span class="gheart" id="gHeart"></span><span class="gcount" id="gCount">0</span></button>
+    <button type="button" class="gfav" id="gFav" aria-pressed="false" aria-label="В избранное" data-i18n-aria="gallery.fav"><i data-px="spark"></i></button>
+    <button type="button" class="gfav" id="gTagEdit" aria-label="Теги / Tags" hidden>#</button>
     <button type="button" class="gshare" id="gShare" aria-label="Поделиться" data-i18n-aria="gallery.share"><i data-px="share"></i> <span data-i18n="gallery.share">Поделиться</span></button>
   </div>
 </div>
@@ -399,7 +403,7 @@ async function vote(id) {
   if (r.ok) { drawPoll(j); hap('success'); toast(t('vote.ok') + ' ✅'); } else hap('error');
 }
 function setOwner(v) {
-  isOwner = !!v;
+  isOwner = !!v; window.__qOwner = isOwner;
   document.getElementById('ownerBadge').classList.toggle('hidden', !isOwner);
   document.querySelectorAll('#nav .owner').forEach(b => b.classList.toggle('hidden', !isOwner));
   document.getElementById('nav').classList.remove('hidden');
