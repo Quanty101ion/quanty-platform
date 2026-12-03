@@ -136,6 +136,7 @@ export const OWNER_COMMANDS = [
   { command: 'question', description: 'Вопрос дня в общий чат прямо сейчас' },
   { command: 'faq', description: 'FAQ: /faq list | add слово | ответ | remove N' },
   { command: 'stopword', description: 'Стоп-слова чата: /stopword list | add слово | remove N' },
+  { command: 'badword', description: 'Строгий список (мат, 18+): /badword list | add корень | remove N' },
   { command: 'chattop', description: 'Топ активности чата: /chattop all — за всё время' },
   { command: 'ban', description: 'Бан: ответом или /ban ID|@ник [1d] [причина]' },
   { command: 'unban', description: 'Снять бан: /unban ID|@ник' },

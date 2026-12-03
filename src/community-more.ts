@@ -20,6 +20,7 @@ import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { logError } from './net.ts';
 import { isSubscribed } from './features.ts';
 import { generalChatId, adminChatId } from './community-chats.ts';
+import { badwordCommand } from './badwords.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS act_total (chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (chat_id, user_id));
@@ -331,6 +332,7 @@ export async function moreDm(m: any, now = Date.now()): Promise<boolean> {
     const cmd = cmdOf(m);
     const say = (t: string) => send(m.chat.id, t);
     if (cmd === '/stopword' && isTelegramOwner(m.from.id)) { await say(stopCommand(String(m.text).trim().split(/\s+/).slice(1).join(' '))); return true; }
+    if (cmd === '/badword' && isTelegramOwner(m.from.id)) { await say(badwordCommand(String(m.text).trim().split(/\s+/).slice(1).join(' '))); return true; }
     if (cmd === '/birthday' && birthdaysOn()) { await say(birthdayCommand(m)); return true; }
     if (cmd === '/chatrank' && ranksOn()) { const g = generalChatId(); await say(g ? rankInfoHtml(g, Number(m.from.id)) : 'Общий чат не определён / General chat is not known'); return true; }
     if (suggestOn() && (cmd === '/suggest' || m.photo?.length)) return await suggestFlow(m, now);
