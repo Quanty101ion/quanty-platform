@@ -31,6 +31,7 @@ import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normaliz
 import { startWeekTopScheduler } from './weektop.ts';
 import { startDigestScheduler } from './owner-digest.ts';
 import { startCommunity, syncSanctionToChats } from './community-chats.ts';
+import { startExtras } from './community-extras.ts';
 import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
@@ -920,6 +921,7 @@ export function start() {
     startWeekTopScheduler();
     startDigestScheduler();
     setTimeout(() => { startCommunity().catch(() => {}); }, 5000).unref?.();
+    startExtras();
     startWeeklyPollScheduler();
     startStatsSnapshots();
     setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {

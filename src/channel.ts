@@ -23,6 +23,7 @@ import { ownerWeekTop } from './weektop.ts';
 import { ownerCropCommand } from './crops.ts';
 import { ownerDigestCommand } from './owner-digest.ts';
 import { noteUpdateChats, guardMessage, onChatMemberUpdate, connectAdminChat, ownerChatsCommand } from './community-chats.ts';
+import { extrasMessage, extrasChatMember, extrasCallback, ownerExtrasCommand, OWNER_EXTRAS_COMMANDS } from './community-extras.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS channel_posts (
@@ -311,12 +312,16 @@ async function onMyChatMember(u: any): Promise<boolean> {
 
 async function onOwnerCommand(m: any): Promise<boolean> {
   const cmd = String(m.text || '').trim().split(/\s+/)[0].split('@')[0].toLowerCase();
-  if (!['/channel', '/postvote', '/pin', '/linkchannel', '/weektop', '/crop', '/digest', '/adminchat', '/groupsetup', '/chats'].includes(cmd)) return false;
+  if (!['/channel', '/postvote', '/pin', '/linkchannel', '/weektop', '/crop', '/digest', '/adminchat', '/groupsetup', '/chats', ...OWNER_EXTRAS_COMMANDS].includes(cmd)) return false;
   const chat_id = m.chat.id;
   const say = (text: string) => api('sendMessage', { chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
   if (cmd === '/crop') {
     await say(await ownerCropCommand(String(m.text || '')));
     return true;
+  }
+  if (OWNER_EXTRAS_COMMANDS.includes(cmd)) {
+    const out = await ownerExtrasCommand(String(m.text || ''), getChannel());
+    if (out) { await say(out); return true; }
   }
   if (cmd === '/adminchat' || cmd === '/groupsetup' || cmd === '/chats') {
     await say(await ownerChatsCommand(cmd));
@@ -410,13 +415,14 @@ async function onDiscussionMessage(m: any, now: number): Promise<boolean> {
 export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boolean> {
   try {
     noteUpdateChats(u, now);
-    if (u.chat_member) { await onChatMemberUpdate(u.chat_member, getChannel()?.id ?? null, now); return true; }
+    if (u.chat_member) { await onChatMemberUpdate(u.chat_member, getChannel()?.id ?? null, now); await extrasChatMember(u.chat_member, now); return true; }
     if (u.my_chat_member) return await onMyChatMember(u);
     if (u.channel_post || u.edited_channel_post) { noteChannelPost(u.channel_post || u.edited_channel_post); return true; }
     if (u.message_reaction_count) { noteReactionCount(u.message_reaction_count); return true; }
     if (u.message_reaction) { telegramArtReaction(u.message_reaction, now); return true; } // XP for reactions on art posts
     if (u.callback_query) {
       if (isTelegramOwner(u.callback_query.from?.id) && await sched.onScheduleCallback(u.callback_query, scheduleCtx(), now)) return true;
+      if (await extrasCallback(u.callback_query)) return true;
       return await onVoteCallback(u.callback_query);
     }
     const m = u.message;
@@ -436,6 +442,7 @@ export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boo
         return true;
       }
       if (await guardMessage(m, now)) return true;
+      if (await extrasMessage(m, getChannel(), now)) return true;
       return await onDiscussionMessage(m, now);
     }
   } catch (e) { logError('channel', e); return true; }
