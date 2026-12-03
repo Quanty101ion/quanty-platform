@@ -315,11 +315,25 @@ export async function createBackupNow(now = Date.now(), kind: BackupKind = 'dail
   } finally { running = false; }
 }
 
+/** Time of the last successful off-box (S3) upload, kept in kv so the stale-backup watcher survives restarts. */
+export const OFFBOX_OK_KEY = 'backup.offbox_ok_at';
+export function noteOffboxOk(now = Date.now()) {
+  try { db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(OFFBOX_OK_KEY, String(now)); } catch { /* db closed */ }
+}
+export function lastOffboxOkMs(): number | null {
+  try {
+    const r = db.prepare('SELECT v FROM kv WHERE k = ?').get(OFFBOX_OK_KEY) as { v: string } | undefined;
+    const n = Number(r?.v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch { return null; }
+}
+
 async function deliverOffbox(full: string, name: string): Promise<OffboxStatus> {
   if (!s3BackupConfig()) return 'skipped';
   try {
     const status = await offboxUploader(name, readFileSync(full));
     if (status === 'failed') fail(`не удалось отправить бэкап во внешнее хранилище`);
+    else if (status === 'sent') noteOffboxOk();
     return status;
   } catch (e) {
     fail(`не удалось отправить бэкап во внешнее хранилище: ${errText(e)}`.slice(0, 300));

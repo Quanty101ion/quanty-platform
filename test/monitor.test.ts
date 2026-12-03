@@ -128,3 +128,19 @@ test('startupNotice: new commit = deploy, same commit = restart, unclean exit is
   assert.match(b.message, /процесс упал/);
   assert.notStrictEqual(a.key, b.key);
 });
+
+test('evaluateWatch: stale S3 backup alerts once past the threshold, counts from boot without a record, off at 0', () => {
+  const cfg = mon.watchConfig({ MONITOR_BACKUP_STALE_HOURS: '30' });
+  assert.strictEqual(cfg.backupStaleMs, 30 * 3_600_000);
+  assert.strictEqual(mon.watchConfig({ MONITOR_BACKUP_STALE_HOURS: '0' }).backupStaleMs, 0);
+  assert.strictEqual(mon.watchConfig({}).backupStaleMs, 30 * 3_600_000);
+  const H = 3_600_000;
+  const base = { now: 100 * H, rssMb: 100, discordConfigured: false, discordState: 'disabled' as const, discordBadSince: null, errors10m: 0, topSource: null, tgFailed10m: 0, discordAlerted: false };
+  const w = (offbox: any, c = cfg) => mon.evaluateWatch({ ...base, offbox }, c).actions;
+  assert.deepStrictEqual(w({ expected: true, lastOkMs: 90 * H, bootedAt: 0 }), []);
+  assert.match(w({ expected: true, lastOkMs: 60 * H, bootedAt: 0 })[0].message, /S3 уже 40 ч/);
+  assert.deepStrictEqual(w({ expected: true, lastOkMs: null, bootedAt: 99 * H }), []);
+  assert.strictEqual(w({ expected: true, lastOkMs: null, bootedAt: 10 * H })[0].source, 'backup');
+  assert.deepStrictEqual(w({ expected: false, lastOkMs: null, bootedAt: 0 }), []);
+  assert.deepStrictEqual(w({ expected: true, lastOkMs: 1, bootedAt: 0 }, mon.watchConfig({ MONITOR_BACKUP_STALE_HOURS: '0' })), []);
+});

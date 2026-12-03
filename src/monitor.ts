@@ -12,7 +12,8 @@ import { ownerTelegramId } from './auth.ts';
 import { tg, TOKEN, tgStats } from './tgapi.ts';
 import { errText, logError, redact } from './net.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
-import { backupConfig, listBackupFiles, newestBackupMs, planBackup, stampIso, stampToMs } from './backup.ts';
+import { backupConfig, lastOffboxOkMs, listBackupFiles, newestBackupMs, planBackup, stampIso, stampToMs } from './backup.ts';
+import { s3BackupConfig } from './s3.ts';
 
 const bootedAt = Date.now();
 const HB = 'monitor.heartbeat';
@@ -206,7 +207,7 @@ export async function notifyOwner(source: string, message: string, key = message
 }
 
 // ---------- watchers: memory, Discord outage, error bursts, Telegram delivery failures ----------
-export type WatchConfig = { memoryMb: number; discordDownMs: number; errorBurst: number; tgFailBurst: number; startupNotice: boolean };
+export type WatchConfig = { memoryMb: number; discordDownMs: number; errorBurst: number; tgFailBurst: number; startupNotice: boolean; backupStaleMs: number };
 export function watchConfig(env: NodeJS.ProcessEnv = process.env): WatchConfig {
   return {
     memoryMb: positiveInt(env.MONITOR_MEMORY_MB, 450, 50, 65_536),
@@ -214,11 +215,15 @@ export function watchConfig(env: NodeJS.ProcessEnv = process.env): WatchConfig {
     errorBurst: positiveInt(env.MONITOR_ERROR_BURST, 10, 2, 10_000),
     tgFailBurst: positiveInt(env.MONITOR_TG_FAIL_BURST, 5, 1, 10_000),
     startupNotice: !OFF.has((env.MONITOR_STARTUP_NOTICE ?? '').trim().toLowerCase()),
+    // 0 turns the stale-backup watcher off. Default 30 h: one missed daily S3 upload plus slack.
+    backupStaleMs: (env.MONITOR_BACKUP_STALE_HOURS?.trim() === '0' ? 0 : positiveInt(env.MONITOR_BACKUP_STALE_HOURS, 30, 2, 24 * 30)) * 3_600_000,
   };
 }
 export type WatchInput = {
   now: number; rssMb: number; discordConfigured: boolean; discordState: DiscordState; discordBadSince: number | null;
   errors10m: number; topSource: string | null; tgFailed10m: number; discordAlerted: boolean;
+  /** Off-box backup is configured and enabled; the last successful upload (or null) and process start. */
+  offbox?: { expected: boolean; lastOkMs: number | null; bootedAt: number };
 };
 export type WatchAction = { kind: 'alert' | 'notice'; source: string; message: string };
 /** Pure decision for one watcher tick (unit-tested). Alerts still go through the cooldown book. */
@@ -234,6 +239,12 @@ export function evaluateWatch(i: WatchInput, c: WatchConfig): { actions: WatchAc
   if (!bad && discordAlerted) { actions.push({ kind: 'notice', source: 'discord', message: 'Discord-бот снова на связи ✅' }); discordAlerted = false; }
   if (i.errors10m >= c.errorBurst) actions.push({ kind: 'alert', source: 'errors', message: `Повторяющиеся ошибки: ${i.errors10m} за 10 мин${i.topSource ? `, чаще всего ${i.topSource}` : ''}` });
   if (i.tgFailed10m >= c.tgFailBurst) actions.push({ kind: 'alert', source: 'telegram-send', message: `Не доставлено ${i.tgFailed10m} запросов в Telegram за 10 мин` });
+  if (c.backupStaleMs > 0 && i.offbox?.expected) {
+    // Without any recorded upload, count from process start so a fresh deploy does not alert at once.
+    const since = i.offbox.lastOkMs ?? i.offbox.bootedAt;
+    const age = i.now - since;
+    if (age >= c.backupStaleMs) actions.push({ kind: 'alert', source: 'backup', message: `Нет успешного бэкапа в S3 уже ${Math.round(age / 3_600_000)} ч (порог ${Math.round(c.backupStaleMs / 3_600_000)} ч). Проверь ключи бакета и планировщик / No successful S3 backup for ${Math.round(age / 3_600_000)} h` });
+  }
   return { actions, discordAlerted };
 }
 
@@ -256,6 +267,7 @@ export async function watchTick(now = Date.now()) {
   const r = evaluateWatch({
     now, rssMb: process.memoryUsage().rss / 1_048_576, discordConfigured, discordState: state as DiscordState, discordBadSince,
     errors10m, topSource, tgFailed10m: tgStats().failedLast10m, discordAlerted,
+    offbox: { expected: backupConfig().enabled && !!s3BackupConfig(), lastOkMs: lastOffboxOkMs(), bootedAt },
   }, cfg);
   discordAlerted = r.discordAlerted;
   for (const a of r.actions) {
@@ -339,6 +351,7 @@ export function metrics() {
       keep: cfg.keep,
       schedule: `${String(cfg.hour).padStart(2, '0')}:${String(cfg.minute).padStart(2, '0')} Asia/Yekaterinburg`,
       sendTelegram: cfg.sendTelegram,
+      offboxLastOkAt: lastOffboxOkMs() ? new Date(lastOffboxOkMs()!).toISOString() : null,
       directory: cfg.dir,
       last: files[0] ? { name: files[0].name, bytes: files[0].bytes, createdAt: stampIso(stampToMs(files[0].name) ?? files[0].mtimeMs) } : null,
       nextAt: stampIso(plan.run ? Date.now() : Date.now() + plan.waitMs),

@@ -215,3 +215,9 @@ test('scheduler stays off until BACKUP_ENABLED and can be stopped before the fir
   assert.strictEqual(bak.backupSchedulerRunning(), false);
   process.env.BACKUP_ENABLED = '0';
 });
+
+test('a successful off-box upload is recorded for the stale-backup watcher', async () => {
+  const b = await import('../src/backup.ts');
+  b.noteOffboxOk(1234);
+  assert.strictEqual(b.lastOffboxOkMs(), 1234);
+});
