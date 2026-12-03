@@ -257,3 +257,13 @@ API: `GET /api/admin/stats-overview?days=30&refresh=1` (владелец Mini Ap
 - `GET /api/health` → `x: true|false` (готовы ли ключи; сами ключи не показываются). `GET /api/admin/x` → режим (`oauth1` / `oauth2`) и автопостинг.
 - Ключи: OAuth 1.0a (`X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET` или `X_ACCESS_SECRET`; приложение с правами Read and write) — или для новых приложений OAuth 2.0: `X_CLIENT_ID` (+ `X_CLIENT_SECRET`), затем `GET /api/admin/x/oauth2/start` и согласие в x.com (scopes `tweet.read tweet.write users.read media.write offline.access`; токены хранятся в SQLite и обновляются сами).
 - Загрузка: `POST /2/media/upload` (base64, `media_category: tweet_image`, JPEG/PNG/WEBP до 5 МБ), затем `POST /2/tweets` с `media.media_ids`.
+
+## Админка в Mini App: модерация и сводка
+
+Вкладка «Управление» → карточка «Модерация / Moderation» (`public/admin-mod.js`, `src/admin-mod.ts`). Видна только владельцу.
+
+- `GET /api/admin/summary` — счётчики: очередь (на одобрении, по календарю, с ошибкой, отложенные посты), арты, подписчики, ошибки публикации за сутки, число банов. Сама очередь по-прежнему в карточке «Очередь публикаций».
+- `GET /api/admin/mod` — активные баны и последние 20 действий (`admin_audit`).
+- `POST /api/admin/mod/ban` `{ userId, reason?, hours? }` и `POST /api/admin/mod/unban` `{ userId }`. Только числовой Telegram ID, без username. Владелец, сам бот, служебные и защищённые аккаунты (`PROTECTED_TG_IDS`) не банятся.
+- Доступ: подписанный initData Mini App с числовым id владельца (`OWNER_TELEGRAM_ID`). `ADMIN_TOKEN`, имя и username эти маршруты не открывают (403). Бан действует сразу в боте, голосовании и XP (та же таблица, что у `/ban`).
+- Новых переменных нет.

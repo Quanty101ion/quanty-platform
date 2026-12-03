@@ -33,6 +33,7 @@ import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio } from './portfolio.ts';
+import { handleAdminMod } from './admin-mod.ts';
 import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -505,6 +506,11 @@ export const server = createServer(async (req, res) => {
       if (m === 'GET' && p === '/api/admin/check') {
         if (isAdmin(req)) return json(res, 200, { ok: true });
         return json(res, 401, { error: 'Нужен ADMIN_TOKEN' });
+      }
+      // Owner-only (initData + numeric id), not ADMIN_TOKEN: moderation and summary for the Mini App admin tab.
+      if (/^\/api\/admin\/(mod|summary)(\/|$)/.test(p)) {
+        const modReply = handleAdminMod(m, p, telegramUser(req), m === 'POST' ? await readBody(req, 16 * 1024).catch(() => ({})) : {});
+        if (modReply) return json(res, modReply.status, modReply.body);
       }
       if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });
       if (m === 'GET' && p === '/api/admin/metrics') return json(res, 200, metrics());
