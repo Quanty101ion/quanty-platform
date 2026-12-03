@@ -29,6 +29,7 @@ import { artBackupStatus, autoEnabled as artBackupAuto, runArtBackup } from './a
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
 import { startWeekTopScheduler } from './weektop.ts';
+import { startDigestScheduler } from './owner-digest.ts';
 import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
@@ -909,6 +910,7 @@ export function start() {
     startArtScheduler();
     startArtOfDayScheduler();
     startWeekTopScheduler();
+    startDigestScheduler();
     startWeeklyPollScheduler();
     startStatsSnapshots();
     setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {
