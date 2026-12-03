@@ -19,6 +19,7 @@ import { db } from './db.ts';
 import { tg, TOKEN } from './tgapi.ts';
 import { h } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
+import { formatRuleList } from './chat-rules.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS tg_chats (
@@ -130,11 +131,7 @@ export async function connectAdminChat(chat: any, fromId: number | string | unde
 // ---------- joins, welcome, newcomer guard ----------
 export function welcomeHtml(users: { id: number; name: string }[]): string {
   const who = users.slice(0, 3).map(u => `<a href="tg://user?id=${u.id}">${h(u.name || 'друг')}</a>`).join(', ') + (users.length > 3 ? ` +${users.length - 3}` : '');
-  const hrs = Math.round(newcomerMs() / 3_600_000);
-  const ru = ['Уважай людей, без оскорблений и травли.', 'Без спама, рекламы и мошенничества.', `Ссылки от новичков первые ${hrs} ч удаляются автоматически.`, 'Спорные вопросы решают админы.'];
-  const en = ['Be kind: no insults or harassment.', 'No spam, ads or scams.', `Links from newcomers are removed automatically during the first ${hrs} h.`, 'Admins have the final word.'];
-  const list = (a: string[]) => a.map((r, i) => `${i + 1}. ${r}`).join('\n');
-  return `👋 <b>Добро пожаловать, ${who}!</b>\nЭто чат семьи Quanty: арты, опросы и болтовня.\n\n<b>Правила</b>\n${list(ru)}\n\n🇬🇧 <b>Welcome, ${who}!</b>\nThis is the Quanty family chat: art, polls and chatter.\n\n<b>Rules</b>\n${list(en)}`;
+  return `👋 <b>Добро пожаловать, ${who}!</b>\nЭто чат семьи Quanty: арты, опросы и болтовня.\n\n<b>Правила</b>\n${formatRuleList('ru')}\n\n🇬🇧 <b>Welcome, ${who}!</b>\nThis is the Quanty family chat: art, polls and chatter.\n\n<b>Rules</b>\n${formatRuleList('en')}`;
 }
 
 const lastWelcome = new Map<number, number>();
