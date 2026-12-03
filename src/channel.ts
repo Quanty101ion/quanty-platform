@@ -23,6 +23,7 @@ import { ownerWeekTop } from './weektop.ts';
 import { ownerCropCommand } from './crops.ts';
 import { ownerDigestCommand } from './owner-digest.ts';
 import { noteUpdateChats, guardMessage, onChatMemberUpdate, connectAdminChat, ownerChatsCommand } from './community-chats.ts';
+import { moreDm, moreCallback } from './community-more.ts';
 import { extrasMessage, extrasChatMember, extrasCallback, ownerExtrasCommand, OWNER_EXTRAS_COMMANDS } from './community-extras.ts';
 
 db.exec(`
@@ -423,11 +424,13 @@ export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boo
     if (u.callback_query) {
       if (isTelegramOwner(u.callback_query.from?.id) && await sched.onScheduleCallback(u.callback_query, scheduleCtx(), now)) return true;
       if (await extrasCallback(u.callback_query)) return true;
+      if (await moreCallback(u.callback_query)) return true;
       return await onVoteCallback(u.callback_query);
     }
     const m = u.message;
     if (!m) return false;
     if (m.chat.type === 'private') {
+      if (await moreDm(m, now)) return true;
       if (!isTelegramOwner(m.from?.id)) return false;
       const fwd = m.forward_origin?.type === 'channel' ? m.forward_origin.chat : m.forward_from_chat?.type === 'channel' ? m.forward_from_chat : null;
       if (fwd) { const r = await linkChannel(fwd.id); await api('sendMessage', { chat_id: m.chat.id, text: r.ok ? r.text : `⚠️ ${h(r.error)}`, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }); return true; }

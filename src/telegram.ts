@@ -109,6 +109,9 @@ export const PUBLIC_COMMANDS = [
   { command: 'top', description: 'Топ недели (/top all — за всё время)' },
   { command: 'link', description: 'Связать с Discord' },
   { command: 'xp', description: 'Участвовать в XP: /xp on | /xp off' },
+  { command: 'birthday', description: 'День рождения: /birthday 25.12 | /birthday off' },
+  { command: 'suggest', description: 'Предложить арт админам (потом пришли картинку)' },
+  { command: 'chatrank', description: 'Мой ранг активности в общем чате' },
 ];
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'chat_member', 'message_reaction', 'message_reaction_count', 'poll'];
 export const OWNER_COMMANDS = [
@@ -132,6 +135,7 @@ export const OWNER_COMMANDS = [
   { command: 'rules', description: 'Опубликовать и закрепить правила в общем чате' },
   { command: 'question', description: 'Вопрос дня в общий чат прямо сейчас' },
   { command: 'faq', description: 'FAQ: /faq list | add слово | ответ | remove N' },
+  { command: 'stopword', description: 'Стоп-слова чата: /stopword list | add слово | remove N' },
   { command: 'chattop', description: 'Топ активности чата: /chattop all — за всё время' },
   { command: 'ban', description: 'Бан: ответом или /ban ID|@ник [1d] [причина]' },
   { command: 'unban', description: 'Снять бан: /unban ID|@ник' },

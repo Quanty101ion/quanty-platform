@@ -514,7 +514,7 @@ export const server = createServer(async (req, res) => {
         return json(res, 401, { error: 'Нужен ADMIN_TOKEN' });
       }
       // Owner-only (initData + numeric id), not ADMIN_TOKEN: moderation and summary for the Mini App admin tab.
-      if (/^\/api\/admin\/(mod|summary)(\/|$)/.test(p)) {
+      if (/^\/api\/admin\/(mod|summary|chatstats)(\/|$)/.test(p)) {
         const modReply = handleAdminMod(m, p, telegramUser(req), m === 'POST' ? await readBody(req, 16 * 1024).catch(() => ({})) : {});
         if (modReply) {
           const b = modReply.body as any;

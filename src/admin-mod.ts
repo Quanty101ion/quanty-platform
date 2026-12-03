@@ -12,6 +12,7 @@ import { clearSanction, listSanctions, protectedReason, seenUser, setSanction } 
 import { listInbox } from './artqueue.ts';
 import { listQueue } from './schedule.ts';
 import { subscriberCount } from './features.ts';
+import { chatStats } from './community-more.ts';
 
 db.exec(`CREATE TABLE IF NOT EXISTS admin_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,11 +94,12 @@ export function adminSummary(now = Date.now()) {
 
 /** Routes /api/admin/mod*, /api/admin/summary. Returns null when the path is not ours. */
 export function handleAdminMod(method: string, path: string, user: AdminUser, body: unknown, now = Date.now()): AdminReply | null {
-  const mine = path === '/api/admin/mod' || path === '/api/admin/mod/ban' || path === '/api/admin/mod/unban' || path === '/api/admin/summary';
+  const mine = path === '/api/admin/mod' || path === '/api/admin/mod/ban' || path === '/api/admin/mod/unban' || path === '/api/admin/summary' || path === '/api/admin/chatstats';
   if (!mine) return null;
   if (!user || !isTelegramOwner(user.id)) return { status: 403, body: { error: 'forbidden' } };
   if (method === 'GET' && path === '/api/admin/mod') return { status: 200, body: modState(now) };
   if (method === 'GET' && path === '/api/admin/summary') return { status: 200, body: adminSummary(now) };
+  if (method === 'GET' && path === '/api/admin/chatstats') return { status: 200, body: chatStats(now) };
   if (method === 'POST' && path === '/api/admin/mod/ban') return banUser(user.id, body, now);
   if (method === 'POST' && path === '/api/admin/mod/unban') return unbanUser(user.id, body, now);
   return { status: 405, body: { error: 'method not allowed' } };
