@@ -27,6 +27,7 @@ import { themeByCalendar, type ThemeKey } from './season-theme.ts';
 import { parseWeekTopAt, slotOnOrBefore, weekKeyFrom } from './weektop.ts';
 import { isXpOptedOut } from './community.ts';
 import { recordEvent, stopwordCheck, rankAfterCount, rankTag, moreGroupCommand, moreTick } from './community-more.ts';
+import { badwordCheck, badwordsOn, SEED_COUNT } from './badwords.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS chat_captcha (
@@ -521,6 +522,7 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
       }
     }
     if (c && await moreGroupCommand(m, general, now)) return true;
+    if (await badwordCheck(m, general, now)) return true;
     if (await stopwordCheck(m, general, now)) return true;
     const from = m.from;
     if (!from || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
@@ -565,8 +567,8 @@ export async function extrasTick(now = Date.now()) {
 export function stopExtras() { if (timer) clearInterval(timer); timer = null; }
 export function startExtras() {
   if (timer || !TOKEN) return;
-  const on = { captcha: captchaOn(), rules: rulesOn(), daily: dailyOn(), activity: activityOn(), artAnnounce: announceOn(), faq: faqOn() };
-  console.log('[extras] ' + Object.entries(on).map(([k, v]) => `${k}=${v ? 'on' : 'off'}`).join(' ') + ` daily=${String(dailyConfig().hour).padStart(2, '0')}:${String(dailyConfig().minute).padStart(2, '0')} Asia/Yekaterinburg`);
+  const on = { captcha: captchaOn(), rules: rulesOn(), daily: dailyOn(), activity: activityOn(), artAnnounce: announceOn(), faq: faqOn(), badwords: badwordsOn() };
+  console.log('[extras] ' + Object.entries(on).map(([k, v]) => `${k}=${v ? 'on' : 'off'}`).join(' ') + (badwordsOn() ? ` badword-roots=${SEED_COUNT}` : '') + ` daily=${String(dailyConfig().hour).padStart(2, '0')}:${String(dailyConfig().minute).padStart(2, '0')} Asia/Yekaterinburg`);
   timer = setInterval(() => { extrasTick().catch(() => {}); }, 20_000);
   timer.unref?.();
 }
