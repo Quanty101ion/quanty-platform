@@ -22,7 +22,8 @@ import { isTelegramOwner } from './auth.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { logError } from './net.ts';
 import { onArtPublished } from './features.ts';
-import { generalChatId, GENERAL_PERMISSIONS, newcomerMs } from './community-chats.ts';
+import { generalChatId, GENERAL_PERMISSIONS } from './community-chats.ts';
+import { formatRuleList } from './chat-rules.ts';
 import { themeByCalendar, type ThemeKey } from './season-theme.ts';
 import { parseWeekTopAt, slotOnOrBefore, weekKeyFrom } from './weektop.ts';
 import { isXpOptedOut } from './community.ts';
@@ -159,11 +160,7 @@ export function parseLinks(raw: string | null | undefined): { title: string; url
 const extraLinks = () => [...parseLinks(process.env.RULES_LINKS), ...parseLinks(kvGet('rules.extra'))].slice(0, 6);
 
 export function rulesHtml(): string {
-  const hrs = Math.round(newcomerMs() / 3_600_000);
-  const ru = ['Уважай людей: без оскорблений и травли.', 'Без спама, рекламы и мошенничества.', `Ссылки от новичков первые ${hrs} ч удаляются автоматически.`, 'Спорные вопросы решают админы.'];
-  const en = ['Be kind: no insults or harassment.', 'No spam, ads or scams.', `Links from newcomers are removed automatically during the first ${hrs} h.`, 'Admins have the final word.'];
-  const list = (a: string[]) => a.map((r, i) => `${i + 1}. ${r}`).join('\n');
-  return `📌 <b>Правила чата Quanty family</b>\n${list(ru)}\n\n👇 Наши места ниже.\n\n🇬🇧 <b>Quanty family chat rules</b>\n${list(en)}\n\n👇 Our places are below.`;
+  return `📌 <b>Правила чата Quanty family</b>\n${formatRuleList('ru')}\n\n👇 Наши места ниже.\n\n🇬🇧 <b>Quanty family chat rules</b>\n${formatRuleList('en')}\n\n👇 Our places are below.`;
 }
 
 async function publicLink(chatId: number): Promise<string | null> {
