@@ -470,6 +470,17 @@ const parseCmd = (text: string) => {
   const m = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(String(text || '').trim());
   return m ? { cmd: '/' + m[1].toLowerCase(), args: m[2] || '' } : null;
 };
+/** Owner by numeric id, or an anonymous admin / "as the channel" post (only admins can send those). */
+export function canRunOwnerExtras(m: any, general: number, channelId: number | null): boolean {
+  if (isTelegramOwner(m?.from?.id)) return true;
+  const sid = Number(m?.sender_chat?.id);
+  if (!sid) return false;
+  return sid === general || (channelId != null && sid === channelId);
+}
+/** Command from the text; the bot_command entity is not required (unregistered group commands sometimes arrive without it). */
+export function commandOf(m: any): { cmd: string; args: string } | null {
+  return parseCmd(String(m?.text || ''));
+}
 
 /** Owner commands in a private chat (and in groups). Returns HTML or null when the command is not ours. */
 export async function ownerExtrasCommand(text: string, channel: { id: number; username?: string | null } | null, now = Date.now()): Promise<string | null> {
@@ -492,22 +503,23 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
       return false;
     }
     if (m.left_chat_member?.id) captchaForget(general, Number(m.left_chat_member.id));
-    const from = m.from;
-    if (!from || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
-    const c = parseCmd(m.text || '');
-    if (c && m.entities?.[0]?.type === 'bot_command') {
+    const c = commandOf(m);
+    if (c && !m.is_automatic_forward) {
       if (c.cmd === '/chattop' && activityOn()) {
-        if (!isTelegramOwner(from.id) && now - (topLast.get(general) || 0) < 60_000) return true;
+        if (!canRunOwnerExtras(m, general, channel?.id ?? null) && now - (topLast.get(general) || 0) < 60_000) return true;
         topLast.set(general, now);
         await send(general, topHtml(general, /^all/i.test(c.args.trim()) ? 'all' : 'week', now), { reply_to_message_id: m.message_id, allow_sending_without_reply: true });
         return true;
       }
-      if (isTelegramOwner(from.id) && ['/rules', '/question', '/faq'].includes(c.cmd)) {
+      if (['/rules', '/question', '/faq'].includes(c.cmd)) {
+        if (!canRunOwnerExtras(m, general, channel?.id ?? null)) return true; // known command, not for this user: stay quiet
         const out = await ownerExtrasCommand(m.text, channel, now);
         if (out) await send(general, out, { reply_to_message_id: m.message_id, allow_sending_without_reply: true });
         return true;
       }
     }
+    const from = m.from;
+    if (!from || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
     countMessage(m, now);
     if (faqOn()) await faqReply(m, now);
   } catch (e) { logError('community-extras', e); }

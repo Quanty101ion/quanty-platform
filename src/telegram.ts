@@ -7,6 +7,7 @@ export { tg };
 import { checkBot, duplicateUpdate } from './ratelimit.ts';
 import { logError } from './net.ts';
 import { handleChannelUpdate, scheduleChannelRefresh } from './channel.ts';
+import { generalChatId, adminChatId } from './community-chats.ts';
 import { weekTopPreviewHtml } from './weektop.ts';
 import { profileText, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, isXpOptedOut } from './community.ts';
 import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
@@ -128,6 +129,10 @@ export const OWNER_COMMANDS = [
   { command: 'chats', description: 'Какие группы видел бот' },
   { command: 'digest', description: 'Сводка недели владельцу прямо сейчас' },
   { command: 'weektop', description: 'Топ артов недели: предпросмотр, /weektop now — опубликовать' },
+  { command: 'rules', description: 'Опубликовать и закрепить правила в общем чате' },
+  { command: 'question', description: 'Вопрос дня в общий чат прямо сейчас' },
+  { command: 'faq', description: 'FAQ: /faq list | add слово | ответ | remove N' },
+  { command: 'chattop', description: 'Топ активности чата: /chattop all — за всё время' },
   { command: 'ban', description: 'Бан: ответом или /ban ID|@ник [1d] [причина]' },
   { command: 'unban', description: 'Снять бан: /unban ID|@ник' },
   { command: 'mute', description: 'Мут: ответом или /mute ID|@ник [30m] [причина]' },
@@ -451,6 +456,12 @@ export async function setupTelegram(publicUrl: string, webhookSecret: string) {
   if (ownerId) {
     await tg('setMyCommands', { commands: OWNER_COMMANDS, scope: { type: 'chat', chat_id: ownerId } });
     await tg('setMyCommands', { commands: OWNER_COMMANDS, language_code: 'ru', scope: { type: 'chat', chat_id: ownerId } });
+    for (const chatId of [generalChatId(), adminChatId()]) {
+      if (!chatId) continue;
+      const scope = { type: 'chat_member', chat_id: chatId, user_id: ownerId };
+      await tg('setMyCommands', { commands: OWNER_COMMANDS, scope });
+      await tg('setMyCommands', { commands: OWNER_COMMANDS, language_code: 'ru', scope });
+    }
     console.log(`[tg] owner commands scoped to chat ${ownerId}`);
   } else {
     console.warn('[tg] OWNER_TELEGRAM_ID not set: /status and /tasks hidden for everyone');

@@ -93,6 +93,45 @@ test('rules: posted with URL buttons, pinned, old one removed, extra links from 
   assert.strictEqual(used('pinChatMessage').length, 0);
 });
 
+test('rules in the group: works without bot_command entity, with @bot, as anonymous admin or as the channel', async () => {
+  const run = async (m: any, channel: any = { id: -1002, username: 'qchan' }) => {
+    reset();
+    replies.getChat = (b: any) => ({ ok: true, result: b.chat_id === GEN ? { invite_link: 'https://t.me/+abc' } : { username: 'qchan' } });
+    const handled = await x.extrasMessage(m, channel, 5);
+    return { handled, pinned: used('pinChatMessage').length, sent: used('sendMessage').length };
+  };
+  // owner typed /rules, Telegram did not attach entities (unregistered in this chat)
+  let r = await run(msg(OWNER, '/rules'));
+  assert.ok(r.handled && r.pinned === 1 && r.sent >= 1);
+  // /rules@BotName
+  r = await run(msg(OWNER, '/rules@QuantyFamilyBot', { entities: [{ type: 'bot_command', offset: 0, length: 22 }] }));
+  assert.ok(r.handled && r.pinned === 1);
+  // anonymous admin (GroupAnonymousBot + sender_chat = general chat)
+  r = await run({
+    chat: { id: GEN, type: 'supergroup' }, message_id: 10,
+    from: { id: 1087968824, is_bot: true, first_name: 'Group', username: 'GroupAnonymousBot' },
+    sender_chat: { id: GEN, type: 'supergroup', title: 'Чат' },
+    text: '/rules',
+  });
+  assert.ok(r.handled && r.pinned === 1, 'anonymous admin must be able to /rules');
+  // posted as the linked channel
+  r = await run({
+    chat: { id: GEN, type: 'supergroup' }, message_id: 10,
+    from: { id: 136817688, is_bot: true, first_name: 'Channel', username: 'Channel_Bot' },
+    sender_chat: { id: -1002, type: 'channel', title: 'Quanty family' },
+    text: '/rules',
+  });
+  assert.ok(r.handled && r.pinned === 1, 'as-channel must be able to /rules');
+  // a random bot or a sender_chat that is not ours stays silent
+  r = await run({
+    chat: { id: GEN, type: 'supergroup' }, message_id: 10,
+    from: { id: 999, is_bot: true, first_name: 'Other' },
+    sender_chat: { id: -555, type: 'channel' },
+    text: '/rules',
+  });
+  assert.ok(r.handled && r.pinned === 0);
+});
+
 test('daily question: seasonal first (New Year in December), no repeats, poll limits, once per day, window', async () => {
   reset();
   const dec = Date.UTC(2026, 11, 3, 13, 0); // 18:00 Ekb
