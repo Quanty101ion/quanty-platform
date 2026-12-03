@@ -290,3 +290,9 @@ Mini App → «Галерея»: строка поиска, переключат
 - Календарь (Екатеринбург, включительно): Валентин 8–15 февраля, Хэллоуин 24 октября – 2 ноября, Новый год 1 декабря – 15 января (та же граница, что в `poll-seasons.ts`), зима 16 января – февраль, весна март–май, лето июнь–август, осень сентябрь–ноябрь. Праздник важнее сезона.
 - `SEASON_THEME` — начальный режим: `off` (по умолчанию, ничего не меняется), `auto` (`1`/`true`/`on` тоже) или ключ темы (`winter`, `newyear`, `spring`, `summer`, `autumn`, `halloween`, `valentine`). Владелец меняет режим в админке (`POST /api/admin/season` `{ mode }`), сохранённый режим сильнее переменной.
 - `GET /api/season` — публичный, отдаёт только `{ theme, name: { ru, en } }` (`theme: null` — выключено). `GET /api/admin/season` — режим, что показано, что по календарю, ближайшая смена.
+
+## Недельная сводка владельцу / Weekly owner digest
+
+RU: В воскресенье 20:00 (Екб) владельцу в личку приходит сводка: рост подписчиков TG и Discord за 7 дней, топ-3 арта недели по реакциям (TG + Discord + Mini App), итоги опроса. Нет данных — так и пишем. `OWNER_DIGEST=1` включает планировщик (по умолчанию выключен), `OWNER_DIGEST_AT` (по умолчанию `sun 20:00`). Неделя отправляется один раз (kv `digest.last`), пропущенный слот досылается в течение 12 ч. Команда владельца `/digest` — сводка прямо сейчас, работает и при выключенном флаге.
+
+EN: Sundays 20:00 Ekb the owner gets a DM: TG and Discord growth over 7 days, top-3 arts of the week by reactions (TG + Discord + Mini App), poll results; "no data" where there is none. `OWNER_DIGEST=1` enables the scheduler (off by default), `OWNER_DIGEST_AT` defaults to `sun 20:00`. One send per week; a missed slot is sent within 12 h. Owner command `/digest` sends it now, flag or not.
