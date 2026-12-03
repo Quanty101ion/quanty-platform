@@ -21,6 +21,7 @@ import { statsOverview, type Overview } from './owner-stats.ts';
 import { refreshDiscordReactions } from './artmeta.ts';
 import { weekStats } from './features.ts';
 import { kvGet, kvSet } from './discord-logic.ts';
+import { mirrorToAdminChat } from './community-chats.ts';
 
 export type DigestConfig = { enabled: boolean; weekday: number; hour: number; minute: number };
 export function digestConfig(env: NodeJS.ProcessEnv = process.env): DigestConfig {
@@ -38,6 +39,7 @@ const realDeps: Deps = {
   refreshDiscord: () => refreshDiscordReactions(40),
   send: async (chatId, html) => {
     const r = await tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+    if (r.ok) void mirrorToAdminChat(html);
     return { ok: !!r.ok, description: r.description as string | undefined };
   },
 };

@@ -22,6 +22,7 @@ import { onShutdown } from './shutdown.ts';
 import { ownerWeekTop } from './weektop.ts';
 import { ownerCropCommand } from './crops.ts';
 import { ownerDigestCommand } from './owner-digest.ts';
+import { noteUpdateChats, guardMessage, onChatMemberUpdate, connectAdminChat, ownerChatsCommand } from './community-chats.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS channel_posts (
@@ -310,11 +311,15 @@ async function onMyChatMember(u: any): Promise<boolean> {
 
 async function onOwnerCommand(m: any): Promise<boolean> {
   const cmd = String(m.text || '').trim().split(/\s+/)[0].split('@')[0].toLowerCase();
-  if (!['/channel', '/postvote', '/pin', '/linkchannel', '/weektop', '/crop', '/digest'].includes(cmd)) return false;
+  if (!['/channel', '/postvote', '/pin', '/linkchannel', '/weektop', '/crop', '/digest', '/adminchat', '/groupsetup', '/chats'].includes(cmd)) return false;
   const chat_id = m.chat.id;
   const say = (text: string) => api('sendMessage', { chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
   if (cmd === '/crop') {
     await say(await ownerCropCommand(String(m.text || '')));
+    return true;
+  }
+  if (cmd === '/adminchat' || cmd === '/groupsetup' || cmd === '/chats') {
+    await say(await ownerChatsCommand(cmd));
     return true;
   }
   if (cmd === '/digest') {
@@ -404,6 +409,8 @@ async function onDiscussionMessage(m: any, now: number): Promise<boolean> {
 /** Returns true when the update was consumed by channel logic. */
 export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boolean> {
   try {
+    noteUpdateChats(u, now);
+    if (u.chat_member) { await onChatMemberUpdate(u.chat_member, getChannel()?.id ?? null, now); return true; }
     if (u.my_chat_member) return await onMyChatMember(u);
     if (u.channel_post || u.edited_channel_post) { noteChannelPost(u.channel_post || u.edited_channel_post); return true; }
     if (u.message_reaction_count) { noteReactionCount(u.message_reaction_count); return true; }
@@ -422,7 +429,15 @@ export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boo
       if (await onOwnerCommand(m)) return true;
       return await sched.onOwnerText(m, scheduleCtx(), now);
     }
-    if (m.chat.type === 'group' || m.chat.type === 'supergroup') return await onDiscussionMessage(m, now);
+    if (m.chat.type === 'group' || m.chat.type === 'supergroup') {
+      if (/^\/adminchat(@\w+)?(\s|$)/i.test(String(m.text || '')) && isTelegramOwner(m.from?.id)) {
+        const note = await connectAdminChat(m.chat, m.from.id);
+        if (note) await api('sendMessage', { chat_id: m.chat.id, text: note, reply_to_message_id: m.message_id, allow_sending_without_reply: true });
+        return true;
+      }
+      if (await guardMessage(m, now)) return true;
+      return await onDiscussionMessage(m, now);
+    }
   } catch (e) { logError('channel', e); return true; }
   return false;
 }
