@@ -30,6 +30,7 @@ import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
 import { startWeekTopScheduler } from './weektop.ts';
 import { startDigestScheduler } from './owner-digest.ts';
+import { startCommunity, syncSanctionToChats } from './community-chats.ts';
 import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
@@ -514,7 +515,14 @@ export const server = createServer(async (req, res) => {
       // Owner-only (initData + numeric id), not ADMIN_TOKEN: moderation and summary for the Mini App admin tab.
       if (/^\/api\/admin\/(mod|summary)(\/|$)/.test(p)) {
         const modReply = handleAdminMod(m, p, telegramUser(req), m === 'POST' ? await readBody(req, 16 * 1024).catch(() => ({})) : {});
-        if (modReply) return json(res, modReply.status, modReply.body);
+        if (modReply) {
+          const b = modReply.body as any;
+          if (modReply.status === 200 && b?.ok && Number.isFinite(Number(b.userId))) {
+            if (p === '/api/admin/mod/ban') void syncSanctionToChats('ban', Number(b.userId), b.until ?? null);
+            else if (p === '/api/admin/mod/unban') void syncSanctionToChats('unban', Number(b.userId), null);
+          }
+          return json(res, modReply.status, modReply.body);
+        }
       }
       if (!canAccessOwnerData(req)) return json(res, 403, { error: 'forbidden' });
       if (/^\/api\/admin\/arts\/\d+\/(crops|crop|focus)(\/send)?$/.test(p)) {
@@ -911,6 +919,7 @@ export function start() {
     startArtOfDayScheduler();
     startWeekTopScheduler();
     startDigestScheduler();
+    setTimeout(() => { startCommunity().catch(() => {}); }, 5000).unref?.();
     startWeeklyPollScheduler();
     startStatsSnapshots();
     setupTelegram(PUBLIC_URL, WEBHOOK_SECRET).catch(e => {

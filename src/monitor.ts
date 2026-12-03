@@ -14,6 +14,7 @@ import { errText, logError, redact } from './net.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { backupConfig, lastOffboxOkMs, listBackupFiles, newestBackupMs, planBackup, stampIso, stampToMs } from './backup.ts';
 import { s3BackupConfig } from './s3.ts';
+import { mirrorToAdminChat } from './community-chats.ts';
 
 const bootedAt = Date.now();
 const HB = 'monitor.heartbeat';
@@ -160,6 +161,7 @@ async function defaultAlertSender(text: string) {
   const r = await tg('sendMessage', {
     chat_id: owner, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
   });
+  if (r.ok) void mirrorToAdminChat(text);
   return { ok: !!r.ok, description: r.description as string | undefined };
 }
 let alertSender: AlertSender = defaultAlertSender;

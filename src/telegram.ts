@@ -109,7 +109,7 @@ export const PUBLIC_COMMANDS = [
   { command: 'link', description: 'Связать с Discord' },
   { command: 'xp', description: 'Участвовать в XP: /xp on | /xp off' },
 ];
-export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'message_reaction', 'message_reaction_count', 'poll'];
+export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'chat_member', 'message_reaction', 'message_reaction_count', 'poll'];
 export const OWNER_COMMANDS = [
   ...PUBLIC_COMMANDS,
   { command: 'status', description: 'Статус ноутбука' },
@@ -123,6 +123,9 @@ export const OWNER_COMMANDS = [
   { command: 'cancel', description: 'Отменить пост из очереди: /cancel номер' },
   { command: 'linkchannel', description: 'Привязать канал: /linkchannel @username' },
   { command: 'crop', description: 'Кропы арта 4:5 и 1:1: /crop номер [fit]' },
+  { command: 'adminchat', description: 'Админский чат: статус или /adminchat внутри группы' },
+  { command: 'groupsetup', description: 'Права участников общего чата' },
+  { command: 'chats', description: 'Какие группы видел бот' },
   { command: 'digest', description: 'Сводка недели владельцу прямо сейчас' },
   { command: 'weektop', description: 'Топ артов недели: предпросмотр, /weektop now — опубликовать' },
   { command: 'ban', description: 'Бан: ответом или /ban ID|@ник [1d] [причина]' },
