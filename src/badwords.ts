@@ -1,7 +1,7 @@
 /**
  * Strict mat / 18+ filter for the general chat (CHAT_BADWORDS=1, default off).
  * Built-in roots are never printed in server logs. Owner extras live in table badword_extra; /badword add|remove|list in DM.
- * Hit: delete the message, banChatMember for 14 days (until_date, Telegram auto-unbans), short bilingual notice
+ * Hit: delete the message, banChatMember for ban_days (default 14, /mod set ban_days) (until_date, Telegram auto-unbans), short bilingual notice
  * (auto-deleted after BADWORD_NOTICE_SECONDS, default 60), an admins-chat line; both show the reason and the exact word.
  * Owner, admins, bots and channel posts are skipped.
  */
@@ -11,6 +11,7 @@ import { h } from './format.ts';
 import { isTelegramOwner } from './auth.ts';
 import { adminChatId, generalChatId } from './community-chats.ts';
 import { onShutdown } from './shutdown.ts';
+import { logMod, modSetting } from './modlog.ts';
 
 db.exec(`CREATE TABLE IF NOT EXISTS badword_extra (
   id INTEGER PRIMARY KEY AUTOINCREMENT, word TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL
@@ -21,8 +22,9 @@ let api: Api = tg;
 export const _setBadwordsApi = (f: Api | null) => { api = f || tg; };
 const flag = (name: string) => /^(1|true|yes|on)$/i.test(String(process.env[name] ?? '').trim());
 export const badwordsOn = () => flag('CHAT_BADWORDS');
-export const BADWORD_BAN_S = 14 * 86_400;
-export const noticeSeconds = () => { const s = Number(process.env.BADWORD_NOTICE_SECONDS); return Number.isFinite(s) && s >= 0 && s <= 600 ? Math.floor(s) : 60; };
+export const BADWORD_BAN_S = 14 * 86_400; // default; /mod set ban_days overrides
+export const banDays = () => modSetting('ban_days');
+export const noticeSeconds = () => modSetting('notice_seconds');
 
 // --- built-in roots: do not log this array ---
 // Prefix roots (match at the start of a token, after optional prefixes). Length >= 3, except a few carefully chosen ones.
@@ -199,12 +201,16 @@ export const _resetBadwords = () => { adminCache.clear(); for (const t of timers
 onShutdown(() => { for (const t of timers) clearTimeout(t); timers.clear(); }, 'badwords');
 
 const q = (w: string) => `«${h(w)}»`;
-function noticeHtml(name: string, word: string): string {
-  return `🚫 ${name}: бан на 14 дней.\nПричина: мат или 18+ · Слово: ${q(word)}\n\n🇬🇧 ${name}: banned for 14 days.\nReason: profanity or 18+ language · Word: ${q(word)}`;
+const daysRu = (d: number) => `${d} ${d % 10 === 1 && d % 100 !== 11 ? 'день' : [2, 3, 4].includes(d % 10) && ![12, 13, 14].includes(d % 100) ? 'дня' : 'дней'}`;
+const daysEn = (d: number) => `${d} day${d === 1 ? '' : 's'}`;
+function noticeHtml(name: string, word: string, d: number): string {
+  return `🚫 ${name}: бан на ${daysRu(d)}.\nПричина: мат или 18+ · Слово: ${q(word)}\n\n🇬🇧 ${name}: banned for ${daysEn(d)}.\nReason: profanity or 18+ language · Word: ${q(word)}`;
 }
-function adminHtml(name: string, uid: number, word: string): string {
-  return `🚫 Бан на 14 дней в общем чате: ${name} (<code>${uid}</code>).\nПричина: мат или 18+ · Слово: ${q(word)}\n🇬🇧 14-day ban in the general chat: ${name} (<code>${uid}</code>).\nReason: profanity or 18+ language · Word: ${q(word)}`;
+function adminHtml(name: string, uid: number, word: string, d: number): string {
+  return `🚫 Бан на ${daysRu(d)} в общем чате: ${name} (<code>${uid}</code>).\nПричина: мат или 18+ · Слово: ${q(word)}\n🇬🇧 ${d}-day ban in the general chat: ${name} (<code>${uid}</code>).\nReason: profanity or 18+ language · Word: ${q(word)}`;
 }
+/** Inline button under admin-chat alerts: lifts the ban (or mute) in the general chat. */
+export const unbanKeyboard = (uid: number, kind: 'ban' | 'mute' = 'ban') => ({ inline_keyboard: [[{ text: kind === 'ban' ? '🕊 Разбанить / Unban' : '🔊 Снять мут / Unmute', callback_data: `mu:${kind === 'ban' ? 'b' : 'm'}:${uid}` }]] });
 
 /** Returns true when the message was removed and the user banned. */
 export async function badwordCheck(m: any, general: number, now = Date.now()): Promise<boolean> {
@@ -216,11 +222,12 @@ export async function badwordCheck(m: any, general: number, now = Date.now()): P
   if (!word) return false;
   if (await isChatAdmin(general, Number(from.id), now)) return false;
   const uid = Number(from.id);
-  const until = Math.floor(now / 1000) + BADWORD_BAN_S;
+  const days = banDays();
+  const until = Math.floor(now / 1000) + days * 86_400;
   await api('deleteMessage', { chat_id: general, message_id: m.message_id }).catch(() => {});
   await api('banChatMember', { chat_id: general, user_id: uid, until_date: until }).catch(() => {});
   const name = h(nameOf(from) || 'друг');
-  const sent = await api('sendMessage', { chat_id: general, text: noticeHtml(name, word), parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  const sent = await api('sendMessage', { chat_id: general, text: noticeHtml(name, word, days), parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
   const mid = sent?.ok ? Number(sent.result?.message_id) : 0;
   const wait = noticeSeconds() * 1000;
   if (mid) {
@@ -229,7 +236,8 @@ export async function badwordCheck(m: any, general: number, now = Date.now()): P
     else { const t = setTimeout(() => { timers.delete(t); del(); }, wait); t.unref?.(); timers.add(t); }
   }
   const adm = adminChatId();
-  if (adm) await api('sendMessage', { chat_id: adm, text: adminHtml(name, uid, word), parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(() => {});
-  console.log('[badword] 14d ban'); // the word goes to the chat notice and the admins chat, not to the server log
+  if (adm) await api('sendMessage', { chat_id: adm, text: adminHtml(name, uid, word, days), parse_mode: 'HTML', reply_markup: unbanKeyboard(uid), link_preview_options: { is_disabled: true } }).catch(() => {});
+  logMod({ platform: 'tg', chatId: general, userId: uid, name: nameOf(from), action: 'ban', reason: 'мат или 18+ / profanity or 18+', word, until: until * 1000, ts: now });
+  console.log(`[badword] ${days}d ban`); // the word goes to the chat notice and the admins chat, not to the server log
   return true;
 }
