@@ -71,6 +71,7 @@ export const XP_RULES: Record<string, ReasonRule> = {
   like_given:      { xp: 1,  perDay: 20, cooldownMs: 5_000, title: 'Лайк' },
   like_received:   { xp: 2,  perDay: 30, title: 'Лайк твоей идее' },
   discord_message: { xp: 2,  perDay: 30, cooldownMs: 60_000, title: 'Активность в Discord' },
+  tg_chat_message: { xp: 2,  perDay: 30, cooldownMs: 60_000, title: 'Активность в общем чате Telegram' }, // CHAT_XP=1
   art_reaction:    { xp: 2,  perDay: 10, title: 'Реакция на арт' },
 };
 /** Hard cap of XP per user per rolling 24h, across all reasons (idea_accepted is exempt). */
