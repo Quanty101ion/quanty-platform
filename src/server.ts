@@ -37,7 +37,7 @@ import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio, portfolioLinks } from './portfolio.ts';
-import { verifyTelegramLogin, readSession, signSession, sessionCookie, getAbout, setAbout, siteHost, botUsername, crossLinks, siteUrl } from './site.ts';
+import { verifyTelegramLogin, readSession, signSession, sessionCookie, getAbout, setAbout, isSiteHost, botUsername, crossLinks, siteUrl } from './site.ts';
 import { handleAdminMod } from './admin-mod.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
@@ -220,7 +220,7 @@ export const server = createServer(async (req, res) => {
       if (!decision.ok) return json(res, 429, { error: 'Слишком часто. Подожди немного.' }, { 'retry-after': String(decision.retryAfterSec) });
     }
     // SITE_URL on its own domain (e.g. quantyfamily.com): "/" and "/about" are the public site there.
-    if (m === 'GET' && (p === '/' || p === '/about') && siteHost() && String(req.headers.host || '').toLowerCase() === siteHost()) return sendFile(res, 'portfolio.html');
+    if (m === 'GET' && (p === '/' || p === '/about') && isSiteHost(req.headers.host)) return sendFile(res, 'portfolio.html');
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
     if (m === 'GET' && (p === '/portfolio' || p === '/portfolio/' || p === '/portfolio/about')) return sendFile(res, 'portfolio.html');
