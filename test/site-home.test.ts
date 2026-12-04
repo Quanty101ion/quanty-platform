@@ -1,0 +1,83 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { request } from 'node:http';
+
+process.env.DATA_DIR = '/tmp/quanty-test-site-home-' + process.pid;
+process.env.ADMIN_TOKEN = '';
+process.env.TELEGRAM_BOT_TOKEN = '';
+process.env.DISCORD_BOT_TOKEN = '';
+process.env.OWNER_TELEGRAM_ID = '6346641244';
+process.env.MONITOR_ALERTS = '0';
+process.env.RATE_LIMIT_HTTP_BURST_MAX = '500';
+process.env.RATE_LIMIT_IP_PER_MIN = '5000';
+delete process.env.SITE_URL; delete process.env.PORTFOLIO_MODE;
+
+const { server } = await import('../src/server.ts');
+const { db } = await import('../src/db.ts');
+const pf = await import('../src/portfolio.ts');
+await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+after(() => new Promise<void>(resolve => { server.closeAllConnections?.(); server.close(() => resolve()); }));
+
+function art(id: number, tags: string[], hidden = 0) {
+  db.prepare(`INSERT INTO gallery_arts (id, published_id, file_id, thumb_file_id, url, sha, created_at, tags, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, 9000 + id, 'f' + id, 't' + id, `https://t.me/quanty/${id}`, 'sha' + id, Date.UTC(2026, 10, id), JSON.stringify(tags), hidden);
+  db.prepare('INSERT INTO portfolio_arts (art_id, added_at, position) VALUES (?, ?, 0)').run(id, Date.now());
+}
+art(1, ['winter', 'fox']); art(2, ['summer', 'fox', 'neon']); art(3, ['winter', 'cozy']); art(4, ['spring']); art(5, ['nsfw', 'winter']); art(6, ['halloween'], 1);
+const get = (path: string, host?: string) => new Promise<{ status: number; type: string; body: string }>((resolve, reject) => {
+  const r = request(base + path, { headers: host ? { host } : {} }, res => { let b = ''; res.on('data', c => b += c); res.on('end', () => resolve({ status: res.statusCode || 0, type: String(res.headers['content-type']), body: b })); });
+  r.on('error', reject); r.end();
+});
+
+test('filters: seasons in calendar order and themes by use, RU/EN labels, adult and hidden arts not counted', () => {
+  const f = pf.portfolioFilters();
+  assert.deepStrictEqual(f.season.map(c => [c.tag, c.count]), [['winter', 2], ['spring', 1], ['summer', 1]]);
+  assert.deepStrictEqual(f.season[0].label, { ru: 'зима', en: 'winter' });
+  assert.strictEqual(f.theme[0].tag, 'fox'); assert.strictEqual(f.theme[0].count, 2); assert.deepStrictEqual(f.theme[0].label, { ru: 'лиса', en: 'fox' });
+  assert.ok(!f.season.some(c => c.tag === 'halloween'), 'hidden art does not add a chip');
+  assert.ok(!f.theme.some(c => c.tag === 'nsfw'));
+});
+
+test('GET /api/portfolio: season and tag are AND-ed, arts carry labels', async () => {
+  const w = await (await fetch(base + '/api/portfolio?season=winter')).json();
+  assert.deepStrictEqual(w.arts.map((a: any) => a.id), [3, 1]); assert.strictEqual(w.season, 'winter');
+  const wf = await (await fetch(base + '/api/portfolio?season=Winter&tag=%23fox')).json();
+  assert.deepStrictEqual(wf.arts.map((a: any) => a.id), [1]);
+  assert.deepStrictEqual(wf.arts[0].labels, [{ ru: 'зима', en: 'winter' }, { ru: 'лиса', en: 'fox' }]);
+  const none = await (await fetch(base + '/api/portfolio?season=summer&tag=cozy')).json();
+  assert.strictEqual(none.total, 0);
+  const all = await (await fetch(base + '/api/portfolio')).json();
+  assert.strictEqual(all.total, 4); assert.ok(all.filters.season.length && all.filters.theme.length);
+});
+
+test('site paths: /gallery and /about on the site host, /portfolio/gallery on the Hub; unknown paths are not the site', async () => {
+  for (const p of ['/portfolio/gallery', '/portfolio/about', '/portfolio/']) assert.match((await get(p)).type, /text\/html/, p);
+  process.env.SITE_URL = 'https://www.quantyfamily.com';
+  try {
+    for (const p of ['/', '/gallery', '/about']) { const r = await get(p, 'www.quantyfamily.com'); assert.strictEqual(r.status, 200, p); assert.match(r.body, /id="view-gallery"/, p); }
+    assert.notStrictEqual((await get('/gallery', 'www.quantyfamily.com')).status, 404);
+    assert.ok(!/id="view-gallery"/.test((await get('/', 'quanty-hub-production.up.railway.app')).body));
+  } finally { delete process.env.SITE_URL; }
+});
+
+test('hero art: WebP + JPEG fallback are served with image types and a cache header', async () => {
+  const w = await fetch(base + '/static/kvanti-hero.webp');
+  assert.strictEqual(w.status, 200); assert.strictEqual(w.headers.get('content-type'), 'image/webp'); assert.match(String(w.headers.get('cache-control')), /max-age/);
+  const bytes = new Uint8Array(await w.arrayBuffer());
+  assert.strictEqual(Buffer.from(bytes.slice(8, 12)).toString(), 'WEBP');
+  assert.strictEqual((await fetch(base + '/static/kvanti-hero.jpg')).headers.get('content-type'), 'image/jpeg');
+});
+
+test('page: home hero, Mini App theme switch, season decor, filters, lazy loading and a fullscreen lightbox', () => {
+  const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
+  for (const s of ['id="view-home"', 'kvanti-hero.webp', 'id="themeSeg"', 'data-theme="auto"', 'data-theme="dark"', 'data-theme="light"', '/static/season.js', 'id="chipsSeason"', 'id="chipsTheme"', 'id="sentinel"', 'id="viewFs"', 'aria-modal="true"', '/static/portfolio.css'])
+    assert.ok(html.includes(s), s);
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  for (const s of ['IntersectionObserver', 'requestFullscreen', 'touchstart', 'ArrowRight', 'QTheme.write', "'&season='", 'loading="lazy"', 'prefers-reduced-motion', 'history.pushState'])
+    assert.ok(js.includes(s), s);
+  assert.doesNotThrow(() => new Function(js));
+  const css = readFileSync(new URL('../public/portfolio.css', import.meta.url), 'utf8');
+  assert.match(css, /prefers-reduced-motion:reduce/);
+});

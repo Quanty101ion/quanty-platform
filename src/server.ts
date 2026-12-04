@@ -49,6 +49,8 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
 const LAPTOP_KEY = process.env.LAPTOP_KEY || '';
 const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
 
+/** Site routes (on SITE_URL's host at the root, elsewhere under /portfolio). The page picks the view from the path. */
+const SITE_PAGES = new Set(['/', '/gallery', '/about']);
 const isAdmin = (req: IncomingMessage) => secretEquals((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), ADMIN_TOKEN);
 function telegramUser(req: IncomingMessage) {
   return verifyInitData(String(req.headers['x-telegram-init-data'] || ''));
@@ -219,11 +221,11 @@ export const server = createServer(async (req, res) => {
       const decision = checkHttp(clientIp(req.headers, req.socket.remoteAddress), user ? `tg:${user.id}` : null);
       if (!decision.ok) return json(res, 429, { error: 'Слишком часто. Подожди немного.' }, { 'retry-after': String(decision.retryAfterSec) });
     }
-    // SITE_URL on its own domain (e.g. quantyfamily.com): "/" and "/about" are the public site there.
-    if (m === 'GET' && (p === '/' || p === '/about') && isSiteHost(req.headers.host)) return sendFile(res, 'portfolio.html');
+    // SITE_URL on its own domain (e.g. quantyfamily.com): "/", "/gallery" and "/about" are the public site there.
+    if (m === 'GET' && SITE_PAGES.has(p) && isSiteHost(req.headers.host)) return sendFile(res, 'portfolio.html');
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
-    if (m === 'GET' && (p === '/portfolio' || p === '/portfolio/' || p === '/portfolio/about')) return sendFile(res, 'portfolio.html');
+    if (m === 'GET' && (p === '/portfolio' || p === '/portfolio/' || (p.startsWith('/portfolio/') && SITE_PAGES.has(p.slice(10))))) return sendFile(res, 'portfolio.html');
     if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'favicon.ico');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
@@ -306,7 +308,7 @@ export const server = createServer(async (req, res) => {
     }
 
     // Public portfolio: only arts the owner approved for it, never hidden or adult-tagged (src/portfolio.ts).
-    if (m === 'GET' && p === '/api/portfolio') return json(res, 200, portfolioPage(Number(url.searchParams.get('page') || 1), process.env, String(url.searchParams.get('tag') || '')), { 'cache-control': 'public, max-age=60' });
+    if (m === 'GET' && p === '/api/portfolio') return json(res, 200, portfolioPage(Number(url.searchParams.get('page') || 1), process.env, String(url.searchParams.get('tag') || ''), String(url.searchParams.get('season') || '')), { 'cache-control': 'public, max-age=60' });
     // Website: links, About, Telegram Login session; admin (owner id only) edits the portfolio and About.
     if (p === '/api/site' || p.startsWith('/api/site/')) {
       const me = readSession(req.headers.cookie);

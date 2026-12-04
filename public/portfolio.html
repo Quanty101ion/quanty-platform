@@ -10,86 +10,87 @@
 <link rel="icon" type="image/png" href="/static/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
 <link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="preload" as="image" href="/static/kvanti-hero.webp" type="image/webp" fetchpriority="high">
 <script src="/static/icons.js"></script>
 <script src="/static/theme.js"></script>
-<script>try{QTheme.apply(document,QTheme.read(),{forced:new URLSearchParams(location.search).get('scheme')});}catch(e){}</script>
+<script>try{QTheme.apply(document,QTheme.read(),{forced:new URLSearchParams(location.search).get('scheme'),colorScheme:matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'});}catch(e){}</script>
 <link rel="stylesheet" href="/static/style.css">
-<style>
-.pf-hero{display:grid;gap:14px}
-.pf-hero p{margin:0;color:var(--muted);font-size:15px;max-width:60ch}
-.pf-links{display:flex;flex-wrap:wrap;gap:8px}
-.pf-link{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:14px;background:var(--card2);border:1px solid var(--line);color:var(--text);text-decoration:none;font-weight:600;font-size:14px;transition:transform .15s,border-color .15s,box-shadow .15s}
-.pf-link:hover,.pf-link:focus-visible{transform:translateY(-2px);border-color:var(--line2);box-shadow:var(--glow);outline:none}
-.pf-link svg{width:18px;height:18px;flex:none}
-.pf-link .vk{font:800 12px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.02em}
-.pf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
-@media (max-width:520px){.pf-grid{grid-template-columns:repeat(2,1fr);gap:8px}}
-.pf-item{position:relative;aspect-ratio:4/5;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--card2);cursor:zoom-in;padding:0;box-shadow:var(--shadow);animation:rise .5s ease both}
-.pf-item img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .35s}
-.pf-item:hover img,.pf-item:focus-visible img{transform:scale(1.04)}
-.pf-item:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.pf-empty{color:var(--muted);text-align:center;padding:30px 10px}
-.pf-more{display:flex;justify-content:center;margin-top:14px}
-.pf-view{position:fixed;inset:0;z-index:50;background:rgba(6,2,14,.92);display:grid;place-items:center;padding:16px}
-.pf-view[hidden]{display:none}
-.pf-view img{max-width:100%;max-height:calc(100vh - 110px);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
-.pf-view .pf-bar{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:8px}
-.pf-view .close{position:absolute;top:calc(12px + env(safe-area-inset-top));right:12px}
-.pf-foot{text-align:center;color:var(--muted);font-size:12px;margin:22px 0 10px}
-
-.pf-nav{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.pf-tab{padding:7px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);font-weight:600;cursor:pointer;text-decoration:none;font-size:14px}
-.pf-tab.on{border-color:var(--accent);box-shadow:var(--glow)}
-.pf-tools{display:flex;gap:6px;align-items:center}
-.pf-cta{display:flex;flex-wrap:wrap;gap:8px}
-.pf-cta .pf-link.main{background:linear-gradient(135deg,var(--accent),#7c3aed);border-color:transparent;color:#fff}
-.pf-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
-.pf-chip{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card2);color:var(--text);cursor:pointer;font-size:13px}
-.pf-chip.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,var(--card2))}
-.pf-chip small{color:var(--muted);margin-left:4px}
-.pf-about{white-space:pre-wrap;line-height:1.55;font-size:15px}
-.pf-login{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
-.pf-badge{padding:2px 8px;border-radius:8px;background:var(--accent);color:#fff;font-size:11px;font-weight:700}
-.pf-admin textarea{width:100%;min-height:120px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);padding:10px;font:inherit}
-.pf-admin-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
-.pf-admin-item{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card2);font-size:12px}
-.pf-admin-item img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
-.pf-admin-item div{padding:6px;display:flex;justify-content:space-between;align-items:center;gap:4px}
-.pf-admin-item.on{border-color:var(--accent)}
-[hidden]{display:none!important}
-</style>
+<link rel="stylesheet" href="/static/portfolio.css">
 </head><body>
+<a class="pf-skip" href="#main" data-t="skip">К содержимому</a>
 <div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="stars"></div></div>
 <div class="app wide nonav" id="app">
-  <header class="top stack">
+  <header class="top stack pf-top">
     <div class="top-row">
-      <div class="avatar"><img src="/static/quanty-bot.png" width="512" height="512" alt="Кванти" decoding="async"></div>
-      <div class="grow"><h1 data-t="title">Кванти</h1><small data-t="subtitle">портфолио артов</small></div>
+      <a class="avatar pf-home-link" href="./" data-route="home" aria-label="Кванти"><img src="/static/quanty-sm.jpg" width="128" height="128" alt="" decoding="async"></a>
+      <div class="grow"><b class="pf-brand" data-t="title">Кванти</b><small data-t="subtitle">портфолио артов</small></div>
       <div class="pf-tools">
-        <button type="button" class="ghost small" id="themeBtn" aria-label="Тема / Theme">◐</button>
+        <div class="themes pf-themes" id="themeSeg" role="radiogroup" aria-label="Тема">
+          <button type="button" data-theme="auto" role="radio" aria-checked="true"><i data-px="spark"></i><span data-t="themeAuto">Авто</span></button>
+          <button type="button" data-theme="dark" role="radio" aria-checked="false"><i data-px="moon"></i><span data-t="themeDark">Тёмная</span></button>
+          <button type="button" data-theme="light" role="radio" aria-checked="false"><i data-px="sun"></i><span data-t="themeLight">Светлая</span></button>
+        </div>
         <button type="button" class="lang" id="langBtn" aria-label="Язык / Language"><span class="on">RU</span><span>EN</span></button>
       </div>
     </div>
-    <nav class="pf-nav" aria-label="Разделы"><a class="pf-tab on" href="#gallery" data-route="gallery" data-t="gallery">Галерея</a><a class="pf-tab" href="#about" data-route="about" data-t="aboutTab">Обо мне</a><a class="pf-tab" href="#admin" data-route="admin" id="adminTab" hidden data-t="adminTab">Админка</a></nav>
+    <nav class="pf-nav" id="nav" aria-label="Разделы">
+      <a class="pf-tab on" href="./" data-route="home" data-t="homeTab">Главная</a>
+      <a class="pf-tab" href="gallery" data-route="gallery" data-t="gallery">Галерея</a>
+      <a class="pf-tab" href="about" data-route="about" data-t="aboutTab">Обо мне</a>
+      <a class="pf-tab" href="#admin" data-route="admin" id="adminTab" hidden data-t="adminTab">Админка</a>
+    </nav>
   </header>
-  <section class="card hero pf-hero">
-    <p id="lead" data-t="lead">Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.</p>
-    <div class="pf-cta" id="cta"></div>
-    <nav class="pf-links" id="links" aria-label="Соцсети"></nav>
-    <div class="pf-login" id="login"></div>
+
+  <main id="main">
+  <!-- Home -->
+  <section id="view-home" class="pf-view-sec">
+    <div class="card hero pf-hero">
+      <div class="pf-hero-text">
+        <div class="pf-hello"><span class="pill" id="hello"><i data-px="heart"></i> <span data-t="hello">Привет! Это Кванти</span></span></div>
+        <h1 class="pf-title"><span data-t="title">Кванти</span></h1>
+        <p class="pf-lead" data-t="lead">Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.</p>
+        <div class="pf-cta" id="cta"></div>
+        <div class="pf-stats" id="stats"></div>
+        <nav class="pf-links" id="links" aria-label="Соцсети"></nav>
+        <div class="pf-login" id="login"></div>
+      </div>
+      <figure class="pf-art" aria-hidden="true">
+        <span class="pf-ring"></span>
+        <picture>
+          <source srcset="/static/kvanti-hero.webp" type="image/webp">
+          <img src="/static/kvanti-hero.jpg" width="600" height="720" alt="" decoding="async" fetchpriority="high">
+        </picture>
+        <span class="pf-spark s1"></span><span class="pf-spark s2"></span><span class="pf-spark s3"></span><span class="pf-spark s4"></span>
+      </figure>
+    </div>
+    <div class="card" id="latestCard">
+      <h2><i data-px="spark"></i> <span data-t="latest">Новые арты</span></h2>
+      <div class="pf-strip" id="latest"></div>
+      <p class="pf-empty" id="latestEmpty" hidden data-t="empty">Скоро здесь появятся арты.</p>
+      <p class="pf-more"><a class="pf-link" href="gallery" data-route="gallery"><i data-px="gallery"></i><span data-t="allArts">Вся галерея</span></a></p>
+    </div>
   </section>
-  <section class="card" id="view-gallery">
+
+  <!-- Gallery -->
+  <section class="card pf-view-sec" id="view-gallery" hidden>
     <h2><i data-px="gallery"></i> <span data-t="gallery">Галерея</span> <span class="pill" id="count"></span></h2>
-    <div class="pf-chips" id="chips" aria-label="Темы"></div>
+    <div class="pf-filters" id="filters">
+      <div class="pf-frow" id="rowSeason" hidden><small data-t="season">Сезон</small><div class="pf-chips" id="chipsSeason"></div></div>
+      <div class="pf-frow" id="rowTheme" hidden><small data-t="themes">Тема</small><div class="pf-chips" id="chipsTheme"></div></div>
+    </div>
     <div class="pf-grid" id="grid" aria-live="polite"></div>
     <p class="pf-empty" id="empty" hidden data-t="empty">Скоро здесь появятся арты.</p>
-    <div class="pf-more"><button type="button" class="ghost" id="more" hidden data-t="more">Показать ещё</button></div>
+    <div class="pf-more"><span class="pf-sentinel" id="sentinel"></span><button type="button" class="ghost" id="more" hidden data-t="more">Показать ещё</button></div>
   </section>
-  <section class="card" id="view-about" hidden>
+
+  <!-- About -->
+  <section class="card pf-view-sec" id="view-about" hidden>
     <h2><span data-t="aboutTab">Обо мне</span></h2>
     <div class="pf-about" id="aboutText"></div>
   </section>
-  <section class="card pf-admin" id="view-admin" hidden>
+
+  <!-- Admin (owner only; the server checks the session again) -->
+  <section class="card pf-admin pf-view-sec" id="view-admin" hidden>
     <h2><span data-t="adminTab">Админка</span></h2>
     <p class="muted"><small data-t="adminLead">Видно только тебе (вход через Telegram, ID владельца).</small></p>
     <h3 data-t="aboutEdit">Текст «Обо мне»</h3>
@@ -100,12 +101,27 @@
     <p class="muted"><small data-t="artsLead">Нажми, чтобы добавить или убрать. Скрытые и 18+ на сайт не попадут.</small></p>
     <div class="pf-admin-grid" id="adminArts"></div>
   </section>
-  <p class="pf-foot" id="foot">© Quanty</p>
+  </main>
+  <footer class="pf-foot"><nav class="pf-links pf-foot-links" id="footLinks" aria-label="Соцсети"></nav><p id="foot">© Quanty</p></footer>
 </div>
-<div class="pf-view" id="view" hidden role="dialog" aria-modal="true">
-  <img id="viewImg" alt="">
-  <button type="button" class="ico-btn close" id="viewClose" aria-label="Закрыть"><i data-px="cross"></i></button>
-  <div class="pf-bar"><button type="button" class="ghost small" id="prev">‹</button><a class="pf-link" id="viewPost" target="_blank" rel="noopener" hidden data-t="post">Пост в Telegram</a><button type="button" class="ghost small" id="next">›</button></div>
+
+<!-- Lightbox -->
+<div class="pf-view" id="view" hidden role="dialog" aria-modal="true" aria-labelledby="viewTitle">
+  <div class="pf-vtop">
+    <span class="pill" id="viewCount"></span>
+    <b id="viewTitle" class="pf-vtitle"></b>
+    <button type="button" class="ico-btn" id="viewFs" aria-label="На весь экран" title="F">⛶</button>
+    <button type="button" class="ico-btn" id="viewClose" aria-label="Закрыть"><i data-px="cross"></i></button>
+  </div>
+  <div class="pf-stage" id="stage">
+    <img id="viewThumb" class="pf-vthumb" alt="">
+    <img id="viewImg" alt="">
+    <span class="pf-spin" id="viewSpin" hidden></span>
+  </div>
+  <button type="button" class="pf-nav-btn prev" id="prev" aria-label="Назад">‹</button>
+  <button type="button" class="pf-nav-btn next" id="next" aria-label="Вперёд">›</button>
+  <div class="pf-bar"><div class="pf-vtags" id="viewTags"></div><a class="pf-link" id="viewPost" target="_blank" rel="noopener" hidden><i data-px="telegram"></i><span data-t="post">Пост в Telegram</span></a></div>
 </div>
+<script src="/static/season.js" defer></script>
 <script src="/static/portfolio.js"></script>
 </body></html>
