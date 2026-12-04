@@ -18,7 +18,7 @@ import { reportError } from './monitor.ts';
 import { moderationGate, isBlockedTelegram } from './moderation.ts';
 import { callApi } from './channel.ts';
 import { siteUrl } from './site.ts';
-import { pick, startIntro, smallTalk, unknownCommandIntro, IDEA_THANKS, IDEA_THANKS_OWNER, VOTE_THANKS, VOTE_THANKS_OWNER } from './persona.ts';
+import { pick, startIntro, startIntroEn, startSubscribeNote, smallTalk, unknownCommandIntro, IDEA_THANKS, IDEA_THANKS_OWNER, VOTE_THANKS, VOTE_THANKS_OWNER } from './persona.ts';
 
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
 const BOT_ID = process.env.TELEGRAM_BOT_ID || TOKEN.split(':')[0] || '';
@@ -237,14 +237,24 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     }
     if (cmd === '/subscribe' || cmd === '/unsubscribe') {
       if (!isPrivate) return [html('Напиши мне в личку — там и подпишу 💜')];
-      if (cmd === '/subscribe') { const fresh = subscribe(fromId); return [html(fresh ? '🔔 <b>Готово!</b> Напишу, когда выйдет новый арт или откроется новое голосование.\nОтключить: /unsubscribe' : '🔔 Ты уже подписан. Отключить: /unsubscribe')]; }
-      const was = unsubscribe(fromId); return [html(was ? '🔕 Уведомления отключены. Вернуть: /subscribe' : '🔕 Ты и не был подписан. Включить: /subscribe')];
+      if (cmd === '/subscribe') {
+        const from = u.message.from;
+        const fresh = subscribe(fromId, { username: from?.username, name: [from?.first_name, from?.last_name].filter(Boolean).join(' '), source: 'subscribe' });
+        return [html(fresh ? '🔔 <b>Готово!</b> Напишу, когда выйдет новый арт или откроется новое голосование.\nОтключить: /unsubscribe\n🔔 <b>Done!</b> I\'ll message you about new arts and votes. Turn off: /unsubscribe' : '🔔 Ты уже подписан. Отключить: /unsubscribe\n🔔 You\'re already subscribed. Turn off: /unsubscribe')];
+      }
+      const was = unsubscribe(fromId); return [html(was ? '🔕 Уведомления отключены. Вернуть: /subscribe\n🔕 Notifications off. Turn back on: /subscribe' : '🔕 Ты и не был подписан. Включить: /subscribe\n🔕 You were not subscribed. Turn on: /subscribe')];
     }
     if (cmd === '/stats') return owner ? [typing(), html(statsHtml())] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
-    if (cmd === '/start' && payload === 'vote') return voteReply();
     if (cmd === '/start') {
+      if (isPrivate) {
+        const from = u.message.from;
+        const source = payload === 'channel' ? 'channel' : payload === 'vote' ? 'vote' : 'start';
+        subscribe(fromId, { username: from?.username, name: [from?.first_name, from?.last_name].filter(Boolean).join(' '), source });
+      }
+      if (payload === 'vote') return voteReply();
       const caption =
         `${startIntro(u.message.from?.first_name, owner)}\n\n` +
+        (isPrivate ? `${startSubscribeNote(payload)}\n${startIntroEn(u.message.from?.first_name, owner)}\n\n` : '') +
         (owner
           ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n🎨 /orders — заказы арта\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n🔨 /ban, /mute, /kick, /bans, /whois — порядок в чатах\n📱 Всё это есть и в Mini App</blockquote>`
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🎨 Заказать арт — в Mini App\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +

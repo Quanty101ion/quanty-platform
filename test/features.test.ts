@@ -206,3 +206,70 @@ test('Discord: /vote buttons with percentages and dc:<id> keys; owner-only /stat
   assert.match(dl.inviteUrl('123'), /client_id=123&scope=bot%20applications\.commands&permissions=268553216/);
   assert.deepStrictEqual(dl.COMMANDS.map(c => c.name), ['vote', 'idea', 'stats', 'status', 'tasks', 'rank', 'top', 'link', 'xp', 'setlevelchannel', 'setchannel', 'polls', 'poll', 'ideas', 'contest', 'entry', 'site']);
 });
+
+test('/start in a private chat stores a DM subscriber (id, username, name, started_at, source)', () => {
+  const t0 = 1_700_000_000_000;
+  const start = (text: string, from: any, chat: any = { id: from.id, type: 'private' }) =>
+    replies({ message: { message_id: 1, text, chat, from } });
+  db.exec('DELETE FROM subscribers');
+  const from = { id: 501, first_name: 'Тигр', last_name: 'Gold', username: 'TigersGold' };
+  const r = start('/start channel', from);
+  const photo = r.find(c => c.method === 'sendPhoto')!;
+  assert.match(String(photo.caption), /Готово/);
+  assert.match(String(photo.caption), /You're subscribed/);
+  assert.match(String(photo.caption), /invite you back/);
+  assert.ok(String(photo.caption).length <= 1024);
+  const row = f.getSubscriber(501)!;
+  assert.strictEqual(row.user_id, 501);
+  assert.strictEqual(row.username, 'TigersGold');
+  assert.strictEqual(row.name, 'Тигр Gold');
+  assert.strictEqual(row.source, 'channel');
+  assert.ok(row.started_at > 0);
+  // second /start refreshes profile but keeps started_at
+  db.prepare('UPDATE subscribers SET created_at = ? WHERE user_id = 501').run(t0);
+  start('/start channel', { id: 501, first_name: 'Tiger', username: 'TigersGold' });
+  const again = f.getSubscriber(501)!;
+  assert.strictEqual(again.started_at, t0);
+  assert.strictEqual(again.name, 'Tiger');
+  assert.strictEqual(again.source, 'channel');
+  assert.strictEqual(f.isSubscribed(501), true);
+});
+
+test('/start without payload and /start vote also subscribe in private chats; groups do not', () => {
+  db.exec('DELETE FROM subscribers WHERE user_id IN (502, 503, 504)');
+  replies({ message: { message_id: 1, text: '/start', chat: { id: 502, type: 'private' }, from: { id: 502, first_name: 'Аня', username: 'anya' } } });
+  const plain = f.getSubscriber(502)!;
+  assert.strictEqual(plain.source, 'start');
+  assert.strictEqual(plain.username, 'anya');
+  assert.strictEqual(plain.name, 'Аня');
+  const cap = replies({ message: { message_id: 1, text: '/start', chat: { id: 502, type: 'private' }, from: { id: 502, first_name: 'Аня' } } }).find(c => c.method === 'sendPhoto')!;
+  assert.match(String(cap.caption), /Подписка на личку включена/);
+  assert.match(String(cap.caption), /You're subscribed to DMs/);
+  assert.ok(String(cap.caption).length <= 1024);
+  replies({ message: { message_id: 1, text: '/start vote', chat: { id: 503, type: 'private' }, from: { id: 503, first_name: 'Боря' } } });
+  assert.strictEqual(f.getSubscriber(503)!.source, 'vote');
+  replies({ message: { message_id: 1, text: '/start channel', chat: { id: -9, type: 'supergroup' }, from: { id: 504, first_name: 'Группа', username: 'grp' } } });
+  assert.strictEqual(f.getSubscriber(504), null);
+  assert.strictEqual(f.isSubscribed(504), false);
+});
+
+test('subscribe(id) without a profile still works; 403 broadcast marks the user unsubscribed', async () => {
+  db.exec('DELETE FROM subscribers');
+  assert.strictEqual(f.subscribe(601), true);
+  const row = f.getSubscriber(601)!;
+  assert.strictEqual(row.username, '');
+  assert.strictEqual(row.name, '');
+  assert.strictEqual(row.source, 'subscribe');
+  f.subscribe(602, { username: '@Bahtovar13', name: 'Бахтовар', source: 'channel', now: 42 });
+  assert.deepStrictEqual(f.getSubscriber(602), { user_id: 602, username: 'Bahtovar13', name: 'Бахтовар', started_at: 42, source: 'channel' });
+  f._setSleep(async () => {});
+  f._setApi(async (_m, body: any) => body.chat_id === 602
+    ? { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }
+    : { ok: true, result: {} });
+  const r = await f.broadcast(uid => ({ method: 'sendMessage', body: { chat_id: uid, text: 'hi' } }));
+  assert.ok(r.removed >= 1);
+  assert.strictEqual(f.isSubscribed(602), false);
+  assert.strictEqual(f.getSubscriber(602), null);
+  assert.strictEqual(f.isSubscribed(601), true);
+});
+

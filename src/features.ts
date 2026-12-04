@@ -15,7 +15,10 @@ const WD = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 db.exec(`
 CREATE TABLE IF NOT EXISTS subscribers (
   user_id INTEGER PRIMARY KEY,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  username TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS ideas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,9 +70,45 @@ export function statsHtml(s = weekStats()): string {
 }
 
 // ---------- subscribers ----------
+function columnExists(table: string, column: string) {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(c => c.name === column);
+}
+function ensureColumn(table: string, column: string, ddl: string) {
+  if (!columnExists(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+}
+// Existing DBs already have the table from an older CREATE TABLE; add profile columns in place.
+ensureColumn('subscribers', 'username', "username TEXT NOT NULL DEFAULT ''");
+ensureColumn('subscribers', 'name', "name TEXT NOT NULL DEFAULT ''");
+ensureColumn('subscribers', 'source', "source TEXT NOT NULL DEFAULT ''");
+
+export type Subscriber = { user_id: number; username: string; name: string; started_at: number; source: string };
+export type SubscribeProfile = { username?: string; name?: string; source?: string; now?: number };
+
+const clip = (s: string, n: number) => s.slice(0, n);
+const cleanUsername = (raw?: string) => clip(String(raw || '').trim().replace(/^@/, ''), 64);
+const cleanName = (raw?: string) => clip(String(raw || '').replace(/\s+/g, ' ').trim(), 80);
+const cleanSource = (raw?: string) => clip(String(raw || '').trim(), 32);
+
 export const isSubscribed = (userId: number) => !!db.prepare('SELECT 1 FROM subscribers WHERE user_id = ?').get(userId);
-export function subscribe(userId: number): boolean {
-  return db.prepare('INSERT OR IGNORE INTO subscribers (user_id, created_at) VALUES (?, ?)').run(userId, Date.now()).changes > 0;
+export function getSubscriber(userId: number): Subscriber | null {
+  const r = db.prepare('SELECT user_id, username, name, created_at, source FROM subscribers WHERE user_id = ?').get(userId) as any;
+  if (!r) return null;
+  return { user_id: Number(r.user_id), username: String(r.username || ''), name: String(r.name || ''), started_at: Number(r.created_at), source: String(r.source || '') };
+}
+/** Store or refresh a DM subscriber. First seen time (started_at) is kept. Returns true when this is a new row. */
+export function subscribe(userId: number, profile?: SubscribeProfile): boolean {
+  const now = profile?.now ?? Date.now();
+  const username = cleanUsername(profile?.username);
+  const name = cleanName(profile?.name);
+  const source = cleanSource(profile?.source) || 'subscribe';
+  const row = getSubscriber(userId);
+  if (!row) {
+    db.prepare('INSERT INTO subscribers (user_id, created_at, username, name, source) VALUES (?, ?, ?, ?, ?)').run(userId, now, username, name, source);
+    return true;
+  }
+  db.prepare('UPDATE subscribers SET username = CASE WHEN ? != \'\' THEN ? ELSE username END, name = CASE WHEN ? != \'\' THEN ? ELSE name END, source = CASE WHEN ? != \'\' THEN ? ELSE source END WHERE user_id = ?')
+    .run(username, username, name, name, source, source, userId);
+  return false;
 }
 export function unsubscribe(userId: number): boolean {
   return db.prepare('DELETE FROM subscribers WHERE user_id = ?').run(userId).changes > 0;
