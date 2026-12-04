@@ -92,7 +92,7 @@ export function approvedArt(artId: number): { id: number; fileId: string } | nul
 }
 
 // ---------- image work (sharp is loaded lazily) ----------
-type Sharp = typeof import('sharp');
+type Sharp = typeof import('sharp').default;
 let sharpMod: Sharp | null | undefined;
 async function loadSharp(): Promise<Sharp | null> {
   if (sharpMod !== undefined) return sharpMod;
