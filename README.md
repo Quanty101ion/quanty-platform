@@ -189,6 +189,12 @@
 - Соцсети — фирменные кнопки (на главной, в «Обо мне», в подвале): Telegram-канал, Discord, VK «Quanty family», Instagram @quanty_101_ion, X. Ссылки только из `portfolioLinks()` (env `PORTFOLIO_*_URL` или прежние значения по умолчанию).
 - Boosty появляется, только если задан `PORTFOLIO_BOOSTY_URL` (только `https://…`); ссылки по умолчанию нет.
 
+### Сайт: личный кабинет / Personal cabinet
+
+- Раздел «Кабинет» (`/cabinet`): вход через Telegram (тот же виджет и cookie `qsite`). Для любого вошедшего: уровень, XP, прогресс до следующего уровня, XP за неделю, серия дней и достижения из бота (профиль `tg:<id>`, `src/community.ts`), избранные арты.
+- `GET /api/site/me` (нужна сессия) → `{ me, profile, favoriteIds, favorites, favoriteCount }`; `POST /api/site/favorite` `{ id, on }` (сессия + `x-site-csrf: 1`). Избранное общее с Mini App (`gallery_favorites`). С сайта можно отметить только публичный арт; скрытые, 18+ и не попавшие на сайт арты в кабинете не показываются.
+- В галерее у вошедшего на артах есть ♡, в просмотре есть кнопка «В избранное». Модуль `src/site-cabinet.ts`.
+
 ## Публикация артов
 
 `POST /api/publish-art` публикует картинку без подписи: сначала в Telegram-канал, затем тот же файл в Discord-канал из `/setchannel`. Дедуп 24 часа, лимит 30 публикаций в час, ответ `{ ok, id, telegram, discord }`. Авторизация: `Authorization: Bearer` с `ADMIN_TOKEN` или `PUBLISH_KEY`.

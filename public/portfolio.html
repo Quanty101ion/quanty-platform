@@ -37,6 +37,7 @@
       <a class="pf-tab on" href="./" data-route="home" data-t="homeTab">Главная</a>
       <a class="pf-tab" href="gallery" data-route="gallery" data-t="gallery">Галерея</a>
       <a class="pf-tab" href="about" data-route="about" data-t="aboutTab">Обо мне</a>
+      <a class="pf-tab" href="cabinet" data-route="cabinet" id="cabTab"><i data-px="crown"></i> <span data-t="cabTab">Кабинет</span></a>
       <a class="pf-tab" href="#admin" data-route="admin" id="adminTab" hidden data-t="adminTab">Админка</a>
     </nav>
   </header>
@@ -107,6 +108,38 @@
     </div>
   </section>
 
+  <!-- Personal cabinet: Telegram Login; level/XP from the bot, favorite arts -->
+  <section class="pf-view-sec" id="view-cabinet" hidden>
+    <div class="card" id="cabOut">
+      <h2><i data-px="crown"></i> <span data-t="cabTab">Кабинет</span></h2>
+      <p class="pf-lead" data-t="cabLead">Войди через Telegram, чтобы видеть свой уровень и XP из бота и собирать избранные арты. Избранное общее с Mini App.</p>
+      <div class="pf-login" id="cabLogin"></div>
+      <p class="muted" id="cabNoLogin" hidden><small data-t="cabNoLogin">Вход сейчас недоступен. Уровень и избранное есть в Mini App.</small></p>
+    </div>
+    <div id="cabIn" hidden>
+      <div class="card hero pf-cab-head">
+        <div class="pf-cab-ava" id="cabAva" aria-hidden="true"></div>
+        <div class="pf-cab-who">
+          <b id="cabName"></b>
+          <div class="pf-cab-lvl"><span class="pill" id="cabLevel"></span> <small class="muted" id="cabXp"></small></div>
+          <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="cabBar"><i id="cabBarFill"></i></div>
+          <small class="muted" id="cabNext"></small>
+        </div>
+        <div class="pf-stats" id="cabStats"></div>
+      </div>
+      <div class="card">
+        <h2><i data-px="heart"></i> <span data-t="favs">Избранные арты</span> <span class="pill" id="favCount"></span></h2>
+        <div class="pf-grid" id="favGrid"></div>
+        <p class="pf-empty" id="favEmpty" hidden data-t="favEmpty">Пока пусто. Нажми ♡ на арте в галерее.</p>
+      </div>
+      <div class="card">
+        <h2><i data-px="crown"></i> <span data-t="achs">Достижения</span> <span class="pill" id="achCount"></span></h2>
+        <div class="pf-achs" id="achs"></div>
+        <p class="pf-more"><a class="pf-link" id="cabMini" target="_blank" rel="noopener">🚀 <span data-t="cabMore">Больше в Mini App</span></a></p>
+      </div>
+    </div>
+  </section>
+
   <!-- Admin (owner only; the server checks the session again) -->
   <section class="card pf-admin pf-view-sec" id="view-admin" hidden>
     <h2><span data-t="adminTab">Админка</span></h2>
@@ -138,7 +171,7 @@
   </div>
   <button type="button" class="pf-nav-btn prev" id="prev" aria-label="Назад">‹</button>
   <button type="button" class="pf-nav-btn next" id="next" aria-label="Вперёд">›</button>
-  <div class="pf-bar"><div class="pf-vtags" id="viewTags"></div><a class="pf-link" id="viewPost" target="_blank" rel="noopener" hidden><i data-px="telegram"></i><span data-t="post">Пост в Telegram</span></a></div>
+  <div class="pf-bar"><button type="button" class="pf-fav big" id="viewFav" hidden aria-pressed="false"><i data-px="heart"></i><span data-t="favAdd">В избранное</span></button><div class="pf-vtags" id="viewTags"></div><a class="pf-link" id="viewPost" target="_blank" rel="noopener" hidden><i data-px="telegram"></i><span data-t="post">Пост в Telegram</span></a></div>
 </div>
 <script src="/static/season.js" defer></script>
 <script src="/static/portfolio.js"></script>
