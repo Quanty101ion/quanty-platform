@@ -170,7 +170,7 @@
 
 - Стиль Hub, тема авто/тёмная/светлая, RU/EN. Галерея с фильтром по темам (теги публичных артов, `?tag=`), раздел «Обо мне» (`/portfolio/about` или `#about`).
 - Кнопки: «Открыть бота» (t.me/Quanty101bot), «Mini App» (`https://t.me/<бот>?startapp`, нужен Main Mini App в BotFather; `MINIAPP_URL` переопределяет), Discord (`PORTFOLIO_DISCORD_URL` / `DISCORD_INVITE`, по умолчанию https://discord.gg/RuEzVfbWYt), Telegram, X, Instagram, VK.
-- `SITE_URL` — адрес сайта (например `https://quantyfamily.com`). Если это отдельный домен, `/` и `/about` на нём отдают сайт. Без него: `PUBLIC_URL/portfolio`.
+- `SITE_URL` — адрес сайта (например `https://quantyfamily.com`). Если это отдельный домен, `/` и `/about` на нём (и на его паре с `www.` / без `www.`) отдают сайт. Без него: `PUBLIC_URL/portfolio`.
 - Вход: Telegram Login Widget → `POST /api/site/login`, хэш проверяется на сервере (HMAC-SHA256, ключ SHA256(токена бота), не старше `SITE_LOGIN_MAX_AGE_SEC`=86400). Сессия — HttpOnly Secure cookie `qsite`, подпись `SITE_SESSION_SECRET` (или ключ из токена), `SITE_SESSION_DAYS`=7. Для виджета в BotFather нужен `/setdomain` (домен сайта).
 - Админ сайта — только `OWNER_TELEGRAM_ID` (6346641244): включать/убирать арты, править «Обо мне» RU/EN (`/api/site/admin/*`, заголовок `x-site-csrf: 1`). Остальные только смотрят.
 - Бот: `/site` и кнопка «🌐 Сайт / Website» в /start. Mini App: кнопка сайта в шапке. Discord: `/site` и ссылка в приветствии.

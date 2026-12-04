@@ -66,6 +66,10 @@ test('cross-links and SITE_URL', () => {
   assert.strictEqual(site.siteHost({ SITE_URL: 'https://quantyfamily.com' } as any), 'quantyfamily.com');
   assert.strictEqual(site.siteHost({ SITE_URL: 'https://hub.example/portfolio' } as any), null);
   assert.strictEqual(site.siteUrlAbs({} as any), '');
+  const www = { SITE_URL: 'https://www.quantyfamily.com' } as any, bare = { SITE_URL: 'https://quantyfamily.com' } as any;
+  for (const env of [www, bare]) for (const h of ['quantyfamily.com', 'www.quantyfamily.com', 'WWW.QuantyFamily.com:443', 'quantyfamily.com.']) assert.ok(site.isSiteHost(h, env), `${env.SITE_URL} ${h}`);
+  for (const h of ['evil.com', 'quantyfamily.com.evil.com', 'xquantyfamily.com', 'api.quantyfamily.com', '', undefined]) assert.ok(!site.isSiteHost(h, www), String(h));
+  assert.ok(!site.isSiteHost('quantyfamily.com', { SITE_URL: 'https://hub.example/portfolio' } as any));
 });
 
 test('GET /api/site: links, About, no session; login refused without a bot token', async () => {
@@ -103,6 +107,22 @@ test('admin routes: owner only, CSRF header required, About and portfolio edits 
   const winter = await (await fetch(base + '/api/portfolio?tag=%23Winter')).json();
   assert.deepStrictEqual(winter.arts.map((a: any) => a.id), [71]); assert.strictEqual(winter.tag, 'winter');
   assert.strictEqual((await fetch(base + '/api/site/logout', { method: 'POST', headers: owner })).headers.get('set-cookie')?.includes('Max-Age=0'), true);
+});
+
+test('"/" serves the site on SITE_URL host and its www pair, Hub elsewhere', async () => {
+  const get = (host: string) => new Promise<string>((resolve, reject) => {
+    import('node:http').then(({ request }) => {
+      const r = request(base + '/', { headers: { host } }, res => { let b = ''; res.on('data', c => b += c); res.on('end', () => resolve(b)); });
+      r.on('error', reject); r.end();
+    });
+  });
+  process.env.SITE_URL = 'https://www.quantyfamily.com';
+  try {
+    const pf = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8').slice(0, 200);
+    assert.strictEqual((await get('www.quantyfamily.com')).slice(0, 200), pf);
+    assert.strictEqual((await get('quantyfamily.com')).slice(0, 200), pf);
+    assert.notStrictEqual((await get('quanty-hub-production.up.railway.app')).slice(0, 200), pf);
+  } finally { delete process.env.SITE_URL; }
 });
 
 test('site pages: /portfolio/about served; page has login widget, theme switcher, cross-links', async () => {

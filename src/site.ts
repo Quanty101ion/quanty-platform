@@ -33,6 +33,14 @@ export function siteHost(env = process.env): string | null {
   const s = clean(env.SITE_URL);
   try { const u = new URL(s); return u.pathname === '/' || u.pathname === '' ? u.host.toLowerCase() : null; } catch { return null; }
 }
+/** True when the request Host is SITE_URL's own domain or its www/no-www pair (port ignored). */
+export function isSiteHost(hostHeader: unknown, env = process.env): boolean {
+  const site = siteHost(env);
+  if (!site) return false;
+  const bare = (h: string) => h.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '').replace(/^www\./, '');
+  const h = bare(String(hostHeader || ''));
+  return !!h && h === bare(site);
+}
 export const botUsername = (env = process.env) => String(env.BOT_USERNAME || 'Quanty101bot').replace(/^@/, '');
 export function crossLinks(env = process.env) {
   const bot = botUsername(env);
