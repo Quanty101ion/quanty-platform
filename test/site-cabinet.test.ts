@@ -73,7 +73,7 @@ test('page: cabinet route, login widget, hearts and favorites in the lightbox', 
   assert.match(String((await fetch(base + '/portfolio/cabinet')).headers.get('content-type')), /text\/html/);
   const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
   for (const s of ['id="view-cabinet"', 'id="cabLogin"', 'id="favGrid"', 'id="achs"', 'id="viewFav"', 'data-route="cabinet"']) assert.ok(html.includes(s), s);
-  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8') + readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8'); // texts live in site-i18n.js
   for (const s of ['/api/site/me', '/api/site/favorite', 'telegram-widget.js', 'Кабинет', 'Cabinet', 'favoriteIds']) assert.ok(js.includes(s), s);
   assert.doesNotThrow(() => new Function(js));
 });

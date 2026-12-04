@@ -44,7 +44,7 @@ test('socials: Telegram, Discord, VK, Instagram from the configured links; Boost
 test('page: About shows the dossier, the owner text and brand social buttons', () => {
   const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
   for (const s of ['id="facts"', 'id="aboutText"', 'id="socialsAbout"', 'data-t="dossier"']) assert.ok(html.includes(s), s);
-  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8') + readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8'); // texts live in site-i18n.js
   for (const s of ['links.telegram', 'links.discord', 'links.vk', 'links.instagram', 'links.boosty', 'site.dossier', 'Где меня найти', 'Find me', 'rel="noopener me"']) assert.ok(js.includes(s), s);
   assert.ok(!/boosty\.to/.test(js), 'no hard-coded Boosty URL');
 });

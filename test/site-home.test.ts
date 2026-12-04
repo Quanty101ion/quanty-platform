@@ -74,7 +74,7 @@ test('page: home hero, Mini App theme switch, season decor, filters, lazy loadin
   const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
   for (const s of ['id="view-home"', 'kvanti-hero.webp', 'id="themeSeg"', 'data-theme="auto"', 'data-theme="dark"', 'data-theme="light"', '/static/season.js', 'id="chipsSeason"', 'id="chipsTheme"', 'id="sentinel"', 'id="viewFs"', 'aria-modal="true"', '/static/portfolio.css'])
     assert.ok(html.includes(s), s);
-  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8') + readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8'); // texts live in site-i18n.js
   for (const s of ['IntersectionObserver', 'requestFullscreen', 'touchstart', 'ArrowRight', 'QTheme.write', "'&season='", 'loading="lazy"', 'prefers-reduced-motion', 'history.pushState'])
     assert.ok(js.includes(s), s);
   assert.doesNotThrow(() => new Function(js));
