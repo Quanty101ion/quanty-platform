@@ -9,11 +9,12 @@ import { createHash } from 'node:crypto';
 import { publicFile } from './http-util.ts';
 import { siteUrl, siteUrlAbs, publicBase } from './site.ts';
 import { publicArts, portfolioLinks } from './portfolio.ts';
+import { siteTexts, translateHtml } from './site-i18n.ts';
 
 export type SiteRoute = 'home' | 'gallery' | 'about' | 'cabinet';
 export type Lang = 'ru' | 'en';
 export const OG_IMAGE = '/static/og-image.jpg'; // 1200×630
-const VERSIONED = ['style.css', 'portfolio.css', 'portfolio.js', 'theme.js', 'icons.js', 'season.js', 'kvanti-hero.webp', 'kvanti-hero.jpg'];
+const VERSIONED = ['style.css', 'portfolio.css', 'portfolio.js', 'site-i18n.js', 'theme.js', 'icons.js', 'season.js', 'kvanti-hero.webp', 'kvanti-hero.jpg'];
 const PATHS: Record<SiteRoute, string> = { home: '/', gallery: '/gallery', about: '/about', cabinet: '/cabinet' };
 
 const META: Record<SiteRoute, Record<Lang, { title: string; desc: string }>> = {
@@ -71,7 +72,8 @@ export function seoTags(i: SeoInput, env = process.env): string {
     url = `${pageUrl(root, 'gallery')}?art=${art.id}`;
     image = origin + art.thumb; imgW = 0; imgH = 0; type = 'article';
   }
-  if (i.lang === 'en') url += (url.includes('?') ? '&' : '?') + 'lang=en';
+  const ruUrl = url, enUrl = url + (url.includes('?') ? '&' : '?') + 'lang=en';
+  if (i.lang === 'en') url = enUrl;
   const links = portfolioLinks(env);
   const ld = {
     '@context': 'https://schema.org',
@@ -85,6 +87,11 @@ export function seoTags(i: SeoInput, env = process.env): string {
     `<title>${esc(title)}</title>`,
     `<meta name="description" content="${esc(desc)}">`,
     `<link rel="canonical" href="${esc(url)}">`,
+    ...(i.route === 'cabinet' ? [] : [
+      `<link rel="alternate" hreflang="ru" href="${esc(ruUrl)}">`,
+      `<link rel="alternate" hreflang="en" href="${esc(enUrl)}">`,
+      `<link rel="alternate" hreflang="x-default" href="${esc(ruUrl)}">`,
+    ]),
     i.route === 'cabinet' ? '<meta name="robots" content="noindex">' : '<meta name="robots" content="index,follow,max-image-preview:large">',
     `<meta property="og:type" content="${type}">`,
     '<meta property="og:site_name" content="Quanty family">',
@@ -112,7 +119,7 @@ export async function renderSitePage(i: SeoInput, env = process.env): Promise<st
   const html = (await publicFile('portfolio.html')).toString('utf8');
   const v = await assetVersions();
   let out = html.replace(/<!--seo-->[\s\S]*?<!--\/seo-->/, seoTags(i, env));
-  if (i.lang === 'en') out = out.replace('<html lang="ru"', '<html lang="en"');
+  if (i.lang === 'en') out = translateHtml(out.replace('<html lang="ru"', '<html lang="en"'), await siteTexts('en'));
   for (const [f, h] of v) out = out.split(`"/static/${f}"`).join(`"/static/${f}?v=${h}"`);
   return out;
 }

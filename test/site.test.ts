@@ -129,7 +129,7 @@ test('site pages: /portfolio/about served; page has login widget, theme switcher
   const r = await fetch(base + '/portfolio/about');
   assert.strictEqual(r.status, 200);
   assert.match(String(r.headers.get('content-type')), /text\/html/);
-  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8') + readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8'); // texts live in site-i18n.js
   for (const s of ['telegram-widget.js', 'x-site-csrf', '/api/site/login', 'QTheme', 'Обо мне', 'About', 'Открыть бота', 'Open the bot', 'Mini App', 'links.discord', 'links.bot', 'links.miniApp']) assert.ok(js.includes(s), s);
 });
 

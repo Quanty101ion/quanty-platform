@@ -76,8 +76,8 @@ test('page is served and is bilingual with all social links', async () => {
   const r = await fetch(base + '/portfolio');
   assert.strictEqual(r.status, 200);
   assert.match(String(r.headers.get('content-type')), /text\/html/);
-  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8') + readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8'); // texts live in site-i18n.js
   for (const s of ['Галерея', 'Gallery', 'links.telegram', 'links.discord', 'links.x', 'links.instagram', 'links.vk', '/api/portfolio']) assert.ok(js.includes(s), s);
-  for (const f of ['portfolio.js', 'portfolio-admin.js']) assert.doesNotThrow(() => new Function(readFileSync(new URL('../public/' + f, import.meta.url), 'utf8')), f);
+  for (const f of ['portfolio.js', 'site-i18n.js', 'portfolio-admin.js']) assert.doesNotThrow(() => new Function(readFileSync(new URL('../public/' + f, import.meta.url), 'utf8')), f);
   assert.ok(!/innerHTML\s*=\s*[^;]*\.title(?!\))/.test(js.replace(/esc\([^)]*\)/g, '')), 'titles are escaped');
 });
