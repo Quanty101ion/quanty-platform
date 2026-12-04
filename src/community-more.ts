@@ -135,6 +135,10 @@ async function isChatAdmin(chat: number, uid: number, now: number): Promise<bool
   if (r?.ok) { adminCache.set(k, { t: now, admin }); if (adminCache.size > 500) adminCache.clear(); }
   return admin;
 }
+async function adminNote(text: string) {
+  const adm = adminChatId();
+  if (adm) await api('sendMessage', { chat_id: adm, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(() => {});
+}
 const warnLast = new Map<string, number>();
 export const MUTE_S = [0, 600, 3600];
 /** Returns true when the message was removed. */
@@ -156,10 +160,12 @@ export async function stopwordCheck(m: any, general: number, now = Date.now()): 
   if (n >= 2) {
     const secs = MUTE_S[Math.min(n - 1, MUTE_S.length - 1)];
     await api('restrictChatMember', { chat_id: general, user_id: uid, permissions: { can_send_messages: false }, use_independent_chat_permissions: true, until_date: Math.floor(now / 1000) + secs }).catch(() => {});
-    await send(general, `🔇 ${name}: запрещённое слово, мут на ${secs / 60} мин.\n\n🇬🇧 ${name}: banned word, muted for ${secs / 60} min.`);
+    await send(general, `🔇 ${name}: мут на ${secs / 60} мин.\nПричина: запрещённое слово · Слово: «${h(word)}»\n\n🇬🇧 ${name}: muted for ${secs / 60} min.\nReason: banned word · Word: «${h(word)}»`);
+    await adminNote(`🔇 Мут ${secs / 60} мин в общем чате: ${name} (<code>${uid}</code>), страйк ${n}.\nПричина: запрещённое слово · Слово: «${h(word)}»\n🇬🇧 ${secs / 60}-min mute in the general chat: ${name} (<code>${uid}</code>), strike ${n}.\nReason: banned word · Word: «${h(word)}»`);
   } else if (now - (warnLast.get(`${general}:${uid}`) || 0) > 60_000) {
     warnLast.set(`${general}:${uid}`, now);
-    await send(general, `⚠️ ${name}, сообщение удалено: запрещённое слово. При повторе будет мут.\n\n🇬🇧 ${name}, message removed: banned word. A repeat means a mute.`);
+    await send(general, `⚠️ ${name}, сообщение удалено. При повторе будет мут.\nПричина: запрещённое слово · Слово: «${h(word)}»\n\n🇬🇧 ${name}, message removed. A repeat means a mute.\nReason: banned word · Word: «${h(word)}»`);
+    await adminNote(`⚠️ Предупреждение в общем чате: ${name} (<code>${uid}</code>), сообщение удалено.\nПричина: запрещённое слово · Слово: «${h(word)}»\n🇬🇧 Warning in the general chat: ${name} (<code>${uid}</code>), message removed.\nReason: banned word · Word: «${h(word)}»`);
   }
   console.log(`[stopword] removed message, strike ${n}`);
   return true;
