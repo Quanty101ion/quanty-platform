@@ -6,7 +6,7 @@
     ru: { title: 'Кванти', subtitle: 'портфолио артов', lead: 'Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.', hello: 'Привет! Это Кванти',
       homeTab: 'Главная', gallery: 'Галерея', aboutTab: 'Обо мне', adminTab: 'Админка', empty: 'Скоро здесь появятся арты.', noMatch: 'По этому фильтру артов нет.', more: 'Показать ещё', post: 'Пост в Telegram', close: 'Закрыть', links: 'Соцсети',
       all: 'Все', themes: 'Тема', season: 'Сезон', bot: 'Открыть бота', miniApp: 'Mini App', discord: 'Discord', tg: 'Telegram-канал', arts: 'артов', artsStat: 'артов в галерее', themesStat: 'тем',
-      latest: 'Новые арты', dossier: 'Досье', dossierLead: 'Канон внешности: так Кванти выглядит на каждом арте.', findMe: 'Где меня найти', tgSub: 'новые арты первыми', dcSub: 'сервер Quanty family', boostySub: 'поддержать', allArts: 'Вся галерея', skip: 'К содержимому', fullscreen: 'На весь экран', prev: 'Назад', next: 'Вперёд', of: 'из', art: 'Арт',
+      latest: 'Новые арты', cabTab: 'Кабинет', cabLead: 'Войди через Telegram, чтобы видеть свой уровень и XP из бота и собирать избранные арты. Избранное общее с Mini App.', cabNoLogin: 'Вход сейчас недоступен. Уровень и избранное есть в Mini App.', favs: 'Избранные арты', favEmpty: 'Пока пусто. Нажми ♡ на арте в галерее.', achs: 'Достижения', cabMore: 'Больше в Mini App', favAdd: 'В избранное', favOn: 'В избранном', level: 'Уровень', xpLeft: 'XP до уровня', weekXp: 'XP за неделю', streak: 'дней подряд', favStat: 'в избранном', dcLinked: 'Discord привязан', optedOut: 'XP выключен в боте', dossier: 'Досье', dossierLead: 'Канон внешности: так Кванти выглядит на каждом арте.', findMe: 'Где меня найти', tgSub: 'новые арты первыми', dcSub: 'сервер Quanty family', boostySub: 'поддержать', allArts: 'Вся галерея', skip: 'К содержимому', fullscreen: 'На весь экран', prev: 'Назад', next: 'Вперёд', of: 'из', art: 'Арт',
       themeAuto: 'Авто', themeDark: 'Тёмная', themeLight: 'Светлая', themeAria: 'Тема оформления', sections: 'Разделы',
       error: 'Не удалось загрузить. Обнови страницу.', docTitle: 'Кванти — портфолио артов', login: 'Войти через Telegram:', hi: 'Ты вошёл как', logout: 'Выйти', admin: 'админ',
       adminLead: 'Видно только тебе (вход через Telegram, ID владельца).', aboutEdit: 'Текст «Обо мне»', save: 'Сохранить', saved: 'Сохранено ✅', artsEdit: 'Арты на сайте',
@@ -14,7 +14,7 @@
     en: { title: 'Quanty', subtitle: 'art portfolio', lead: 'Quanty’s art. New pieces drop on the Telegram channel, Discord and X.', hello: 'Hi! I’m Quanty',
       homeTab: 'Home', gallery: 'Gallery', aboutTab: 'About', adminTab: 'Admin', empty: 'Art is coming soon.', noMatch: 'No arts match this filter.', more: 'Show more', post: 'Telegram post', close: 'Close', links: 'Socials',
       all: 'All', themes: 'Theme', season: 'Season', bot: 'Open the bot', miniApp: 'Mini App', discord: 'Discord', tg: 'Telegram channel', arts: 'arts', artsStat: 'arts in the gallery', themesStat: 'themes',
-      latest: 'New arts', dossier: 'Dossier', dossierLead: 'Canon look: this is how Quanty appears in every art.', findMe: 'Find me', tgSub: 'new arts first', dcSub: 'Quanty family server', boostySub: 'support me', allArts: 'Full gallery', skip: 'Skip to content', fullscreen: 'Fullscreen', prev: 'Previous', next: 'Next', of: 'of', art: 'Art',
+      latest: 'New arts', cabTab: 'Cabinet', cabLead: 'Log in with Telegram to see your level and XP from the bot and collect favorite arts. Favorites are shared with the Mini App.', cabNoLogin: 'Login is not available right now. Your level and favorites are in the Mini App.', favs: 'Favorite arts', favEmpty: 'Nothing here yet. Tap ♡ on an art in the gallery.', achs: 'Achievements', cabMore: 'More in the Mini App', favAdd: 'Add to favorites', favOn: 'In favorites', level: 'Level', xpLeft: 'XP to level', weekXp: 'XP this week', streak: 'days in a row', favStat: 'favorites', dcLinked: 'Discord linked', optedOut: 'XP is off in the bot', dossier: 'Dossier', dossierLead: 'Canon look: this is how Quanty appears in every art.', findMe: 'Find me', tgSub: 'new arts first', dcSub: 'Quanty family server', boostySub: 'support me', allArts: 'Full gallery', skip: 'Skip to content', fullscreen: 'Fullscreen', prev: 'Previous', next: 'Next', of: 'of', art: 'Art',
       themeAuto: 'Auto', themeDark: 'Dark', themeLight: 'Light', themeAria: 'Colour theme', sections: 'Sections',
       error: 'Could not load. Refresh the page.', docTitle: 'Quanty — art portfolio', login: 'Log in with Telegram:', hi: 'Logged in as', logout: 'Log out', admin: 'admin',
       adminLead: 'Only you see this (Telegram login, owner id).', aboutEdit: '“About” text', save: 'Save', saved: 'Saved ✅', artsEdit: 'Arts on the site',
@@ -45,11 +45,11 @@
 
   // ---------- paths: "/" on the site's own domain, "/portfolio" on the Hub host ----------
   var BASE = /^\/portfolio(\/|$)/.test(location.pathname) ? '/portfolio' : '';
-  var PATHS = { home: '/', gallery: '/gallery', about: '/about' };
+  var PATHS = { home: '/', gallery: '/gallery', about: '/about', cabinet: '/cabinet' };
   function hrefOf(r) { return PATHS[r] ? (BASE + PATHS[r]).replace(/^\/portfolio\/$/, '/portfolio') + (q.get('lang') ? '?lang=' + lang : '') : '#' + r; }
   function routeFromUrl() {
     var h = (location.hash || '').replace('#', '');
-    if (h === 'gallery' || h === 'about' || h === 'admin' || h === 'home') return h;
+    if (h === 'gallery' || h === 'about' || h === 'admin' || h === 'home' || h === 'cabinet') return h;
     var p = location.pathname.replace(/^\/portfolio/, '').replace(/\/+$/, '') || '/';
     for (var k in PATHS) if (PATHS[k] === p) return k;
     return 'home';
@@ -83,7 +83,7 @@
     $('count').textContent = total ? total + ' ' + t('arts') : '';
     $('aboutText').textContent = (site.about && site.about[lang]) || '';
     document.querySelectorAll('[data-route]').forEach(function (a) { if (a.tagName === 'A') a.setAttribute('href', hrefOf(a.dataset.route)); });
-    paintLinks(); paintDossier(); paintChips(); paintStats(); paintLogin(); paintTheme();
+    paintLinks(); paintDossier(); paintChips(); paintStats(); paintLogin(); paintTheme(); if (cab) paintCabinet();
     langHooks.forEach(function (f) { try { f(lang); } catch (e) {} });
   }
   function linkHtml(i) { return '<a class="pf-link ' + (i[3] || '') + '" href="' + esc(safe(i[0])) + '" target="_blank" rel="noopener">' + i[1] + '<span>' + esc(i[2]) + '</span></a>'; }
@@ -134,23 +134,12 @@
     $('chipsTheme').innerHTML = th.length ? chipsHtml(th, tag, 'tag') : '';
   }
 
-  // ---------- login ----------
+  // ---------- login (Telegram Login Widget; the hash is checked on the server) ----------
   window.QSiteAuth = function (user) {
-    post('/api/site/login', user).then(function (x) { if (x.ok) { site.me = x.j.me; paintLogin(); route(); } else alert(t('fail') + ': ' + (x.j.error || '')); });
+    post('/api/site/login', user).then(function (x) { if (x.ok) { site.me = x.j.me; paintLogin(); loadMe(); route(); } else alert(t('fail') + ': ' + (x.j.error || '')); });
   };
-  var widgetAdded = false;
-  function paintLogin() {
-    var box = $('login');
-    $('adminTab').hidden = !(site.me && site.me.admin);
-    if (site.me) {
-      widgetAdded = false;
-      box.innerHTML = esc(t('hi')) + ' <b>' + esc(site.me.name) + '</b>' + (site.me.admin ? ' <span class="pf-badge">' + esc(t('admin')) + '</span>' : '') + ' <button type="button" class="ghost small" id="logout">' + esc(t('logout')) + '</button>';
-      $('logout').onclick = function () { post('/api/site/logout').then(function () { site.me = null; paintLogin(); if (routeFromUrl() === 'admin') go('home'); }); };
-      return;
-    }
-    if (!site.login) { box.innerHTML = ''; return; }
-    if (widgetAdded) { box.firstChild && (box.firstChild.textContent = t('login')); return; }
-    widgetAdded = true;
+  function addWidget(box) {
+    if (box.querySelector('script,iframe')) { box.firstChild && (box.firstChild.textContent = t('login')); return; }
     box.innerHTML = '<span>' + esc(t('login')) + '</span>';
     var s = document.createElement('script');
     s.async = true; s.src = 'https://telegram.org/js/telegram-widget.js?22';
@@ -158,15 +147,110 @@
     s.setAttribute('data-onauth', 'QSiteAuth(user)'); s.setAttribute('data-request-access', 'write');
     box.appendChild(s);
   }
+  function paintLogin() {
+    var box = $('login');
+    $('adminTab').hidden = !(site.me && site.me.admin);
+    if (site.me) {
+      box.innerHTML = esc(t('hi')) + ' <b>' + esc(site.me.name) + '</b>' + (site.me.admin ? ' <span class="pf-badge">' + esc(t('admin')) + '</span>' : '') + ' <button type="button" class="ghost small" id="logout">' + esc(t('logout')) + '</button>';
+      $('logout').onclick = logout;
+      $('cabLogin').innerHTML = '';
+      return;
+    }
+    if (!site.login) { box.innerHTML = ''; return; }
+    addWidget(box);
+    if (routeFromUrl() === 'cabinet') addWidget($('cabLogin'));
+  }
+  function logout() { post('/api/site/logout').then(function () { site.me = null; cab = null; favSet = {}; paintLogin(); paintHearts(); var r = routeFromUrl(); if (r === 'admin') go('home'); else route(); }); }
+
+  // ---------- cabinet: level/XP from the bot, favorites (shared with the Mini App) ----------
+  var cab = null, favSet = {}, favList = [];
+  function loadMe() {
+    if (!site.me) return;
+    fetch('/api/site/me', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j) return;
+      cab = j; favSet = {}; (j.favoriteIds || []).forEach(function (id) { favSet[id] = 1; });
+      favList = j.favorites || [];
+      paintHearts(); paintCabinet();
+    }).catch(function () {});
+  }
+  function paintCabinet() {
+    var inn = !!(site.me && cab);
+    $('cabOut').hidden = inn; $('cabIn').hidden = !inn;
+    $('cabNoLogin').hidden = !!site.login || !!site.me;
+    if (!inn) { if (!site.me && site.login && routeFromUrl() === 'cabinet') addWidget($('cabLogin')); return; }
+    var p = cab.profile || {};
+    var name = p.name || site.me.name || '';
+    $('cabAva').textContent = (name.trim().charAt(0) || '?').toUpperCase();
+    $('cabName').textContent = name;
+    $('cabLevel').textContent = t('level') + ' ' + (p.level || 1);
+    $('cabXp').textContent = (p.xp || 0) + ' XP';
+    var pct = Math.max(0, Math.min(100, Number(p.pct) || 0));
+    $('cabBarFill').style.width = pct + '%'; $('cabBar').setAttribute('aria-valuenow', String(pct));
+    $('cabNext').textContent = Math.max(0, (p.levelTo || 0) - (p.xp || 0)) + ' ' + t('xpLeft') + ' ' + ((p.level || 1) + 1) + (p.optedOut ? ' · ' + t('optedOut') : '') + (p.linkedDiscord ? ' · ' + t('dcLinked') : '');
+    var streak = p.streak && (p.streak.current != null ? p.streak.current : p.streak.days);
+    $('cabStats').innerHTML = '<span class="pf-stat"><b>' + (p.weekXp || 0) + '</b>' + esc(t('weekXp')) + '</span>' +
+      (streak ? '<span class="pf-stat"><b>' + Number(streak) + '</b>' + esc(t('streak')) + '</span>' : '') +
+      '<span class="pf-stat"><b>' + (cab.favoriteCount || 0) + '</b>' + esc(t('favStat')) + '</span>';
+    $('favCount').textContent = cab.favoriteCount ? String(cab.favoriteCount) : '';
+    $('favGrid').innerHTML = favList.map(function (a, i) { return tileHtml(a, i, reduced ? 0 : Math.min(i, 12) * 40); }).join('');
+    $('favEmpty').hidden = favList.length > 0;
+    var achs = p.achievements || [], got = achs.filter(function (a) { return a.unlocked; }).length;
+    $('achCount').textContent = got + ' / ' + achs.length;
+    $('achs').innerHTML = achs.slice().sort(function (a, b) { return (b.unlocked ? 1 : 0) - (a.unlocked ? 1 : 0); }).map(function (a) {
+      var l = a[lang] || a.ru || {};
+      return '<div class="pf-ach' + (a.unlocked ? '' : ' off') + '"><span class="i">' + esc(a.icon) + '</span><span><b>' + esc(l.title) + '</b><small>' + esc(l.desc) + '</small></span></div>';
+    }).join('');
+    var mini = site.links && safe(site.links.miniApp); var cm = $('cabMini'); cm.hidden = !mini; if (mini) cm.href = mini;
+  }
+  function heartHtml(a) {
+    if (!site.me) return '';
+    var on = !!favSet[a.id];
+    return '<button type="button" class="pf-fav' + (on ? ' on' : '') + '" data-fav="' + a.id + '" aria-pressed="' + on + '" aria-label="' + esc(on ? t('favOn') : t('favAdd')) + '" title="' + esc(on ? t('favOn') : t('favAdd')) + '">' + px(on ? 'heart_on' : 'heart') + '</button>';
+  }
+  function paintHearts() {
+    document.querySelectorAll('.pf-cell').forEach(function (c) {
+      var id = Number(c.dataset.id), old = c.querySelector('.pf-fav');
+      if (old) old.remove();
+      if (site.me) c.insertAdjacentHTML('beforeend', heartHtml({ id: id }));
+    });
+    paintViewFav();
+  }
+  function paintViewFav() {
+    var b = $('viewFav'), a = list && list[cur];
+    b.hidden = !site.me || !a;
+    if (b.hidden) return;
+    var on = !!favSet[a.id];
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    b.innerHTML = px(on ? 'heart_on' : 'heart') + '<span>' + esc(on ? t('favOn') : t('favAdd')) + '</span>';
+  }
+  function toggleFav(id, btn) {
+    if (!site.me) return;
+    var on = !favSet[id];
+    post('/api/site/favorite', { id: id, on: on }).then(function (x) {
+      if (!x.ok) { alert(t('fail') + ': ' + (x.j.error || '')); return; }
+      if (x.j.favorite) favSet[id] = 1; else delete favSet[id];
+      if (cab) cab.favoriteCount = x.j.count;
+      paintHearts();
+      if (btn && !reduced) { var nb = document.querySelector('.pf-cell[data-id="' + id + '"] .pf-fav'); if (nb) nb.classList.add('pop'); }
+      loadMe();
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.pf-fav[data-fav]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation(); toggleFav(Number(b.dataset.fav), b);
+  }, true);
+  $('viewFav').addEventListener('click', function () { var a = list[cur]; if (a) toggleFav(a.id); });
 
   // ---------- routes ----------
-  var VIEWS = ['home', 'gallery', 'about', 'admin'];
+  var VIEWS = ['home', 'gallery', 'about', 'cabinet', 'admin'];
   function route() {
     var r = routeFromUrl();
     if (r === 'admin' && !(site.me && site.me.admin)) r = 'home';
     VIEWS.forEach(function (k) { var el = $('view-' + k); if (el) el.hidden = k !== r; });
     document.querySelectorAll('.pf-tab').forEach(function (a) { var on = a.dataset.route === r; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     if (r === 'admin') loadAdmin();
+    if (r === 'cabinet') paintCabinet();
     if (r === 'gallery') observe();
   }
   function go(r) {
@@ -184,8 +268,8 @@
 
   // ---------- gallery ----------
   function tileHtml(a, i, delay) {
-    return '<button type="button" class="pf-item" data-i="' + i + '" aria-label="' + esc(a.title || t('art') + ' #' + a.id) + '" style="animation-delay:' + delay + 'ms">' +
-      '<img src="' + esc(a.thumb) + '" alt="' + esc(a.title || '') + '" loading="lazy" decoding="async" width="400" height="500" onload="this.classList.add(\'ld\')" onerror="this.classList.add(\'ld\')"></button>';
+    return '<div class="pf-cell" data-id="' + a.id + '" style="animation-delay:' + delay + 'ms"><button type="button" class="pf-item" data-i="' + i + '" aria-label="' + esc(a.title || t('art') + ' #' + a.id) + '">' +
+      '<img src="' + esc(a.thumb) + '" alt="' + esc(a.title || '') + '" loading="lazy" decoding="async" width="400" height="500" onload="this.classList.add(\'ld\')" onerror="this.classList.add(\'ld\')"></button>' + heartHtml(a) + '</div>';
   }
   function skeletons(n) { var h = ''; for (var i = 0; i < n; i++) h += '<span class="pf-item pf-skel" aria-hidden="true"></span>'; return h; }
   function paintGrid(from) {
@@ -235,7 +319,7 @@
 
   // ---------- lightbox ----------
   var list = arts; // the list the viewer walks: gallery arts or the home strip
-  function listFor(el) { return el.closest('#latest') ? latest : arts; }
+  function listFor(el) { return el.closest('#latest') ? latest : el.closest('#favGrid') ? favList : arts; }
   function preload(i) { var a = list[i]; if (a) { var im = new Image(); im.decoding = 'async'; im.src = a.image; } }
   function open(i) {
     if (i < 0 || i >= list.length) return;
@@ -251,18 +335,19 @@
     var p = safe(a.postUrl); var vp = $('viewPost'); vp.hidden = !p; if (p) vp.href = p;
     $('prev').disabled = i <= 0; $('next').disabled = i >= list.length - 1 && !(list === arts && hasMore);
     if ($('view').hidden) { $('view').hidden = false; document.body.style.overflow = 'hidden'; $('viewClose').focus(); }
+    paintViewFav();
     preload(i + 1); preload(i - 1);
     if (list === arts && i >= arts.length - 3 && hasMore) load();
   }
   function close() {
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
     $('view').hidden = true; document.body.style.overflow = ''; $('viewImg').removeAttribute('src'); $('viewThumb').removeAttribute('src');
-    var scope = list === latest ? '#latest' : '#grid';
+    var scope = list === latest ? '#latest' : list === favList ? '#favGrid' : '#grid';
     var b = document.querySelector(scope + ' .pf-item[data-i="' + cur + '"]'); if (b) b.focus();
   }
   function step(d) { var n = cur + d; if (n >= list.length && list === arts && hasMore) { load(); return; } open(n); }
   function onTile(e) { var b = e.target.closest('.pf-item:not(.pf-skel)'); if (!b) return; list = listFor(b); open(Number(b.dataset.i)); }
-  $('grid').addEventListener('click', onTile); $('latest').addEventListener('click', onTile);
+  $('grid').addEventListener('click', onTile); $('latest').addEventListener('click', onTile); $('favGrid').addEventListener('click', onTile);
   $('more').addEventListener('click', load);
   $('viewClose').addEventListener('click', close);
   $('prev').addEventListener('click', function () { step(-1); });
@@ -323,7 +408,7 @@
   try { if (window.PX) PX.hydrate(); } catch (e) {}
   fetch('/api/site', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
     if (j) { site = { links: j.links, about: j.about || site.about, dossier: j.dossier || [], me: j.me, bot: j.bot || site.bot, login: !!j.login }; }
-    paintStatic(); route();
+    paintStatic(); route(); loadMe();
   }).catch(function () { paintStatic(); route(); });
   paintStatic(); route();
   load();

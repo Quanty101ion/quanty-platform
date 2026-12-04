@@ -39,6 +39,7 @@ import * as votes from './votes.ts';
 import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio, portfolioLinks } from './portfolio.ts';
 import { verifyTelegramLogin, readSession, signSession, sessionCookie, getAbout, setAbout, isSiteHost, botUsername, crossLinks, siteUrl, DOSSIER } from './site.ts';
 import { handleAdminMod } from './admin-mod.ts';
+import { siteCabinet, setSiteFavorite } from './site-cabinet.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
 import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
@@ -50,7 +51,7 @@ const LAPTOP_KEY = process.env.LAPTOP_KEY || '';
 const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
 
 /** Site routes (on SITE_URL's host at the root, elsewhere under /portfolio). The page picks the view from the path. */
-const SITE_PAGES = new Set(['/', '/gallery', '/about']);
+const SITE_PAGES = new Set(['/', '/gallery', '/about', '/cabinet']);
 const isAdmin = (req: IncomingMessage) => secretEquals((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), ADMIN_TOKEN);
 function telegramUser(req: IncomingMessage) {
   return verifyInitData(String(req.headers['x-telegram-init-data'] || ''));
@@ -322,6 +323,15 @@ export const server = createServer(async (req, res) => {
         return json(res, 200, { me: { id: u.id, name: u.name, admin: isTelegramOwner(u.id) } }, { 'set-cookie': sessionCookie(signSession(u), days * 86_400) });
       }
       if (m === 'POST' && p === '/api/site/logout') return json(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) });
+      // Personal cabinet (any logged-in Telegram user): level/XP from the bot, favorite arts shared with the Mini App.
+      if (m === 'GET' && p === '/api/site/me') return me ? json(res, 200, { me, ...siteCabinet(me) }) : json(res, 401, { error: 'login' });
+      if (m === 'POST' && p === '/api/site/favorite') {
+        if (!me) return json(res, 401, { error: 'login' });
+        if (isBlockedTelegram(me.id)) return json(res, 403, { error: 'forbidden' });
+        const body = await readBody(req, 1024).catch(() => ({}));
+        const r = setSiteFavorite(me.id, body?.id, body?.on);
+        return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+      }
       if (p.startsWith('/api/site/admin/')) {
         if (!me?.admin) return json(res, 403, { error: 'forbidden' });
         if (m === 'GET' && p === '/api/site/admin/arts') return json(res, 200, portfolioAdminList());
