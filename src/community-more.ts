@@ -20,7 +20,8 @@ import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { logError } from './net.ts';
 import { isSubscribed } from './features.ts';
 import { generalChatId, adminChatId } from './community-chats.ts';
-import { badwordCommand } from './badwords.ts';
+import { badwordCommand, unbanKeyboard } from './badwords.ts';
+import { logMod, modSetting, modCommand, modlogCommand } from './modlog.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS act_total (chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (chat_id, user_id));
@@ -106,7 +107,7 @@ export function stopMatch(text: string, list = stopList()): string | null {
   }
   return null;
 }
-function stopCommand(args: string): string {
+export function stopCommand(args: string): string {
   const a = args.trim();
   const add = /^add\s+([\s\S]+)$/i.exec(a);
   if (add) {
@@ -135,12 +136,13 @@ async function isChatAdmin(chat: number, uid: number, now: number): Promise<bool
   if (r?.ok) { adminCache.set(k, { t: now, admin }); if (adminCache.size > 500) adminCache.clear(); }
   return admin;
 }
-async function adminNote(text: string) {
+async function adminNote(text: string, reply_markup?: unknown) {
   const adm = adminChatId();
-  if (adm) await api('sendMessage', { chat_id: adm, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(() => {});
+  if (adm) await api('sendMessage', { chat_id: adm, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...(reply_markup ? { reply_markup } : {}) }).catch(() => {});
 }
 const warnLast = new Map<string, number>();
-export const MUTE_S = [0, 600, 3600];
+export const MUTE_S = [0, 600, 3600]; // defaults; /mod set mute1_min | mute2_min override
+const muteSteps = () => [0, modSetting('mute1_min') * 60, modSetting('mute2_min') * 60];
 /** Returns true when the message was removed. */
 export async function stopwordCheck(m: any, general: number, now = Date.now()): Promise<boolean> {
   if (!stopwordsOn() || m?.chat?.id !== general) return false;
@@ -154,16 +156,19 @@ export async function stopwordCheck(m: any, general: number, now = Date.now()): 
   const uid = Number(from.id);
   await api('deleteMessage', { chat_id: general, message_id: m.message_id }).catch(() => {});
   const row = db.prepare('SELECT n, last FROM stop_strikes WHERE chat_id = ? AND user_id = ?').get(general, uid) as any;
-  const n = (row && now - Number(row.last) < DAY ? Number(row.n) : 0) + 1;
+  const n = (row && now - Number(row.last) < modSetting('strike_hours') * 3_600_000 ? Number(row.n) : 0) + 1;
   db.prepare('INSERT INTO stop_strikes (chat_id, user_id, n, last) VALUES (?, ?, ?, ?) ON CONFLICT(chat_id, user_id) DO UPDATE SET n = excluded.n, last = excluded.last').run(general, uid, n, now);
   const name = h(nameOf(from) || 'друг');
   if (n >= 2) {
-    const secs = MUTE_S[Math.min(n - 1, MUTE_S.length - 1)];
+    const steps = muteSteps();
+    const secs = steps[Math.min(n - 1, steps.length - 1)];
+    logMod({ platform: 'tg', chatId: general, userId: uid, name: nameOf(from), action: 'mute', reason: 'запрещённое слово / banned word', word, until: now + secs * 1000, ts: now });
     await api('restrictChatMember', { chat_id: general, user_id: uid, permissions: { can_send_messages: false }, use_independent_chat_permissions: true, until_date: Math.floor(now / 1000) + secs }).catch(() => {});
     await send(general, `🔇 ${name}: мут на ${secs / 60} мин.\nПричина: запрещённое слово · Слово: «${h(word)}»\n\n🇬🇧 ${name}: muted for ${secs / 60} min.\nReason: banned word · Word: «${h(word)}»`);
-    await adminNote(`🔇 Мут ${secs / 60} мин в общем чате: ${name} (<code>${uid}</code>), страйк ${n}.\nПричина: запрещённое слово · Слово: «${h(word)}»\n🇬🇧 ${secs / 60}-min mute in the general chat: ${name} (<code>${uid}</code>), strike ${n}.\nReason: banned word · Word: «${h(word)}»`);
+    await adminNote(`🔇 Мут ${secs / 60} мин в общем чате: ${name} (<code>${uid}</code>), страйк ${n}.\nПричина: запрещённое слово · Слово: «${h(word)}»\n🇬🇧 ${secs / 60}-min mute in the general chat: ${name} (<code>${uid}</code>), strike ${n}.\nReason: banned word · Word: «${h(word)}»`, unbanKeyboard(uid, 'mute'));
   } else if (now - (warnLast.get(`${general}:${uid}`) || 0) > 60_000) {
     warnLast.set(`${general}:${uid}`, now);
+    logMod({ platform: 'tg', chatId: general, userId: uid, name: nameOf(from), action: 'warn', reason: 'запрещённое слово / banned word', word, ts: now });
     await send(general, `⚠️ ${name}, сообщение удалено. При повторе будет мут.\nПричина: запрещённое слово · Слово: «${h(word)}»\n\n🇬🇧 ${name}, message removed. A repeat means a mute.\nReason: banned word · Word: «${h(word)}»`);
     await adminNote(`⚠️ Предупреждение в общем чате: ${name} (<code>${uid}</code>), сообщение удалено.\nПричина: запрещённое слово · Слово: «${h(word)}»\n🇬🇧 Warning in the general chat: ${name} (<code>${uid}</code>), message removed.\nReason: banned word · Word: «${h(word)}»`);
   }
@@ -338,6 +343,8 @@ export async function moreDm(m: any, now = Date.now()): Promise<boolean> {
     const cmd = cmdOf(m);
     const say = (t: string) => send(m.chat.id, t);
     if (cmd === '/stopword' && isTelegramOwner(m.from.id)) { await say(stopCommand(String(m.text).trim().split(/\s+/).slice(1).join(' '))); return true; }
+    if (cmd === '/mod' && isTelegramOwner(m.from.id)) { await say(modCommand(String(m.text).trim().split(/\s+/).slice(1).join(' '))); return true; }
+    if (cmd === '/modlog' && isTelegramOwner(m.from.id)) { await say(modlogCommand(String(m.text).trim().split(/\s+/).slice(1).join(' '))); return true; }
     if (cmd === '/badword' && isTelegramOwner(m.from.id)) { await say(badwordCommand(String(m.text).trim().split(/\s+/).slice(1).join(' '))); return true; }
     if (cmd === '/birthday' && birthdaysOn()) { await say(birthdayCommand(m)); return true; }
     if (cmd === '/chatrank' && ranksOn()) { const g = generalChatId(); await say(g ? rankInfoHtml(g, Number(m.from.id)) : 'Общий чат не определён / General chat is not known'); return true; }
@@ -357,7 +364,29 @@ export async function moreGroupCommand(m: any, general: number, now = Date.now()
   }
   return false;
 }
+/** "🕊 Unban" / "🔊 Unmute" under an admins-chat alert. Owner anywhere, or anyone in the admins chat (only admins are there). */
+export async function unbanCallback(q: any, now = Date.now()): Promise<boolean> {
+  const m = /^mu:([bm]):(\d{1,15})$/.exec(String(q?.data || ''));
+  if (!m) return false;
+  const uid = Number(m[2]), kind = m[1] === 'b' ? 'ban' : 'mute';
+  const fromChat = Number(q.message?.chat?.id), adm = adminChatId(), general = generalChatId();
+  const allowed = isTelegramOwner(q.from?.id) || (adm != null && fromChat === adm);
+  if (!allowed || !general) { await api('answerCallbackQuery', { callback_query_id: q.id, text: 'Нет прав / Not allowed' }).catch(() => {}); return true; }
+  const r = kind === 'ban'
+    ? await api('unbanChatMember', { chat_id: general, user_id: uid, only_if_banned: true })
+    : await api('restrictChatMember', { chat_id: general, user_id: uid, use_independent_chat_permissions: true, permissions: { can_send_messages: true, can_send_audios: true, can_send_documents: true, can_send_photos: true, can_send_videos: true, can_send_video_notes: true, can_send_voice_notes: true, can_send_polls: true, can_send_other_messages: true, can_add_web_page_previews: true } });
+  const ok = !!r?.ok;
+  const who = h(nameOf(q.from) || String(q.from?.id || ''));
+  if (ok) {
+    logMod({ platform: 'tg', chatId: general, userId: uid, action: kind === 'ban' ? 'unban' : 'unmute', reason: 'кнопка в админ-чате / admins chat button', actor: nameOf(q.from) || String(q.from?.id || ''), ts: now });
+    if (q.message?.message_id && fromChat) await api('editMessageReplyMarkup', { chat_id: fromChat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    if (fromChat) await send(fromChat, kind === 'ban' ? `🕊 Разбанен <code>${uid}</code> (${who}).\n🇬🇧 Unbanned <code>${uid}</code> (${who}).` : `🔊 Мут снят: <code>${uid}</code> (${who}).\n🇬🇧 Unmuted <code>${uid}</code> (${who}).`, q.message?.message_id ? { reply_to_message_id: q.message.message_id, allow_sending_without_reply: true } : {});
+  }
+  await api('answerCallbackQuery', { callback_query_id: q.id, text: ok ? 'Готово / Done' : 'Не получилось / Failed' }).catch(() => {});
+  return true;
+}
 export async function moreCallback(q: any): Promise<boolean> {
+  if (/^mu:/.test(String(q?.data || ''))) { try { return await unbanCallback(q); } catch (e) { logError('unban', e); return true; } }
   if (!/^sg:/.test(String(q?.data || ''))) return false;
   try { return await suggestCallback(q); } catch (e) { logError('suggest', e); return true; }
 }
