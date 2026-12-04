@@ -51,3 +51,16 @@ node scripts/discord-setup.ts --rollback=discord-names-backup-<ts>.json --apply 
 - Имена категорий и каналов: «эмодзи рус · eng» (`BILINGUAL_NAMES` в `src/discord-server.ts`). Бот ищет каналы по русской или английской половине имени, старые имена тоже работают.
 - Тексты бота в Discord: русская строка, потом английская; короткие подписи — «рус / eng». Слэш-команды: описание «рус / eng» + `description_localizations` (ru, en-US, en-GB).
 - Общие ошибки (идеи, опросы, связка аккаунтов) остаются русскими в Telegram; в Discord к ним добавляется английская строка (`errorBoth` в `src/i18n.ts`).
+
+## Фильтр слов в Discord (DISCORD_WORDFILTER=1)
+Те же списки, что в Telegram: встроенный строгий (мат/18+) + свои корни `/badword`, и стоп-слова `/stopword`. Нужен intent Message Content.
+- Строгое слово: сообщение удаляется, таймаут на `ban_days` (не больше 28 дней — лимит Discord), уведомление «Причина · Слово».
+- Стоп-слово: 1-й раз за `strike_hours` — предупреждение, 2-й — мут `mute1_min`, 3-й+ — `mute2_min`.
+- Владелец (`OWNER_DISCORD_ID`), боты и люди с правом Manage Messages пропускаются. Бот должен быть выше ролей участников и иметь Moderate Members.
+- Каждое действие — в `mod_log` (platform `dc`) и строкой в админ-чат Telegram.
+
+## Анти-рейд (ANTI_RAID=1)
+`RAID_JOINS` (8) входов за `RAID_WINDOW_MIN` (5) мин включают режим на `RAID_MINUTES` (30): в TG капча всем новым (даже при выключенной `CHAT_CAPTCHA`), ссылки от вошедших во время рейда удаляются в TG и Discord. Начало и конец — в админ-чат.
+
+## Общий XP (CHAT_XP=1)
+Сообщения общего чата Telegram дают XP (`tg_chat_message`: 2 XP, кулдаун 60 с, 30 в сутки) в ту же модель, что и Discord; связанные через `/link` аккаунты делят профиль, уровень и `/top`.

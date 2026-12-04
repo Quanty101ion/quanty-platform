@@ -10,6 +10,12 @@ import { isShuttingDown, reportError, setDiscordStatus } from './monitor.ts';
 import { checkBot } from './ratelimit.ts';
 import { errText, fetchWithTimeout, logError, retryConnect } from './net.ts';
 import { onShutdown } from './shutdown.ts';
+import { discordFilterOn, dcVerdict, dcStrike, dcPlan, dcAdminHtml } from './discord-filter.ts';
+import { noteJoin, raidActive, isRaider, hasLink, raidStartHtml } from './antiraid.ts';
+import { logMod, modSetting } from './modlog.ts';
+import { adminChatId } from './community-chats.ts';
+import { ownerDiscordId } from './auth.ts';
+import { h as hEsc } from './format.ts';
 import {
   ALL_ROLES, planRoles, roleCreateBody, resolveChannels, pickArtChannel, isGateButton, gateAction, welcomeDm, welcomePublic,
   pickArtOfWeek, artOfWeekPayload, ideaPostPayload, ideaThanks, IDEA_LIKE, type ChannelMap, type DcArtCandidate,
@@ -328,9 +334,39 @@ async function connect(d: any, token: string, privileged: boolean) {
   }
 
   // ---------- events ----------
+  const tgAdmin = async (html: string) => {
+    const adm = adminChatId();
+    if (adm && TG_TOKEN) await tg('sendMessage', { chat_id: adm, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(() => {});
+  };
+  const exempt = (m: any) => String(m.author?.id) === ownerDiscordId() || !!m.member?.permissions?.has?.('ManageMessages');
+  /** Word filter + raid link filter. Returns true when the message was removed. */
+  async function filterMessage(m: any, name: string): Promise<boolean> {
+    if (exempt(m)) return false;
+    const uid = String(m.author.id);
+    if (raidActive('dc') && isRaider('dc', uid) && hasLink(m.content)) {
+      await m.delete().catch(() => {});
+      logMod({ platform: 'dc', chatId: m.channelId, userId: uid, name, action: 'delete', reason: 'анти-рейд: ссылка от новичка / anti-raid: link from a newcomer' });
+      return true;
+    }
+    if (!discordFilterOn()) return false;
+    const v = dcVerdict(m.content);
+    if (!v) return false;
+    const strike = v.kind === 'stop' ? dcStrike(uid) : 1;
+    const plan = dcPlan(v, strike, `<@${uid}>`);
+    await m.delete().catch(() => {});
+    if (plan.timeoutMs && m.member?.moderatable !== false) await m.member?.timeout?.(plan.timeoutMs, `${plan.reasonEn}: ${v.word}`.slice(0, 500)).catch(() => {});
+    const note = await m.channel?.send?.({ content: plan.notice, allowedMentions: { users: [uid] } }).catch(() => null);
+    const keep = modSetting('notice_seconds') * 1000;
+    if (note) { if (keep <= 0) note.delete().catch(() => {}); else setTimeout(() => note.delete().catch(() => {}), keep).unref?.(); }
+    logMod({ platform: 'dc', chatId: m.channelId, userId: uid, name, action: plan.action, reason: `${plan.reasonRu} / ${plan.reasonEn}`, word: v.word, until: plan.timeoutMs ? Date.now() + plan.timeoutMs : null });
+    await tgAdmin(dcAdminHtml(plan, name, uid, v.word, hEsc));
+    console.log(`[discord] word filter: ${plan.action}`); // the word is not logged
+    return true;
+  }
   client.on('messageCreate', async (m: any) => {
     if (!community(m.guildId) || m.author?.bot || m.system || m.webhookId) return; // other servers never give XP
     const name = m.member?.displayName || m.author.globalName || m.author.username;
+    if (await filterMessage(m, name).catch(e => { logError('discord-filter', e); return false; })) return;
     const res = awardXp(`dc:${m.author.id}`, 'discord_message', { name });
     // Keep the level role in step (also for people who levelled up before roles existed).
     // A level-up is handled by the onLevelUp hook; otherwise only fix a missing/stale tier role (cheap, from cache).
@@ -381,6 +417,7 @@ async function connect(d: any, token: string, privileged: boolean) {
   // Needs the Server Members intent; without it the event never fires (the rules button still works).
   client.on('guildMemberAdd', async (member: any) => {
     if (member.user?.bot || !community(member.guild?.id)) return;
+    if (noteJoin('dc', String(member.user?.id || member.id)) === 'start') { console.log('[antiraid] dc raid mode on'); await tgAdmin(raidStartHtml('dc')); }
     const ch = await scanChannels().catch(() => channels);
     await member.send(welcomeDm(member.displayName || member.user?.username || '', ch.rules)).catch(() => {}); // DMs may be closed
   });
