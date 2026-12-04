@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { recordRequest, cacheGet, cachePut, cacheInvalidate } from './perf.ts';
 import { open as openFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { json, readBody, sendFile } from './http-util.ts';
@@ -188,6 +189,8 @@ async function sendBackupFile(res: ServerResponse, info: { name: string; path: s
 export const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   const p = url.pathname; const m = req.method || 'GET';
+  const t0 = performance.now();
+  res.once('finish', () => recordRequest(m, p, performance.now() - t0, res.statusCode));
   if (draining) {
     const headers = { connection: 'close' };
     if (m === 'GET' && p === '/healthz') return json(res, 503, { ok: false, status: 'not-ready' }, headers);
@@ -284,9 +287,18 @@ export const server = createServer(async (req, res) => {
         return json(res, 400, { error: 'Некорректный JSON' });
       }
     }
-    const gal = await handleGallery(m, url, { initData: String(req.headers['x-telegram-init-data'] || ''), admin: isAdmin(req), client: clientIp(req.headers, req.socket.remoteAddress), body: galleryBody });
+    // Anonymous public gallery lists are cached for PUBLIC_CACHE_SECONDS (15 s); any write to /api/gallery clears them.
+    const initData = String(req.headers['x-telegram-init-data'] || '');
+    const cacheable = m === 'GET' && !initData && /^\/api\/gallery(\/(tags|week-top))?$/.test(p) && !isAdmin(req);
+    if (m !== 'GET' && /^\/api\/(gallery|admin|publish)/.test(p)) cacheInvalidate('/api/gallery');
+    if (cacheable) {
+      const hit = cacheGet(p + url.search);
+      if (hit) return json(res, hit.status, hit.body, { ...(hit.headers || {}), 'x-cache': 'hit' });
+    }
+    const gal = await handleGallery(m, url, { initData, admin: isAdmin(req), client: clientIp(req.headers, req.socket.remoteAddress), body: galleryBody });
     if (gal) {
       if (gal.file) { res.writeHead(gal.status, { ...gal.file.headers, ...gal.headers }); res.end(gal.file.bytes); return; }
+      if (cacheable && gal.status === 200) cachePut(p + url.search, { status: 200, body: gal.body, headers: gal.headers });
       return json(res, gal.status, gal.body, gal.headers);
     }
 

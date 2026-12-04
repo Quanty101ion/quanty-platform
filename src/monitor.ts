@@ -5,6 +5,8 @@
  * and at most MONITOR_ALERT_MAX_PER_HOUR messages are sent. The book is stored in kv
  * so a crash loop does not page the owner on every restart.
  */
+import { offboxConfigAlert, offboxMissing, drillTick, lastDrill } from './reliability.ts';
+import { perfAlert, perfStats, cacheSize } from './perf.ts';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { db, restoredOnBoot } from './db.ts';
@@ -14,7 +16,7 @@ import { errText, logError, redact } from './net.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { backupConfig, lastOffboxOkMs, listBackupFiles, newestBackupMs, planBackup, stampIso, stampToMs } from './backup.ts';
 import { s3BackupConfig } from './s3.ts';
-import { mirrorToAdminChat } from './community-chats.ts';
+import { mirrorToAdminChat, adminChatId, mirrorEnabled } from './community-chats.ts';
 
 const bootedAt = Date.now();
 const HB = 'monitor.heartbeat';
@@ -165,6 +167,14 @@ async function defaultAlertSender(text: string) {
   return { ok: !!r.ok, description: r.description as string | undefined };
 }
 let alertSender: AlertSender = defaultAlertSender;
+type AdminSender = (html: string) => Promise<unknown>;
+const defaultAdminSender: AdminSender = async (html) => {
+  const chat = adminChatId();
+  if (!TOKEN || !chat || mirrorEnabled()) return; // mirrored already
+  await tg('sendMessage', { chat_id: chat, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+};
+let adminChatAlert: AdminSender = defaultAdminSender;
+export function _setAdminChatAlert(f: AdminSender | null) { adminChatAlert = f || defaultAdminSender; }
 export function _setAlertSender(f: AlertSender | null) { alertSender = f || defaultAlertSender; }
 
 export async function reportError(source: string, message: string, opts: { alert?: boolean } = {}) {
@@ -272,11 +282,19 @@ export async function watchTick(now = Date.now()) {
     offbox: { expected: backupConfig().enabled && !!s3BackupConfig(), lastOkMs: lastOffboxOkMs(), bootedAt },
   }, cfg);
   discordAlerted = r.discordAlerted;
-  for (const a of r.actions) {
+  const extra: WatchAction[] = [];
+  try { const t = offboxConfigAlert(now); if (t) extra.push({ kind: 'alert', source: 'backup-config', message: t }); } catch { /* ignore */ }
+  try { const t = drillTick(now); if (t) extra.push({ kind: 'alert', source: 'backup-drill', message: t }); } catch { /* ignore */ }
+  try { const t = perfAlert(now); if (t) extra.push({ kind: 'alert', source: 'perf', message: t }); } catch { /* ignore */ }
+  for (const a of [...r.actions, ...extra]) {
     if (a.kind === 'notice') await notifyOwner(a.source, a.message).catch(() => {});
-    else await reportError(a.source, a.message).catch(() => {});
+    else {
+      const sent = await reportError(a.source, a.message).catch(() => null);
+      // backup problems also go to the admins chat (the owner copy is mirrored only with ADMIN_CHAT_MIRROR=1)
+      if (a.source.startsWith('backup') && sent && sent.reason !== 'cooldown' && sent.reason !== 'rate') await adminChatAlert(alertText(a.source, redact(a.message))).catch(() => {});
+    }
   }
-  return r.actions;
+  return [...r.actions, ...extra];
 }
 export function startWatchers(everyMs = 60_000) {
   if (watchTimer) return;
@@ -354,10 +372,14 @@ export function metrics() {
       schedule: `${String(cfg.hour).padStart(2, '0')}:${String(cfg.minute).padStart(2, '0')} Asia/Yekaterinburg`,
       sendTelegram: cfg.sendTelegram,
       offboxLastOkAt: lastOffboxOkMs() ? new Date(lastOffboxOkMs()!).toISOString() : null,
+      offboxConfigured: offboxMissing().length === 0,
+      offboxMissing: offboxMissing(),
+      restoreDrill: lastDrill(),
       directory: cfg.dir,
       last: files[0] ? { name: files[0].name, bytes: files[0].bytes, createdAt: stampIso(stampToMs(files[0].name) ?? files[0].mtimeMs) } : null,
       nextAt: stampIso(plan.run ? Date.now() : Date.now() + plan.waitMs),
     },
+    perf: { ...perfStats(), cacheEntries: cacheSize() },
     alerts: {
       enabled: alertsEnabled(),
       cooldownSec: Math.round(policy.cooldownMs / 1000),
