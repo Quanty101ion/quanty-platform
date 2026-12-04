@@ -37,7 +37,7 @@ import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
 import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio, portfolioLinks } from './portfolio.ts';
-import { verifyTelegramLogin, readSession, signSession, sessionCookie, getAbout, setAbout, isSiteHost, botUsername, crossLinks, siteUrl } from './site.ts';
+import { verifyTelegramLogin, readSession, signSession, sessionCookie, getAbout, setAbout, isSiteHost, botUsername, crossLinks, siteUrl, DOSSIER } from './site.ts';
 import { handleAdminMod } from './admin-mod.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
@@ -312,7 +312,7 @@ export const server = createServer(async (req, res) => {
     // Website: links, About, Telegram Login session; admin (owner id only) edits the portfolio and About.
     if (p === '/api/site' || p.startsWith('/api/site/')) {
       const me = readSession(req.headers.cookie);
-      if (m === 'GET' && p === '/api/site') return json(res, 200, { links: { ...portfolioLinks(), ...crossLinks() }, about: getAbout(), me, bot: botUsername(), login: !!process.env.TELEGRAM_BOT_TOKEN });
+      if (m === 'GET' && p === '/api/site') return json(res, 200, { links: { ...portfolioLinks(), ...crossLinks() }, about: getAbout(), dossier: DOSSIER, me, bot: botUsername(), login: !!process.env.TELEGRAM_BOT_TOKEN });
       if (m !== 'POST' && m !== 'GET') return json(res, 405, { error: 'method not allowed' });
       if (m === 'POST' && req.headers['x-site-csrf'] !== '1') return json(res, 403, { error: 'csrf' });
       if (m === 'POST' && p === '/api/site/login') {

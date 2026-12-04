@@ -104,6 +104,22 @@ export function readSession(cookieHeader: string | undefined, now = Date.now()):
 export const sessionCookie = (value: string, maxAgeSec: number) =>
   `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
 
+// ---------- Кванти's canon dossier (About page) ----------
+export type DossierRow = { key: string; ru: string; en: string; valueRu: string; valueEn: string; swatch?: string };
+/** Canon look of Кванти, shown on the About page (RU/EN). Swatch = colour chip next to the value. */
+export const DOSSIER: DossierRow[] = [
+  { key: 'name', ru: 'Имя', en: 'Name', valueRu: 'Кванти', valueEn: 'Quanty' },
+  { key: 'species', ru: 'Вид', en: 'Species', valueRu: 'антропоморфный лис, взрослый', valueEn: 'anthro fox, adult' },
+  { key: 'height', ru: 'Рост', en: 'Height', valueRu: '170 см', valueEn: '170 cm (5′7″)' },
+  { key: 'build', ru: 'Телосложение', en: 'Build', valueRu: 'стройное', valueEn: 'slim' },
+  { key: 'fur', ru: 'Мех', en: 'Fur', valueRu: 'в основном белый', valueEn: 'mostly white', swatch: '#f4f1fb' },
+  { key: 'hair', ru: 'Волосы', en: 'Hair', valueRu: 'чёрные, с чёлкой', valueEn: 'black, with a bang', swatch: '#121016' },
+  { key: 'eyes', ru: 'Глаза', en: 'Eyes', valueRu: 'фиолетовые', valueEn: 'purple', swatch: '#8b5cf6' },
+  { key: 'tail', ru: 'Хвост', en: 'Tail', valueRu: 'чёрный с белым кончиком', valueEn: 'black with a white tip', swatch: '#121016' },
+  { key: 'outfit', ru: 'Одежда', en: 'Outfit', valueRu: 'чёрное расстёгнутое худи, белая футболка', valueEn: 'open black hoodie, white tee' },
+  { key: 'accessory', ru: 'Аксессуар', en: 'Accessory', valueRu: 'фиолетовый кристалл-кулон', valueEn: 'purple crystal pendant', swatch: '#a855f7' },
+];
+
 // ---------- About page ----------
 export const ABOUT_MAX = 4000;
 const DEFAULT_ABOUT = {

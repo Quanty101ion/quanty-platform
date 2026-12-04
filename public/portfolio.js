@@ -6,7 +6,7 @@
     ru: { title: 'Кванти', subtitle: 'портфолио артов', lead: 'Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.', hello: 'Привет! Это Кванти',
       homeTab: 'Главная', gallery: 'Галерея', aboutTab: 'Обо мне', adminTab: 'Админка', empty: 'Скоро здесь появятся арты.', noMatch: 'По этому фильтру артов нет.', more: 'Показать ещё', post: 'Пост в Telegram', close: 'Закрыть', links: 'Соцсети',
       all: 'Все', themes: 'Тема', season: 'Сезон', bot: 'Открыть бота', miniApp: 'Mini App', discord: 'Discord', tg: 'Telegram-канал', arts: 'артов', artsStat: 'артов в галерее', themesStat: 'тем',
-      latest: 'Новые арты', allArts: 'Вся галерея', skip: 'К содержимому', fullscreen: 'На весь экран', prev: 'Назад', next: 'Вперёд', of: 'из', art: 'Арт',
+      latest: 'Новые арты', dossier: 'Досье', dossierLead: 'Канон внешности: так Кванти выглядит на каждом арте.', findMe: 'Где меня найти', tgSub: 'новые арты первыми', dcSub: 'сервер Quanty family', boostySub: 'поддержать', allArts: 'Вся галерея', skip: 'К содержимому', fullscreen: 'На весь экран', prev: 'Назад', next: 'Вперёд', of: 'из', art: 'Арт',
       themeAuto: 'Авто', themeDark: 'Тёмная', themeLight: 'Светлая', themeAria: 'Тема оформления', sections: 'Разделы',
       error: 'Не удалось загрузить. Обнови страницу.', docTitle: 'Кванти — портфолио артов', login: 'Войти через Telegram:', hi: 'Ты вошёл как', logout: 'Выйти', admin: 'админ',
       adminLead: 'Видно только тебе (вход через Telegram, ID владельца).', aboutEdit: 'Текст «Обо мне»', save: 'Сохранить', saved: 'Сохранено ✅', artsEdit: 'Арты на сайте',
@@ -14,7 +14,7 @@
     en: { title: 'Quanty', subtitle: 'art portfolio', lead: 'Quanty’s art. New pieces drop on the Telegram channel, Discord and X.', hello: 'Hi! I’m Quanty',
       homeTab: 'Home', gallery: 'Gallery', aboutTab: 'About', adminTab: 'Admin', empty: 'Art is coming soon.', noMatch: 'No arts match this filter.', more: 'Show more', post: 'Telegram post', close: 'Close', links: 'Socials',
       all: 'All', themes: 'Theme', season: 'Season', bot: 'Open the bot', miniApp: 'Mini App', discord: 'Discord', tg: 'Telegram channel', arts: 'arts', artsStat: 'arts in the gallery', themesStat: 'themes',
-      latest: 'New arts', allArts: 'Full gallery', skip: 'Skip to content', fullscreen: 'Fullscreen', prev: 'Previous', next: 'Next', of: 'of', art: 'Art',
+      latest: 'New arts', dossier: 'Dossier', dossierLead: 'Canon look: this is how Quanty appears in every art.', findMe: 'Find me', tgSub: 'new arts first', dcSub: 'Quanty family server', boostySub: 'support me', allArts: 'Full gallery', skip: 'Skip to content', fullscreen: 'Fullscreen', prev: 'Previous', next: 'Next', of: 'of', art: 'Art',
       themeAuto: 'Auto', themeDark: 'Dark', themeLight: 'Light', themeAria: 'Colour theme', sections: 'Sections',
       error: 'Could not load. Refresh the page.', docTitle: 'Quanty — art portfolio', login: 'Log in with Telegram:', hi: 'Logged in as', logout: 'Log out', admin: 'admin',
       adminLead: 'Only you see this (Telegram login, owner id).', aboutEdit: '“About” text', save: 'Save', saved: 'Saved ✅', artsEdit: 'Arts on the site',
@@ -34,7 +34,7 @@
   var reduced = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   var IG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><path d="M17.5 6.5h.01"/></svg>';
   var bust = 0, arts = [], page = 0, hasMore = true, total = 0, cur = -1, loading = false, tag = '', season = '', filters = { season: [], theme: [] }, allTotal = 0;
-  var site = { links: null, about: { ru: '', en: '' }, me: null, bot: 'Quanty101bot', login: false };
+  var site = { links: null, about: { ru: '', en: '' }, dossier: [], me: null, bot: 'Quanty101bot', login: false };
   // Season decor (season.js) reads the language from window.QI.
   var langHooks = [];
   window.QI = { get lang() { return lang; }, onChange: function (f) { langHooks.push(f); } };
@@ -77,28 +77,47 @@
     document.title = t('docTitle');
     document.querySelectorAll('[data-t]').forEach(function (el) { el.textContent = t(el.getAttribute('data-t')); });
     var b = $('langBtn').children; b[0].className = lang === 'ru' ? 'on' : ''; b[1].className = lang === 'en' ? 'on' : '';
-    $('links').setAttribute('aria-label', t('links')); $('footLinks').setAttribute('aria-label', t('links')); $('nav').setAttribute('aria-label', t('sections'));
+    $('links').setAttribute('aria-label', t('links')); $('footLinks').setAttribute('aria-label', t('links')); $('socialsAbout').setAttribute('aria-label', t('links')); $('nav').setAttribute('aria-label', t('sections'));
     $('viewClose').setAttribute('aria-label', t('close')); $('viewFs').setAttribute('aria-label', t('fullscreen'));
     $('prev').setAttribute('aria-label', t('prev')); $('next').setAttribute('aria-label', t('next'));
     $('count').textContent = total ? total + ' ' + t('arts') : '';
     $('aboutText').textContent = (site.about && site.about[lang]) || '';
     document.querySelectorAll('[data-route]').forEach(function (a) { if (a.tagName === 'A') a.setAttribute('href', hrefOf(a.dataset.route)); });
-    paintLinks(); paintChips(); paintStats(); paintLogin(); paintTheme();
+    paintLinks(); paintDossier(); paintChips(); paintStats(); paintLogin(); paintTheme();
     langHooks.forEach(function (f) { try { f(lang); } catch (e) {} });
   }
   function linkHtml(i) { return '<a class="pf-link ' + (i[3] || '') + '" href="' + esc(safe(i[0])) + '" target="_blank" rel="noopener">' + i[1] + '<span>' + esc(i[2]) + '</span></a>'; }
+  // Brand icons that are not in icons.js (VK and Boosty are letter marks, no external assets).
+  var VK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.8 17.6C6.6 17.6 3.1 13.4 3 6.4h3.1c.1 5.1 2.4 7.3 4.1 7.7V6.4h2.9v4.4c1.8-.2 3.6-2.2 4.2-4.4h2.9c-.5 2.7-2.5 4.7-3.9 5.5 1.4.7 3.7 2.4 4.6 5.7h-3.2c-.7-2.2-2.4-3.9-4.6-4.1v4.1h-.3z"/></svg>';
+  var BOOSTY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7.5 3h3.3l-1.2 4.2c.6-.2 1.2-.3 1.9-.3 3.2 0 5.3 2.2 4.6 5.6-.8 4-4.3 6.5-8.2 6.5-3.5 0-5.4-2.2-4.6-5.9zm1.7 7.3-.9 3.2c-.3 1.4.4 2.3 1.7 2.3 1.5 0 2.8-1 3.1-2.5.3-1.4-.4-2.3-1.7-2.3-.8 0-1.5.4-2.2-.7z"/></svg>';
+  /** Social profiles from /api/site links (configured on the server; nothing is hard-coded here). */
+  function socials() {
+    var links = site.links || {};
+    return [
+      ['tg', links.telegram, px('telegram'), t('tg'), t('tgSub')],
+      ['dc', links.discord, px('discord'), 'Discord', t('dcSub')],
+      ['vk', links.vk, VK, links.vkName || 'Quanty family', 'VK'],
+      ['ig', links.instagram, IG, 'Instagram', '@quanty_101_ion'],
+      ['x', links.x, px('x'), 'X', '@Quanty_101_ion'],
+      ['boosty', links.boosty, BOOSTY, 'Boosty', t('boostySub')]
+    ].filter(function (i) { return safe(i[1]); });
+  }
+  function socialHtml(i) {
+    return '<a class="pf-soc ' + i[0] + '" href="' + esc(safe(i[1])) + '" target="_blank" rel="noopener me"><span class="ic">' + i[2] + '</span><span><b>' + esc(i[3]) + '</b><small>' + esc(i[4]) + '</small></span></a>';
+  }
   function paintLinks() {
     var links = site.links; if (!links) return;
     var cta = [[links.bot, px('telegram'), t('bot'), 'main'], [links.miniApp, '🚀', t('miniApp'), ''], [links.discord, px('discord'), t('discord'), '']];
     $('cta').innerHTML = cta.filter(function (i) { return safe(i[0]); }).map(linkHtml).join('');
-    var items = [
-      [links.telegram, px('telegram'), t('tg')],
-      [links.x, px('x'), '@Quanty_101_ion'],
-      [links.instagram, IG, '@quanty_101_ion'],
-      [links.vk, '<span class="vk">VK</span>', links.vkName || 'Quanty family']
-    ].filter(function (i) { return safe(i[0]); });
-    $('links').innerHTML = items.map(linkHtml).join('');
-    $('footLinks').innerHTML = items.concat([[links.discord, px('discord'), 'Discord']]).filter(function (i) { return safe(i[0]); }).map(linkHtml).join('');
+    var html = socials().map(socialHtml).join('');
+    $('links').innerHTML = html; $('footLinks').innerHTML = html; $('socialsAbout').innerHTML = html;
+  }
+  function paintDossier() {
+    var rows = site.dossier || [];
+    $('facts').innerHTML = rows.map(function (r, i) {
+      return '<div class="pf-fact" style="animation-delay:' + (reduced ? 0 : i * 40) + 'ms"><dt>' + esc(lang === 'en' ? r.en : r.ru) + '</dt><dd>' +
+        (r.swatch && /^#[0-9a-f]{6}$/i.test(r.swatch) ? '<i class="pf-sw" style="background:' + r.swatch + '"></i>' : '') + esc(lang === 'en' ? r.valueEn : r.valueRu) + '</dd></div>';
+    }).join('');
   }
   function paintStats() {
     var n = allTotal || 0, th = (filters.theme || []).length + (filters.season || []).length;
@@ -303,7 +322,7 @@
   $('foot').textContent = '© ' + new Date().getFullYear() + ' Quanty';
   try { if (window.PX) PX.hydrate(); } catch (e) {}
   fetch('/api/site', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-    if (j) { site = { links: j.links, about: j.about || site.about, me: j.me, bot: j.bot || site.bot, login: !!j.login }; }
+    if (j) { site = { links: j.links, about: j.about || site.about, dossier: j.dossier || [], me: j.me, bot: j.bot || site.bot, login: !!j.login }; }
     paintStatic(); route();
   }).catch(function () { paintStatic(); route(); });
   paintStatic(); route();

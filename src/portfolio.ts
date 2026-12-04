@@ -39,7 +39,9 @@ export function isAdult(tags: string[], blocked = blockedTags()): boolean {
   });
 }
 
-export type Links = { telegram: string; discord: string; x: string; instagram: string; vk: string; vkName: string; miniApp: string; bot: string; site: string };
+export type Links = { telegram: string; discord: string; x: string; instagram: string; vk: string; vkName: string; boosty: string; miniApp: string; bot: string; site: string };
+/** An https:// URL from env, else ''. */
+const httpsOr = (v: unknown) => { const s = String(v || '').trim(); return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : ''; };
 /** Social links. Overridable by env; defaults are Quanty's public profiles. */
 export function portfolioLinks(env = process.env): Links {
   const ch = getChannel();
@@ -52,6 +54,8 @@ export function portfolioLinks(env = process.env): Links {
     instagram: String(env.PORTFOLIO_INSTAGRAM_URL || '').trim() || 'https://www.instagram.com/quanty_101_ion/',
     vk: String(env.PORTFOLIO_VK_URL || '').trim() || 'https://vk.ru/quanty__family',
     vkName: 'Quanty family',
+    // No default: the button appears only when PORTFOLIO_BOOSTY_URL is set (https://boosty.to/<name>).
+    boosty: httpsOr(env.PORTFOLIO_BOOSTY_URL),
     miniApp: crossLinks(env).miniApp,
     bot: `https://t.me/${bot}`,
     site: crossLinks(env).site,
