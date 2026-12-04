@@ -22,13 +22,15 @@ import { isTelegramOwner } from './auth.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { logError } from './net.ts';
 import { onArtPublished } from './features.ts';
-import { generalChatId, GENERAL_PERMISSIONS } from './community-chats.ts';
+import { generalChatId, adminChatId, GENERAL_PERMISSIONS } from './community-chats.ts';
 import { formatRuleList } from './chat-rules.ts';
 import { themeByCalendar, type ThemeKey } from './season-theme.ts';
 import { parseWeekTopAt, slotOnOrBefore, weekKeyFrom } from './weektop.ts';
-import { isXpOptedOut } from './community.ts';
+import { isXpOptedOut, awardXp } from './community.ts';
 import { recordEvent, stopwordCheck, rankAfterCount, rankTag, moreGroupCommand, moreTick } from './community-more.ts';
 import { badwordCheck, badwordsOn, SEED_COUNT } from './badwords.ts';
+import { noteJoin, raidActive, isRaider, tgHasLink, raidEnded, raidStartHtml, raidEndHtml } from './antiraid.ts';
+import { logMod } from './modlog.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS chat_captcha (
@@ -83,7 +85,7 @@ export const captchaHtml = (u: { id: number; name: string }, secs: number) =>
 
 /** A real person joined the general chat: mute and ask. Returns true when a captcha was started. */
 export async function captchaOnJoin(chatId: number, user: any, now = Date.now()): Promise<boolean> {
-  if (!captchaOn() || !user?.id || user.is_bot) return false;
+  if (!(captchaOn() || raidActive('tg', now)) || !user?.id || user.is_bot) return false;
   const general = generalChatId();
   if (!general || chatId !== general) return false;
   const uid = Number(user.id);
@@ -345,6 +347,8 @@ export function countMessage(m: any, now = Date.now()): boolean {
     db.prepare('INSERT INTO act_names (user_id, name, updated) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, updated = excluded.updated').run(uid, nameOf(from).slice(0, 40) || String(uid), now);
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* ignore */ } logError('activity', e); return false; }
+  // CHAT_XP=1: the general chat feeds the same XP/levels as Discord messages (linked accounts share one profile)
+  if (flag('CHAT_XP')) awardXp(`tg:${uid}`, 'tg_chat_message', { name: nameOf(from) });
   return true;
 }
 export function topRows(chat: number, scope: 'week' | 'all', now = Date.now(), limit = 10): { user_id: number; name: string; n: number }[] {
@@ -493,13 +497,34 @@ export async function ownerExtrasCommand(text: string, channel: { id: number; us
   return null;
 }
 
+// ================= anti-raid =================
+async function adminSay(html: string) {
+  const adm = adminChatId();
+  if (adm) await send(adm, html).catch(() => {});
+}
+export async function raidJoin(uid: string, now: number) {
+  if (noteJoin('tg', uid, now) === 'start') { console.log('[antiraid] tg raid mode on'); await adminSay(raidStartHtml('tg')); }
+}
+/** During a raid, links from people who joined during it are deleted silently (logged). */
+async function raidLinkCheck(m: any, general: number, now: number): Promise<boolean> {
+  const from = m.from;
+  if (!from?.id || from.is_bot || m.sender_chat || isTelegramOwner(from.id)) return false;
+  if (!raidActive('tg', now) || !isRaider('tg', String(from.id), now) || !tgHasLink(m)) return false;
+  await api('deleteMessage', { chat_id: general, message_id: m.message_id }).catch(() => {});
+  logMod({ platform: 'tg', chatId: general, userId: from.id, name: nameOf(from), action: 'delete', reason: 'анти-рейд: ссылка от новичка / anti-raid: link from a newcomer', ts: now });
+  return true;
+}
+export async function raidTick(now = Date.now()) {
+  for (const p of raidEnded(now)) await adminSay(raidEndHtml(p));
+}
+
 /** A message of the general chat that the guard did not remove. Returns true when it was a command we answered. */
 export async function extrasMessage(m: any, channel: { id: number; username?: string | null } | null, now = Date.now()): Promise<boolean> {
   const general = generalChatId();
   if (!general || m?.chat?.id !== general) return false;
   try {
     if (Array.isArray(m.new_chat_members)) {
-      for (const u of m.new_chat_members) { if (!u?.is_bot && u?.id) recordEvent('join', now, Number(u.id)); await captchaOnJoin(general, u, now); }
+      for (const u of m.new_chat_members) { if (!u?.is_bot && u?.id) { recordEvent('join', now, Number(u.id)); await raidJoin(String(u.id), now); } await captchaOnJoin(general, u, now); }
       return false;
     }
     if (m.left_chat_member?.id) captchaForget(general, Number(m.left_chat_member.id));
@@ -519,6 +544,7 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
       }
     }
     if (c && await moreGroupCommand(m, general, now)) return true;
+    if (await raidLinkCheck(m, general, now)) return true;
     if (await badwordCheck(m, general, now)) return true;
     if (await stopwordCheck(m, general, now)) return true;
     const from = m.from;
@@ -538,7 +564,7 @@ export async function extrasChatMember(cm: any, now = Date.now()): Promise<void>
   if (!user?.id) return;
   const IN = ['member', 'restricted', 'administrator', 'creator'];
   try {
-    if (!IN.includes(om.status) && nm.status === 'member') { if (!user.is_bot) recordEvent('join', now, Number(user.id)); await captchaOnJoin(general, user, now); }
+    if (!IN.includes(om.status) && nm.status === 'member') { if (!user.is_bot) { recordEvent('join', now, Number(user.id)); await raidJoin(String(user.id), now); } await captchaOnJoin(general, user, now); }
     if (['left', 'kicked'].includes(nm.status)) captchaForget(general, Number(user.id));
   } catch (e) { logError('captcha', e); }
 }
@@ -559,6 +585,7 @@ export async function extrasTick(now = Date.now()) {
     await dailyTick(now);
     await weeklyTick(now);
     await moreTick(now);
+    await raidTick(now);
   } catch (e) { logError('community-extras', e); } finally { busy = false; }
 }
 export function stopExtras() { if (timer) clearInterval(timer); timer = null; }
