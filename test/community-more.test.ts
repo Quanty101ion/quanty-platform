@@ -81,12 +81,21 @@ test('stopwords: owner edits in DM only, delete + warn, repeat mutes, owner/admi
   replies.getChatMember = () => ({ ok: true, result: { status: 'member' } });
   assert.ok(await x.extrasMessage(gmsg(7, 'зайди в казино', { message_id: 33 }), null, NOW));
   assert.strictEqual(used('deleteMessage')[0].body.message_id, 33);
-  assert.match(used('sendMessage')[0].body.text, /запрещённое слово/);
+  const warnChat = used('sendMessage').find(c => c.body.chat_id === GEN)!.body.text;
+  assert.match(warnChat, /Причина: запрещённое слово · Слово: «казино»/);
+  assert.match(warnChat, /Reason: banned word · Word: «казино»/);
+  const warnAdm = used('sendMessage').find(c => c.body.chat_id === ADM)!;
+  assert.match(warnAdm.body.text, /Слово: «казино»/);
   assert.strictEqual(used('restrictChatMember').length, 0);
   // repeat -> mute 10 min
   calls = [];
   await x.extrasMessage(gmsg(7, 'казино опять'), null, NOW + 1000);
   assert.strictEqual(used('restrictChatMember')[0].body.until_date, Math.floor((NOW + 1000) / 1000) + 600);
+  const muteChat = used('sendMessage').find(c => c.body.chat_id === GEN)!.body.text;
+  assert.match(muteChat, /мут на 10 мин\.\nПричина: запрещённое слово · Слово: «казино»/);
+  assert.match(muteChat, /Reason: banned word · Word: «казино»/);
+  const muteAdm = used('sendMessage').find(c => c.body.chat_id === ADM)!;
+  assert.match(muteAdm.body.text, /Слово: «казино»/);
   // third -> 1 h
   calls = [];
   await x.extrasMessage(gmsg(7, 'казино'), null, NOW + 2000);

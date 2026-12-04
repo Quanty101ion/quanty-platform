@@ -78,7 +78,7 @@ test('false positives: safe words from the brief, community words, lookalikes', 
   for (const t of safe) assert.ok(!b.isBadText(t), 'false positive: ' + t);
 });
 
-test('punishment: delete, 14-day ban with until_date, bilingual notice auto-deleted, admin log without the word; skips owner/admins/bots/channel', async () => {
+test('punishment: delete, 14-day ban with until_date, bilingual notice auto-deleted, reason AND exact word in chat notice and admin alert; skips owner/admins/bots/channel', async () => {
   reset();
   replies.getChatMember = () => ({ ok: true, result: { status: 'member' } });
   assert.ok(await x.extrasMessage(gmsg(7, 'ну пиздец какой арт'), null, NOW));
@@ -95,9 +95,11 @@ test('punishment: delete, 14-day ban with until_date, bilingual notice auto-dele
   assert.match(chatN.body.text, /14/);
   assert.ok(admN.body.text.indexOf('14 дней') < admN.body.text.indexOf('14-day'));
   assert.ok(admN.body.text.includes('7'));
-  // the word itself is not in any outgoing text or in what we would log
-  const dumped = JSON.stringify(calls);
-  assert.doesNotMatch(dumped, /пизд/i);
+  // reason and the exact word are in both the chat notice and the admins-chat alert, RU and EN
+  for (const t of [chatN.body.text, admN.body.text]) {
+    assert.match(t, /Причина: мат или 18\+ · Слово: «пиздец»/);
+    assert.match(t, /Reason: profanity or 18\+ language · Word: «пиздец»/);
+  }
   // notice auto-deleted (delay 0 in tests)
   assert.ok(used('deleteMessage').some(c => c.body.message_id !== 44));
   // skips
@@ -113,6 +115,25 @@ test('punishment: delete, 14-day ban with until_date, bilingual notice auto-dele
   await x.extrasMessage(gmsg(11, 'пиздец'), null, NOW);
   assert.strictEqual(used('banChatMember').length, 0);
   process.env.CHAT_BADWORDS = '1';
+});
+
+test('findBadWord returns the exact typed token (case kept, separators kept, punctuation trimmed, html-escaped in notices)', async () => {
+  reset();
+  assert.strictEqual(b.findBadWord('ну ПиЗдЕц!!! какой'), 'ПиЗдЕц');
+  assert.strictEqual(b.findBadWord('смотри f.u.c.k это'), 'f.u.c.k');
+  assert.strictEqual(b.findBadWord('х*й'), 'х*й');
+  assert.strictEqual(b.findBadWord('привет как дела'), null);
+  assert.strictEqual(b.findBadWord(''), null);
+  b.badwordCommand('add foobarxyz');
+  assert.strictEqual(b.findBadWord('смотрите Foobarxyz скорее'), 'Foobarxyz');
+  assert.ok((b.findBadWord('а' .repeat(1) + 'хуй' + 'я'.repeat(80)) || '').length <= 40);
+  assert.strictEqual(b.isBadText('иди нахуй'), true);
+  // a hostile token cannot inject markup into the notice
+  calls = [];
+  replies.getChatMember = () => ({ ok: true, result: { status: 'member' } });
+  await x.extrasMessage(gmsg(21, 'x <b>хуй</b>'), null, NOW);
+  const t = used('sendMessage').find(c => c.body.chat_id === GEN)!.body.text;
+  assert.doesNotMatch(t, /<b>хуй/);
 });
 
 test('strict list takes priority over a regular stopword (ban, not a warning)', async () => {

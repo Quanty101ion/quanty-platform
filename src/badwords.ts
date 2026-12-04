@@ -1,8 +1,8 @@
 /**
  * Strict mat / 18+ filter for the general chat (CHAT_BADWORDS=1, default off).
- * Built-in roots are never printed in logs. Owner extras live in table badword_extra; /badword add|remove|list in DM.
+ * Built-in roots are never printed in server logs. Owner extras live in table badword_extra; /badword add|remove|list in DM.
  * Hit: delete the message, banChatMember for 14 days (until_date, Telegram auto-unbans), short bilingual notice
- * (auto-deleted after BADWORD_NOTICE_SECONDS, default 60), a line in the admins chat without the word.
+ * (auto-deleted after BADWORD_NOTICE_SECONDS, default 60), an admins-chat line; both show the reason and the exact word.
  * Owner, admins, bots and channel posts are skipped.
  */
 import { db } from './db.ts';
@@ -134,17 +134,25 @@ function tokenHits(w: string, extra: string[]): boolean {
 
 const extraRoots = (): string[] => (db.prepare('SELECT word FROM badword_extra').all() as any[]).map(r => normalizeForms(String(r.word))[0]).filter(Boolean);
 
-/** True when the text contains a seeded or extra root. Never returns the matched word. */
-export function isBadText(text: string, extra: string[] = extraRoots()): boolean {
+const TOKEN_SPLIT = /[^\p{L}\p{N}*.\-_]+/u;
+/** Exact word (as the user typed it, trimmed, max 40 chars) that triggered the filter, or null. */
+export function findBadWord(text: string, extra: string[] = extraRoots()): string | null {
   const raw = String(text || '');
-  if (!raw) return false;
+  if (!raw) return null;
   // keep * . - _ inside a token so "х*й" / "f.u.c.k" stay one piece
-  const parts = raw.toLowerCase().split(/[^\p{L}\p{N}*.\-_]+/u).filter(Boolean);
-  for (const p of parts) {
-    for (const f of normalizeForms(p)) if (tokenHits(f, extra)) return true;
+  for (const orig of raw.split(TOKEN_SPLIT).filter(Boolean)) {
+    for (const f of normalizeForms(orig.toLowerCase())) {
+      if (tokenHits(f, extra)) {
+        const shown = orig.replace(/^[.\-_]+|[.\-_]+$/g, '') || orig;
+        return [...shown].slice(0, 40).join('');
+      }
+    }
   }
-  // "х*у*й" already handled per token via stripSep; "нахуй" as one token too
-  return false;
+  return null;
+}
+/** True when the text contains a seeded or extra root. */
+export function isBadText(text: string, extra: string[] = extraRoots()): boolean {
+  return findBadWord(text, extra) !== null;
 }
 
 export function extraList(): { id: number; word: string }[] {
@@ -190,11 +198,12 @@ const timers = new Set<ReturnType<typeof setTimeout>>();
 export const _resetBadwords = () => { adminCache.clear(); for (const t of timers) clearTimeout(t); timers.clear(); };
 onShutdown(() => { for (const t of timers) clearTimeout(t); timers.clear(); }, 'badwords');
 
-function noticeHtml(name: string): string {
-  return `🚫 ${name}: мат или 18+ — бан на 14 дней.\n\n🇬🇧 ${name}: profanity or 18+ language — banned for 14 days.`;
+const q = (w: string) => `«${h(w)}»`;
+function noticeHtml(name: string, word: string): string {
+  return `🚫 ${name}: бан на 14 дней.\nПричина: мат или 18+ · Слово: ${q(word)}\n\n🇬🇧 ${name}: banned for 14 days.\nReason: profanity or 18+ language · Word: ${q(word)}`;
 }
-function adminHtml(name: string, uid: number): string {
-  return `🚫 Бан на 14 дней в общем чате: ${name} (<code>${uid}</code>). Причина: мат или 18+ (слово не записываю).\n🇬🇧 14-day ban in the general chat: ${name} (<code>${uid}</code>). Reason: profanity or 18+ (the word is not logged).`;
+function adminHtml(name: string, uid: number, word: string): string {
+  return `🚫 Бан на 14 дней в общем чате: ${name} (<code>${uid}</code>).\nПричина: мат или 18+ · Слово: ${q(word)}\n🇬🇧 14-day ban in the general chat: ${name} (<code>${uid}</code>).\nReason: profanity or 18+ language · Word: ${q(word)}`;
 }
 
 /** Returns true when the message was removed and the user banned. */
@@ -203,14 +212,15 @@ export async function badwordCheck(m: any, general: number, now = Date.now()): P
   const from = m.from;
   if (!from?.id || from.is_bot || m.sender_chat || m.is_automatic_forward || isTelegramOwner(from.id)) return false;
   const text = String(m.text || m.caption || '');
-  if (!text || !isBadText(text)) return false;
+  const word = text ? findBadWord(text) : null;
+  if (!word) return false;
   if (await isChatAdmin(general, Number(from.id), now)) return false;
   const uid = Number(from.id);
   const until = Math.floor(now / 1000) + BADWORD_BAN_S;
   await api('deleteMessage', { chat_id: general, message_id: m.message_id }).catch(() => {});
   await api('banChatMember', { chat_id: general, user_id: uid, until_date: until }).catch(() => {});
   const name = h(nameOf(from) || 'друг');
-  const sent = await api('sendMessage', { chat_id: general, text: noticeHtml(name), parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  const sent = await api('sendMessage', { chat_id: general, text: noticeHtml(name, word), parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
   const mid = sent?.ok ? Number(sent.result?.message_id) : 0;
   const wait = noticeSeconds() * 1000;
   if (mid) {
@@ -219,7 +229,7 @@ export async function badwordCheck(m: any, general: number, now = Date.now()): P
     else { const t = setTimeout(() => { timers.delete(t); del(); }, wait); t.unref?.(); timers.add(t); }
   }
   const adm = adminChatId();
-  if (adm) await api('sendMessage', { chat_id: adm, text: adminHtml(name, uid), parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(() => {});
-  console.log('[badword] 14d ban'); // the word is never logged
+  if (adm) await api('sendMessage', { chat_id: adm, text: adminHtml(name, uid, word), parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(() => {});
+  console.log('[badword] 14d ban'); // the word goes to the chat notice and the admins chat, not to the server log
   return true;
 }
