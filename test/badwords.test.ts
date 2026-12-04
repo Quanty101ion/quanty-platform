@@ -74,8 +74,30 @@ test('false positives: safe words from the brief, community words, lookalikes', 
     'class', 'pass', 'assistant', 'mass',
     'pussycat',
     'привет', 'как дела', 'новогодний арт', 'лиса',
+    'себе', 'тебе', 'хлеба', 'хлеб', 'небо', 'ребенок', 'ребёнок',
+    'оскорблять', 'употреблять', 'корабль', 'рубля', 'сабля', 'мебель', 'гребля', 'колебания',
   ];
   for (const t of safe) assert.ok(!b.isBadText(t), 'false positive: ' + t);
+  assert.strictEqual(b.findBadWord('это себе не подходит'), null);
+  assert.strictEqual(b.findBadWord('тебе написали'), null);
+  assert.ok(b.isSafeToken('себе'));
+  assert.ok(b.isSafeToken('ребёнок'));
+});
+
+test('empty and punctuation-only tokens never match', () => {
+  for (const t of ['', '   ', '\t\n', '...', '!!!', '???', '—', '***', '.', '-', '_', '.,;:!?', '  ...  ']) {
+    assert.strictEqual(b.findBadWord(t), null, 'empty/punct: ' + JSON.stringify(t));
+    assert.ok(!b.isBadText(t), 'isBadText empty/punct: ' + JSON.stringify(t));
+  }
+});
+
+test('obfuscated real swears still match; short ёб/еб is a whole token only', () => {
+  for (const t of ['еб', 'ёб', 'ЁБ', 'ну ёб', 'х*й', 'f.u.c.k', 'f*ck', 'хуууй', 'xуй', 'huy', 'писдец']) {
+    assert.ok(b.isBadText(t), 'should hit obfuscated/short: ' + t);
+  }
+  assert.ok(!b.isBadText('себе'));
+  assert.ok(!b.isBadText('хлеб'));
+  assert.ok(!b.isBadText('ребенок'));
 });
 
 test('punishment: delete, 14-day ban with until_date, bilingual notice auto-deleted, reason AND exact word in chat notice and admin alert; skips owner/admins/bots/channel', async () => {

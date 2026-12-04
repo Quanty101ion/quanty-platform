@@ -1,5 +1,9 @@
 /**
  * Strict mat / 18+ filter for the general chat (CHAT_BADWORDS=1, default off).
+ * Matching is by whole tokens (Unicode letters/digits), not substrings: ё→е, lower case, separators stripped,
+ * repeats collapsed, Latin lookalikes and translit folded to Cyrillic. Prefix stems (еба, хуй, пизд, бля, …)
+ * must start the token (after a real prefix like «за»/«на»); a short exact token list covers «ёб»/«еб».
+ * A whitelist (себе, тебе, хлеб, небо, ребёнок, корабль, …) blocks false hits such as peel("с")+"ебе".
  * Built-in roots are never printed in server logs. Owner extras live in table badword_extra; /badword add|remove|list in DM.
  * Hit: delete the message, banChatMember for ban_days (default 14, /mod set ban_days) (until_date, Telegram auto-unbans), short bilingual notice
  * (auto-deleted after BADWORD_NOTICE_SECONDS, default 60), an admins-chat line; both show the reason and the exact word.
@@ -52,9 +56,29 @@ const FLEX: string[] = [
 ];
 const ENG_END = ['', 's', 'es', 'ed', 'er', 'ers', 'ing', 'y'];
 const RU_END = ['', 'а', 'у', 'е', 'и', 'ы', 'о', 'й', 'я', 'ю', 'ой', 'ом', 'ов', 'ем', 'ах', 'ам', 'ями', 'ям', 'ей'];
-export const SEED_COUNT = PREFIX.length + FLEX.length;
+// Exact whole tokens only (after normalisation). "ёб"/"еб" must not match inside себе, хлеб, ребёнок.
+const EXACT: string[] = ['еб'];
+export const SEED_COUNT = PREFIX.length + FLEX.length + EXACT.length;
 
 const PRE = ['пере', 'пред', 'недо', 'бес', 'без', 'вос', 'воз', 'рас', 'раз', 'под', 'про', 'при', 'над', 'ото', 'обо', 'вы', 'во', 'за', 'до', 'от', 'об', 'из', 'ис', 'на', 'по', 'со', 'не', 'ни', 'у', 'с', 'о', 'в'];
+
+// Innocent whole words that would otherwise false-hit (e.g. peel("с")+"ебе" → prefix "ебе").
+const SAFE_RAW = [
+  'себе', 'себя', 'собой', 'собою',
+  'тебе', 'тебя', 'тобой', 'тобою',
+  'хлеб', 'хлеба', 'хлебу', 'хлебом', 'хлебе', 'хлебов', 'хлебам', 'хлебами', 'хлебах',
+  'небо', 'неба', 'небу', 'небом', 'небе', 'небеса', 'небес', 'небесам', 'небесами', 'небесах',
+  'оскорблять', 'оскорбляет', 'оскорблял', 'оскорбляла', 'оскорбление', 'оскорбления',
+  'употреблять', 'употребляет', 'употреблял', 'употребление',
+  'корабль', 'корабля', 'кораблю', 'кораблем', 'корабле', 'корабли', 'кораблей', 'кораблям', 'кораблями', 'кораблях',
+  'рубль', 'рубля', 'рублю', 'рублем', 'рубле', 'рубли', 'рублей', 'рублям', 'рублями', 'рублях',
+  'сабля', 'сабли', 'саблю', 'саблей', 'сабель', 'саблям', 'саблями', 'саблях',
+  'мебель', 'мебели', 'мебелью',
+  'гребля', 'гребли', 'гребле', 'греблю', 'греблей',
+  'колебание', 'колебания', 'колебанию', 'колебанием', 'колебании', 'колебаний', 'колебаниям', 'колебаниями', 'колебаниях',
+  'ребенок', 'ребенка', 'ребенку', 'ребенком', 'ребенке', 'дети',
+];
+const SAFE = new Set(SAFE_RAW.map(w => w.replace(/ё/g, 'е')));
 
 const LOOK: Record<string, string> = {
   a: 'а', e: 'е', o: 'о', p: 'р', c: 'с', x: 'х', y: 'у', k: 'к', h: 'н', b: 'в', m: 'м', t: 'т',
@@ -123,8 +147,19 @@ function flexHit(w: string, root: string): boolean {
   const ends = /[a-z]/.test(root) ? ENG_END : RU_END;
   return ends.some(e => w === root + e);
 }
+function isSafeForm(w: string): boolean {
+  const x = w.replace(/ё/g, 'е');
+  return SAFE.has(x) || SAFE.has(collapse(x));
+}
+/** True when the typed token (before prefix-peeling) is a known innocent word. */
+export function isSafeToken(raw: string): boolean {
+  if (!raw) return false;
+  if (isSafeForm(basic(raw))) return true;
+  return normalizeForms(raw).some(isSafeForm);
+}
 function tokenHits(w: string, extra: string[]): boolean {
   if (w.length < 2) return false;
+  if (EXACT.includes(w)) return true;
   const forms = peel(w);
   for (const f of forms) {
     if (PREFIX.some(r => f.startsWith(r))) return true;
@@ -155,7 +190,9 @@ export function findBadWord(text: string, extra: string[] = extraRoots(), phrase
   if (ph) return ph;
   // keep * . - _ inside a token so "х*й" / "f.u.c.k" stay one piece
   for (const orig of raw.split(TOKEN_SPLIT).filter(Boolean)) {
+    if (isSafeToken(orig)) continue;
     for (const f of normalizeForms(orig.toLowerCase())) {
+      if (isSafeForm(f)) continue;
       if (tokenHits(f, extra)) {
         const shown = orig.replace(/^[.\-_]+|[.\-_]+$/g, '') || orig;
         return [...shown].slice(0, 40).join('');
