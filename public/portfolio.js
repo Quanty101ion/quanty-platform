@@ -6,7 +6,7 @@
     ru: { title: 'Кванти', subtitle: 'портфолио артов', lead: 'Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.', hello: 'Привет! Это Кванти',
       homeTab: 'Главная', gallery: 'Галерея', aboutTab: 'Обо мне', adminTab: 'Админка', empty: 'Скоро здесь появятся арты.', noMatch: 'По этому фильтру артов нет.', more: 'Показать ещё', post: 'Пост в Telegram', close: 'Закрыть', links: 'Соцсети',
       all: 'Все', themes: 'Тема', season: 'Сезон', bot: 'Открыть бота', miniApp: 'Mini App', discord: 'Discord', tg: 'Telegram-канал', arts: 'артов', artsStat: 'артов в галерее', themesStat: 'тем',
-      latest: 'Новые арты', cabTab: 'Кабинет', cabLead: 'Войди через Telegram, чтобы видеть свой уровень и XP из бота и собирать избранные арты. Избранное общее с Mini App.', cabNoLogin: 'Вход сейчас недоступен. Уровень и избранное есть в Mini App.', favs: 'Избранные арты', favEmpty: 'Пока пусто. Нажми ♡ на арте в галерее.', achs: 'Достижения', cabMore: 'Больше в Mini App', favAdd: 'В избранное', favOn: 'В избранном', level: 'Уровень', xpLeft: 'XP до уровня', weekXp: 'XP за неделю', streak: 'дней подряд', favStat: 'в избранном', dcLinked: 'Discord привязан', optedOut: 'XP выключен в боте', dossier: 'Досье', dossierLead: 'Канон внешности: так Кванти выглядит на каждом арте.', findMe: 'Где меня найти', tgSub: 'новые арты первыми', dcSub: 'сервер Quanty family', boostySub: 'поддержать', allArts: 'Вся галерея', skip: 'К содержимому', fullscreen: 'На весь экран', prev: 'Назад', next: 'Вперёд', of: 'из', art: 'Арт',
+      latest: 'Новые арты', news: 'Новости канала', newsMore: 'Все посты в Telegram', newsOpen: 'Открыть пост', newsMedia: 'с медиа', newsEdit: 'Новости на сайте', newsLead: 'Последние посты канала. Скрытые не показываются на главной.', hide: 'скрыть', show: 'показать', share: 'Поделиться', copied: 'Ссылка скопирована ✅', cabTab: 'Кабинет', cabLead: 'Войди через Telegram, чтобы видеть свой уровень и XP из бота и собирать избранные арты. Избранное общее с Mini App.', cabNoLogin: 'Вход сейчас недоступен. Уровень и избранное есть в Mini App.', favs: 'Избранные арты', favEmpty: 'Пока пусто. Нажми ♡ на арте в галерее.', achs: 'Достижения', cabMore: 'Больше в Mini App', favAdd: 'В избранное', favOn: 'В избранном', level: 'Уровень', xpLeft: 'XP до уровня', weekXp: 'XP за неделю', streak: 'дней подряд', favStat: 'в избранном', dcLinked: 'Discord привязан', optedOut: 'XP выключен в боте', dossier: 'Досье', dossierLead: 'Канон внешности: так Кванти выглядит на каждом арте.', findMe: 'Где меня найти', tgSub: 'новые арты первыми', dcSub: 'сервер Quanty family', boostySub: 'поддержать', allArts: 'Вся галерея', skip: 'К содержимому', fullscreen: 'На весь экран', prev: 'Назад', next: 'Вперёд', of: 'из', art: 'Арт',
       themeAuto: 'Авто', themeDark: 'Тёмная', themeLight: 'Светлая', themeAria: 'Тема оформления', sections: 'Разделы',
       error: 'Не удалось загрузить. Обнови страницу.', docTitle: 'Кванти — портфолио артов', login: 'Войти через Telegram:', hi: 'Ты вошёл как', logout: 'Выйти', admin: 'админ',
       adminLead: 'Видно только тебе (вход через Telegram, ID владельца).', aboutEdit: 'Текст «Обо мне»', save: 'Сохранить', saved: 'Сохранено ✅', artsEdit: 'Арты на сайте',
@@ -14,7 +14,7 @@
     en: { title: 'Quanty', subtitle: 'art portfolio', lead: 'Quanty’s art. New pieces drop on the Telegram channel, Discord and X.', hello: 'Hi! I’m Quanty',
       homeTab: 'Home', gallery: 'Gallery', aboutTab: 'About', adminTab: 'Admin', empty: 'Art is coming soon.', noMatch: 'No arts match this filter.', more: 'Show more', post: 'Telegram post', close: 'Close', links: 'Socials',
       all: 'All', themes: 'Theme', season: 'Season', bot: 'Open the bot', miniApp: 'Mini App', discord: 'Discord', tg: 'Telegram channel', arts: 'arts', artsStat: 'arts in the gallery', themesStat: 'themes',
-      latest: 'New arts', cabTab: 'Cabinet', cabLead: 'Log in with Telegram to see your level and XP from the bot and collect favorite arts. Favorites are shared with the Mini App.', cabNoLogin: 'Login is not available right now. Your level and favorites are in the Mini App.', favs: 'Favorite arts', favEmpty: 'Nothing here yet. Tap ♡ on an art in the gallery.', achs: 'Achievements', cabMore: 'More in the Mini App', favAdd: 'Add to favorites', favOn: 'In favorites', level: 'Level', xpLeft: 'XP to level', weekXp: 'XP this week', streak: 'days in a row', favStat: 'favorites', dcLinked: 'Discord linked', optedOut: 'XP is off in the bot', dossier: 'Dossier', dossierLead: 'Canon look: this is how Quanty appears in every art.', findMe: 'Find me', tgSub: 'new arts first', dcSub: 'Quanty family server', boostySub: 'support me', allArts: 'Full gallery', skip: 'Skip to content', fullscreen: 'Fullscreen', prev: 'Previous', next: 'Next', of: 'of', art: 'Art',
+      latest: 'New arts', news: 'Channel news', newsMore: 'All posts on Telegram', newsOpen: 'Open the post', newsMedia: 'with media', newsEdit: 'News on the site', newsLead: 'Latest channel posts. Hidden ones are not shown on the home page.', hide: 'hide', show: 'show', share: 'Share', copied: 'Link copied ✅', cabTab: 'Cabinet', cabLead: 'Log in with Telegram to see your level and XP from the bot and collect favorite arts. Favorites are shared with the Mini App.', cabNoLogin: 'Login is not available right now. Your level and favorites are in the Mini App.', favs: 'Favorite arts', favEmpty: 'Nothing here yet. Tap ♡ on an art in the gallery.', achs: 'Achievements', cabMore: 'More in the Mini App', favAdd: 'Add to favorites', favOn: 'In favorites', level: 'Level', xpLeft: 'XP to level', weekXp: 'XP this week', streak: 'days in a row', favStat: 'favorites', dcLinked: 'Discord linked', optedOut: 'XP is off in the bot', dossier: 'Dossier', dossierLead: 'Canon look: this is how Quanty appears in every art.', findMe: 'Find me', tgSub: 'new arts first', dcSub: 'Quanty family server', boostySub: 'support me', allArts: 'Full gallery', skip: 'Skip to content', fullscreen: 'Fullscreen', prev: 'Previous', next: 'Next', of: 'of', art: 'Art',
       themeAuto: 'Auto', themeDark: 'Dark', themeLight: 'Light', themeAria: 'Colour theme', sections: 'Sections',
       error: 'Could not load. Refresh the page.', docTitle: 'Quanty — art portfolio', login: 'Log in with Telegram:', hi: 'Logged in as', logout: 'Log out', admin: 'admin',
       adminLead: 'Only you see this (Telegram login, owner id).', aboutEdit: '“About” text', save: 'Save', saved: 'Saved ✅', artsEdit: 'Arts on the site',
@@ -83,7 +83,7 @@
     $('count').textContent = total ? total + ' ' + t('arts') : '';
     $('aboutText').textContent = (site.about && site.about[lang]) || '';
     document.querySelectorAll('[data-route]').forEach(function (a) { if (a.tagName === 'A') a.setAttribute('href', hrefOf(a.dataset.route)); });
-    paintLinks(); paintDossier(); paintChips(); paintStats(); paintLogin(); paintTheme(); if (cab) paintCabinet();
+    paintLinks(); paintDossier(); paintChips(); paintStats(); paintLogin(); paintTheme(); if (cab) paintCabinet(); if (news.length) paintNews();
     langHooks.forEach(function (f) { try { f(lang); } catch (e) {} });
   }
   function linkHtml(i) { return '<a class="pf-link ' + (i[3] || '') + '" href="' + esc(safe(i[0])) + '" target="_blank" rel="noopener">' + i[1] + '<span>' + esc(i[2]) + '</span></a>'; }
@@ -266,6 +266,23 @@
   window.addEventListener('hashchange', route);
   window.addEventListener('popstate', route);
 
+  // ---------- channel news (GET /api/site/news) ----------
+  var news = [];
+  function fmtDate(iso) {
+    try { return new Date(iso).toLocaleDateString(lang === 'en' ? 'en-GB' : 'ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Yekaterinburg' }); } catch (e) { return String(iso).slice(0, 10); }
+  }
+  function paintNews() {
+    $('newsCard').hidden = !news.length;
+    $('news').innerHTML = news.map(function (n, i) {
+      var u = safe(n.url);
+      return '<a class="pf-post" href="' + esc(u || '#') + '" target="_blank" rel="noopener" style="animation-delay:' + (reduced ? 0 : i * 50) + 'ms"><time datetime="' + esc(n.date) + '">' + esc(fmtDate(n.date)) + (n.media ? ' · 📷 ' + esc(t('newsMedia')) : '') + '</time><p>' + esc(n.text) + '</p><small>' + esc(t('newsOpen')) + ' →</small></a>';
+    }).join('');
+    var ch = site.links && safe(site.links.telegram); var nm = $('newsMore'); nm.hidden = !ch; if (ch) nm.href = ch;
+  }
+  function loadNews() {
+    fetch('/api/site/news').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { news = (j && j.items) || []; paintNews(); }).catch(function () {});
+  }
+
   // ---------- gallery ----------
   function tileHtml(a, i, delay) {
     return '<div class="pf-cell" data-id="' + a.id + '" style="animation-delay:' + delay + 'ms"><button type="button" class="pf-item" data-i="' + i + '" aria-label="' + esc(a.title || t('art') + ' #' + a.id) + '">' +
@@ -286,7 +303,7 @@
     $('latest').innerHTML = l.map(function (a, i) { return tileHtml(a, i, reduced ? 0 : i * 50); }).join('');
     $('latestEmpty').hidden = l.length > 0;
   }
-  var latest = [];
+  var latest = [], sharedDone = false;
   function resetGallery() { arts = []; page = 0; hasMore = true; $('grid').innerHTML = ''; }
   function load() {
     if (loading || !hasMore) return;
@@ -300,6 +317,7 @@
       if (j.page === 1 && !tag && !season) { latest = j.arts || []; paintLatest(latest); }
       var from = arts.length; arts = arts.concat(j.arts || []);
       paintStatic(); paintGrid(from);
+      if (j.page === 1 && !sharedDone) { sharedDone = true; openShared(); }
     }).catch(function () { $('grid').querySelectorAll('.pf-skel').forEach(function (s) { s.remove(); }); $('empty').hidden = false; $('empty').textContent = t('error'); }).then(function () {
       loading = false;
       // Fill a tall screen: the sentinel may still be visible after one page.
@@ -340,6 +358,7 @@
     if (list === arts && i >= arts.length - 3 && hasMore) load();
   }
   function close() {
+    if (q.has('art')) { q.delete('art'); var u = new URL(location.href); u.searchParams.delete('art'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
     $('view').hidden = true; document.body.style.overflow = ''; $('viewImg').removeAttribute('src'); $('viewThumb').removeAttribute('src');
     var scope = list === latest ? '#latest' : list === favList ? '#favGrid' : '#grid';
@@ -352,6 +371,22 @@
   $('viewClose').addEventListener('click', close);
   $('prev').addEventListener('click', function () { step(-1); });
   $('next').addEventListener('click', function () { step(1); });
+  function artLink(a) { var u = new URL(hrefOf('gallery'), location.href); u.search = ''; u.searchParams.set('art', String(a.id)); if (lang === 'en') u.searchParams.set('lang', 'en'); return u.href; }
+  $('viewShare').addEventListener('click', function () {
+    var a = list[cur]; if (!a) return;
+    var link = artLink(a), title = a.title || (t('art') + ' #' + a.id);
+    if (navigator.share) { navigator.share({ title: title, url: link }).catch(function () {}); return; }
+    var done = function () { var sp = $('viewShare').querySelector('span'); var old = sp.textContent; sp.textContent = t('copied'); setTimeout(function () { sp.textContent = old; }, 1800); };
+    if (navigator.clipboard) navigator.clipboard.writeText(link).then(done, function () { prompt('', link); }); else prompt('', link);
+  });
+  // A shared link (/gallery?art=<id>) opens that art; the server already rendered its preview tags.
+  function openShared() {
+    var id = Number(q.get('art')); if (!id || routeFromUrl() !== 'gallery') return;
+    var found = -1; arts.forEach(function (a, i) { if (a.id === id) found = i; });
+    if (found >= 0) { list = arts; open(found); return; }
+    list = [{ id: id, title: '', tags: [], labels: [], thumb: '/api/portfolio/' + id + '/thumb', image: '/api/portfolio/' + id + '/image', postUrl: '' }];
+    open(0);
+  }
   $('viewFs').addEventListener('click', function () {
     var v = $('view');
     if (document.fullscreenElement) document.exitFullscreen && document.exitFullscreen().catch(function () {});
@@ -383,6 +418,7 @@
 
   // ---------- admin (owner only; the server checks the session again) ----------
   function loadAdmin() {
+    loadAdminNews();
     $('aboutRu').value = site.about.ru || ''; $('aboutEn').value = site.about.en || '';
     fetch('/api/site/admin/arts', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
       if (!j) return;
@@ -393,6 +429,18 @@
       }).join('');
     });
   }
+  function loadAdminNews() {
+    fetch('/api/site/admin/news', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j) return;
+      $('adminNews').innerHTML = (j.items || []).map(function (n) {
+        return '<div class="' + (n.hidden ? 'off' : '') + '"><span><small class="muted">' + esc(fmtDate(n.date)) + '</small> ' + esc(n.text || '📷') + '</span><button type="button" class="ghost small" data-news="' + esc(n.id) + '" data-hidden="' + (n.hidden ? '0' : '1') + '">' + esc(n.hidden ? t('show') : t('hide')) + '</button></div>';
+      }).join('') || '<small class="muted">—</small>';
+    });
+  }
+  $('adminNews').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-news]'); if (!b) return;
+    post('/api/site/admin/news', { id: b.dataset.news, hidden: b.dataset.hidden === '1' }).then(function (x) { if (!x.ok) alert(t('fail') + ': ' + (x.j.error || '')); loadAdminNews(); loadNews(); });
+  });
   $('adminArts').addEventListener('click', function (e) {
     var b = e.target.closest('[data-pf]'); if (!b) return;
     post('/api/site/admin/portfolio', { id: Number(b.dataset.pf), on: b.dataset.on === '1' }).then(function (x) { if (!x.ok) alert(t('fail') + ': ' + (x.j.error || '')); bust = Date.now(); loadAdmin(); resetGallery(); load(); });
@@ -411,5 +459,5 @@
     paintStatic(); route(); loadMe();
   }).catch(function () { paintStatic(); route(); });
   paintStatic(); route();
-  load();
+  load(); loadNews();
 })();

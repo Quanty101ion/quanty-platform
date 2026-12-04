@@ -2,14 +2,15 @@
 <html lang="ru" data-scheme="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0716">
-<title>Кванти — портфолио артов</title>
+<!--seo--><title>Кванти — портфолио артов</title>
 <meta name="description" content="Арты Кванти по темам, обо мне, ссылки на Telegram, Discord, X, Instagram и VK. Quanty's furry art portfolio.">
 <meta property="og:title" content="Кванти — портфолио артов / Quanty art portfolio">
-<meta property="og:image" content="/static/quanty-bot.png">
+<meta property="og:image" content="/static/og-image.jpg"><!--/seo-->
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64">
 <link rel="icon" type="image/png" href="/static/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
 <link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="dns-prefetch" href="https://telegram.org">
 <link rel="preload" as="image" href="/static/kvanti-hero.webp" type="image/webp" fetchpriority="high">
 <script src="/static/icons.js"></script>
 <script src="/static/theme.js"></script>
@@ -63,6 +64,11 @@
         </picture>
         <span class="pf-spark s1"></span><span class="pf-spark s2"></span><span class="pf-spark s3"></span><span class="pf-spark s4"></span>
       </figure>
+    </div>
+    <div class="card" id="newsCard" hidden>
+      <h2><i data-px="megaphone"></i> <span data-t="news">Новости канала</span></h2>
+      <div class="pf-news" id="news"></div>
+      <p class="pf-more"><a class="pf-link" id="newsMore" target="_blank" rel="noopener"><i data-px="telegram"></i><span data-t="newsMore">Все посты в Telegram</span></a></p>
     </div>
     <div class="card" id="latestCard">
       <h2><i data-px="spark"></i> <span data-t="latest">Новые арты</span></h2>
@@ -151,6 +157,9 @@
     <h3 data-t="artsEdit">Арты на сайте</h3>
     <p class="muted"><small data-t="artsLead">Нажми, чтобы добавить или убрать. Скрытые и 18+ на сайт не попадут.</small></p>
     <div class="pf-admin-grid" id="adminArts"></div>
+    <h3 data-t="newsEdit">Новости на сайте</h3>
+    <p class="muted"><small data-t="newsLead">Последние посты канала. Скрытые не показываются на главной.</small></p>
+    <div class="pf-admin-news" id="adminNews"></div>
   </section>
   </main>
   <footer class="pf-foot"><nav class="pf-socials pf-socials-sm pf-foot-links" id="footLinks" aria-label="Соцсети"></nav><p id="foot">© Quanty</p></footer>
@@ -171,7 +180,7 @@
   </div>
   <button type="button" class="pf-nav-btn prev" id="prev" aria-label="Назад">‹</button>
   <button type="button" class="pf-nav-btn next" id="next" aria-label="Вперёд">›</button>
-  <div class="pf-bar"><button type="button" class="pf-fav big" id="viewFav" hidden aria-pressed="false"><i data-px="heart"></i><span data-t="favAdd">В избранное</span></button><div class="pf-vtags" id="viewTags"></div><a class="pf-link" id="viewPost" target="_blank" rel="noopener" hidden><i data-px="telegram"></i><span data-t="post">Пост в Telegram</span></a></div>
+  <div class="pf-bar"><button type="button" class="pf-fav big" id="viewFav" hidden aria-pressed="false"><i data-px="heart"></i><span data-t="favAdd">В избранное</span></button><div class="pf-vtags" id="viewTags"></div><button type="button" class="pf-link" id="viewShare"><i data-px="share"></i><span data-t="share">Поделиться</span></button><a class="pf-link" id="viewPost" target="_blank" rel="noopener" hidden><i data-px="telegram"></i><span data-t="post">Пост в Telegram</span></a></div>
 </div>
 <script src="/static/season.js" defer></script>
 <script src="/static/portfolio.js"></script>
