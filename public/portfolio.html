@@ -51,7 +51,7 @@
         <p class="pf-lead" data-t="lead">Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.</p>
         <div class="pf-cta" id="cta"></div>
         <div class="pf-stats" id="stats"></div>
-        <nav class="pf-links" id="links" aria-label="Соцсети"></nav>
+        <nav class="pf-socials pf-socials-sm" id="links" aria-label="Соцсети"></nav>
         <div class="pf-login" id="login"></div>
       </div>
       <figure class="pf-art" aria-hidden="true">
@@ -83,10 +83,28 @@
     <div class="pf-more"><span class="pf-sentinel" id="sentinel"></span><button type="button" class="ghost" id="more" hidden data-t="more">Показать ещё</button></div>
   </section>
 
-  <!-- About -->
-  <section class="card pf-view-sec" id="view-about" hidden>
-    <h2><span data-t="aboutTab">Обо мне</span></h2>
-    <div class="pf-about" id="aboutText"></div>
+  <!-- About: Кванти's dossier + the owner's text + socials -->
+  <section class="pf-view-sec" id="view-about" hidden>
+    <div class="card pf-dossier">
+      <figure class="pf-art pf-art-sm" aria-hidden="true">
+        <span class="pf-ring"></span>
+        <picture><source srcset="/static/kvanti-hero.webp" type="image/webp"><img src="/static/kvanti-hero.jpg" width="600" height="720" alt="" loading="lazy" decoding="async"></picture>
+      </figure>
+      <div class="pf-dossier-body">
+        <span class="pill"><i data-px="note"></i> <span data-t="dossier">Досье</span></span>
+        <h2 class="pf-title pf-title-sm"><span data-t="title">Кванти</span></h2>
+        <p class="pf-lead" data-t="dossierLead">Канон внешности: так Кванти выглядит на каждом арте.</p>
+        <dl class="pf-facts" id="facts"></dl>
+      </div>
+    </div>
+    <div class="card">
+      <h2><i data-px="heart"></i> <span data-t="aboutTab">Обо мне</span></h2>
+      <div class="pf-about" id="aboutText"></div>
+    </div>
+    <div class="card">
+      <h2><i data-px="send"></i> <span data-t="findMe">Где меня найти</span></h2>
+      <nav class="pf-socials" id="socialsAbout" aria-label="Соцсети"></nav>
+    </div>
   </section>
 
   <!-- Admin (owner only; the server checks the session again) -->
@@ -102,7 +120,7 @@
     <div class="pf-admin-grid" id="adminArts"></div>
   </section>
   </main>
-  <footer class="pf-foot"><nav class="pf-links pf-foot-links" id="footLinks" aria-label="Соцсети"></nav><p id="foot">© Quanty</p></footer>
+  <footer class="pf-foot"><nav class="pf-socials pf-socials-sm pf-foot-links" id="footLinks" aria-label="Соцсети"></nav><p id="foot">© Quanty</p></footer>
 </div>
 
 <!-- Lightbox -->
