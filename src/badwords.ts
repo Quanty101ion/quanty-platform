@@ -134,13 +134,25 @@ function tokenHits(w: string, extra: string[]): boolean {
   return false;
 }
 
-const extraRoots = (): string[] => (db.prepare('SELECT word FROM badword_extra').all() as any[]).map(r => normalizeForms(String(r.word))[0]).filter(Boolean);
+const extraWords = (): string[] => (db.prepare('SELECT word FROM badword_extra').all() as any[]).map(r => String(r.word));
+const extraRoots = (): string[] => extraWords().filter(w => !/\s/.test(w.trim())).map(w => normalizeForms(w)[0]).filter(Boolean);
+const phraseNorm = (s: string) => s.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Owner phrases (custom entries with a space): matched as whole words in order, punctuation and spacing ignored. */
+const extraPhrases = (): string[] => extraWords().filter(w => /\s/.test(w.trim())).map(phraseNorm).filter(p => p.length >= 3);
+export function findPhrase(text: string, phrases: string[] = extraPhrases()): string | null {
+  if (!phrases.length) return null;
+  const t = ` ${phraseNorm(String(text || ''))} `;
+  for (const p of phrases) if (t.includes(` ${p} `)) return p;
+  return null;
+}
 
 const TOKEN_SPLIT = /[^\p{L}\p{N}*.\-_]+/u;
 /** Exact word (as the user typed it, trimmed, max 40 chars) that triggered the filter, or null. */
-export function findBadWord(text: string, extra: string[] = extraRoots()): string | null {
+export function findBadWord(text: string, extra: string[] = extraRoots(), phrases: string[] = extraPhrases()): string | null {
   const raw = String(text || '');
   if (!raw) return null;
+  const ph = findPhrase(raw, phrases);
+  if (ph) return ph;
   // keep * . - _ inside a token so "х*й" / "f.u.c.k" stay one piece
   for (const orig of raw.split(TOKEN_SPLIT).filter(Boolean)) {
     for (const f of normalizeForms(orig.toLowerCase())) {
@@ -165,10 +177,11 @@ export function badwordCommand(args: string): string {
   const add = /^add\s+([\s\S]+)$/i.exec(a);
   if (add) {
     const w = basic(add[1].trim());
-    if (w.length < 3 || w.length > 40) return 'Корень: 3–40 символов / Root: 3–40 characters';
+    const w2 = w.replace(/\s+/g, ' ');
+    if (w2.length < 3 || w2.length > 40) return 'Корень или фраза: 3–40 символов / Root or phrase: 3–40 characters';
     if (extraList().length >= 100) return 'Максимум 100 своих корней / Max 100 custom roots';
-    const r = db.prepare('INSERT OR IGNORE INTO badword_extra (word, created_at) VALUES (?, ?)').run(w, Date.now());
-    return Number(r.changes) ? `✅ Добавлено в строгий список / Added to the strict list: <code>${h(w)}</code>` : 'Уже есть / Already in the list';
+    const r = db.prepare('INSERT OR IGNORE INTO badword_extra (word, created_at) VALUES (?, ?)').run(w2, Date.now());
+    return Number(r.changes) ? `✅ Добавлено в строгий список / Added to the strict list: <code>${h(w2)}</code>` : 'Уже есть / Already in the list';
   }
   const rm = /^(?:remove|del)\s+([\s\S]+)$/i.exec(a);
   if (rm) {

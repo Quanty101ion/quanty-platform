@@ -29,6 +29,7 @@ import { parseWeekTopAt, slotOnOrBefore, weekKeyFrom } from './weektop.ts';
 import { isXpOptedOut, awardXp } from './community.ts';
 import { recordEvent, stopwordCheck, rankAfterCount, rankTag, moreGroupCommand, moreTick } from './community-more.ts';
 import { badwordCheck, badwordsOn, SEED_COUNT } from './badwords.ts';
+import { antispamCheck, antispamJoin } from './antispam.ts';
 import { noteJoin, raidActive, isRaider, tgHasLink, raidEnded, raidStartHtml, raidEndHtml } from './antiraid.ts';
 import { logMod } from './modlog.ts';
 
@@ -524,7 +525,7 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
   if (!general || m?.chat?.id !== general) return false;
   try {
     if (Array.isArray(m.new_chat_members)) {
-      for (const u of m.new_chat_members) { if (!u?.is_bot && u?.id) { recordEvent('join', now, Number(u.id)); await raidJoin(String(u.id), now); } await captchaOnJoin(general, u, now); }
+      for (const u of m.new_chat_members) { if (!u?.is_bot && u?.id) { recordEvent('join', now, Number(u.id)); await raidJoin(String(u.id), now); } if (await antispamJoin(general, u, now)) continue; await captchaOnJoin(general, u, now); }
       return false;
     }
     if (m.left_chat_member?.id) captchaForget(general, Number(m.left_chat_member.id));
@@ -547,6 +548,7 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
     if (await raidLinkCheck(m, general, now)) return true;
     if (await badwordCheck(m, general, now)) return true;
     if (await stopwordCheck(m, general, now)) return true;
+    if (await antispamCheck(m, general, now)) return true;
     const from = m.from;
     if (!from || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
     if (countMessage(m, now)) await rankAfterCount(m, now);
@@ -564,7 +566,7 @@ export async function extrasChatMember(cm: any, now = Date.now()): Promise<void>
   if (!user?.id) return;
   const IN = ['member', 'restricted', 'administrator', 'creator'];
   try {
-    if (!IN.includes(om.status) && nm.status === 'member') { if (!user.is_bot) { recordEvent('join', now, Number(user.id)); await raidJoin(String(user.id), now); } await captchaOnJoin(general, user, now); }
+    if (!IN.includes(om.status) && nm.status === 'member') { if (!user.is_bot) { recordEvent('join', now, Number(user.id)); await raidJoin(String(user.id), now); } if (await antispamJoin(general, user, now)) return; await captchaOnJoin(general, user, now); }
     if (['left', 'kicked'].includes(nm.status)) captchaForget(general, Number(user.id));
   } catch (e) { logError('captcha', e); }
 }
