@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0716">
 <title>Кванти — портфолио артов</title>
-<meta name="description" content="Арты Кванти: галерея и ссылки на Telegram, Discord, X, Instagram и VK. Quanty's art portfolio.">
+<meta name="description" content="Арты Кванти по темам, обо мне, ссылки на Telegram, Discord, X, Instagram и VK. Quanty's furry art portfolio.">
 <meta property="og:title" content="Кванти — портфолио артов / Quanty art portfolio">
 <meta property="og:image" content="/static/quanty-bot.png">
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64">
@@ -36,6 +36,27 @@
 .pf-view .pf-bar{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:8px}
 .pf-view .close{position:absolute;top:calc(12px + env(safe-area-inset-top));right:12px}
 .pf-foot{text-align:center;color:var(--muted);font-size:12px;margin:22px 0 10px}
+
+.pf-nav{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.pf-tab{padding:7px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);font-weight:600;cursor:pointer;text-decoration:none;font-size:14px}
+.pf-tab.on{border-color:var(--accent);box-shadow:var(--glow)}
+.pf-tools{display:flex;gap:6px;align-items:center}
+.pf-cta{display:flex;flex-wrap:wrap;gap:8px}
+.pf-cta .pf-link.main{background:linear-gradient(135deg,var(--accent),#7c3aed);border-color:transparent;color:#fff}
+.pf-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.pf-chip{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card2);color:var(--text);cursor:pointer;font-size:13px}
+.pf-chip.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,var(--card2))}
+.pf-chip small{color:var(--muted);margin-left:4px}
+.pf-about{white-space:pre-wrap;line-height:1.55;font-size:15px}
+.pf-login{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.pf-badge{padding:2px 8px;border-radius:8px;background:var(--accent);color:#fff;font-size:11px;font-weight:700}
+.pf-admin textarea{width:100%;min-height:120px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);padding:10px;font:inherit}
+.pf-admin-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.pf-admin-item{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card2);font-size:12px}
+.pf-admin-item img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+.pf-admin-item div{padding:6px;display:flex;justify-content:space-between;align-items:center;gap:4px}
+.pf-admin-item.on{border-color:var(--accent)}
+[hidden]{display:none!important}
 </style>
 </head><body>
 <div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="stars"></div></div>
@@ -44,18 +65,40 @@
     <div class="top-row">
       <div class="avatar"><img src="/static/quanty-bot.png" width="512" height="512" alt="Кванти" decoding="async"></div>
       <div class="grow"><h1 data-t="title">Кванти</h1><small data-t="subtitle">портфолио артов</small></div>
-      <button type="button" class="lang" id="langBtn" aria-label="Язык / Language"><span class="on">RU</span><span>EN</span></button>
+      <div class="pf-tools">
+        <button type="button" class="ghost small" id="themeBtn" aria-label="Тема / Theme">◐</button>
+        <button type="button" class="lang" id="langBtn" aria-label="Язык / Language"><span class="on">RU</span><span>EN</span></button>
+      </div>
     </div>
+    <nav class="pf-nav" aria-label="Разделы"><a class="pf-tab on" href="#gallery" data-route="gallery" data-t="gallery">Галерея</a><a class="pf-tab" href="#about" data-route="about" data-t="aboutTab">Обо мне</a><a class="pf-tab" href="#admin" data-route="admin" id="adminTab" hidden data-t="adminTab">Админка</a></nav>
   </header>
   <section class="card hero pf-hero">
-    <p data-t="about">Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.</p>
+    <p id="lead" data-t="lead">Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.</p>
+    <div class="pf-cta" id="cta"></div>
     <nav class="pf-links" id="links" aria-label="Соцсети"></nav>
+    <div class="pf-login" id="login"></div>
   </section>
-  <section class="card">
+  <section class="card" id="view-gallery">
     <h2><i data-px="gallery"></i> <span data-t="gallery">Галерея</span> <span class="pill" id="count"></span></h2>
+    <div class="pf-chips" id="chips" aria-label="Темы"></div>
     <div class="pf-grid" id="grid" aria-live="polite"></div>
     <p class="pf-empty" id="empty" hidden data-t="empty">Скоро здесь появятся арты.</p>
     <div class="pf-more"><button type="button" class="ghost" id="more" hidden data-t="more">Показать ещё</button></div>
+  </section>
+  <section class="card" id="view-about" hidden>
+    <h2><span data-t="aboutTab">Обо мне</span></h2>
+    <div class="pf-about" id="aboutText"></div>
+  </section>
+  <section class="card pf-admin" id="view-admin" hidden>
+    <h2><span data-t="adminTab">Админка</span></h2>
+    <p class="muted"><small data-t="adminLead">Видно только тебе (вход через Telegram, ID владельца).</small></p>
+    <h3 data-t="aboutEdit">Текст «Обо мне»</h3>
+    <label><small>RU</small><textarea id="aboutRu" maxlength="4000"></textarea></label>
+    <label><small>EN</small><textarea id="aboutEn" maxlength="4000"></textarea></label>
+    <p><button type="button" id="aboutSave" data-t="save">Сохранить</button> <small class="muted" id="aboutMsg"></small></p>
+    <h3 data-t="artsEdit">Арты на сайте</h3>
+    <p class="muted"><small data-t="artsLead">Нажми, чтобы добавить или убрать. Скрытые и 18+ на сайт не попадут.</small></p>
+    <div class="pf-admin-grid" id="adminArts"></div>
   </section>
   <p class="pf-foot" id="foot">© Quanty</p>
 </div>

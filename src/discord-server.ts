@@ -5,6 +5,7 @@
  * Every public text is bilingual (RU / EN).
  */
 import { bilingual } from './i18n.ts';
+import { siteUrlAbs } from './site.ts';
 
 export const COLOR = 0x9333ea;
 
@@ -183,6 +184,7 @@ export function welcomeDm(name: string, rulesChannelId?: string) {
       '',
       `👋 Hi, ${name}! Welcome to **Quanty family** 💜`,
       `Open ${where} and press "✅ Accept rules" to unlock arts, polls and chat.`,
+      ...(siteUrlAbs() ? ['', `🌐 Сайт / Website: ${siteUrlAbs()} · /site`] : []),
     ].join('\n'),
   };
 }

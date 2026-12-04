@@ -59,6 +59,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
     </div>
     <div class="toplinks">
       <button type="button" class="ico-btn" id="btnX" data-href="https://x.com/Quanty_101_ion" data-i18n-aria="link.x" aria-label="X"></button>
+      <button type="button" class="ico-btn" id="btnSite" data-href="/portfolio" data-i18n-aria="link.site" aria-label="Сайт / Website" title="Сайт / Website"></button>
       <button type="button" class="ico-btn hidden" id="btnDc" data-i18n-aria="link.discord" aria-label="Discord"></button>
       <button type="button" class="lang" id="langBtn" data-i18n-aria="lang" aria-label="Язык"><span class="on">RU</span><span>EN</span></button>
       <button class="snd" id="sndBtn" data-i18n-aria="sound" aria-label="Звук" type="button"></button>
@@ -324,11 +325,14 @@ if (tw) {
 } else applyTheme();
 document.getElementById('btnX').innerHTML = px('x');
 document.getElementById('btnDc').innerHTML = px('discord');
+document.getElementById('btnSite').innerHTML = px('gallery');
 document.getElementById('btnX').onclick = () => openOut(document.getElementById('btnX').dataset.href);
+document.getElementById('btnSite').onclick = () => openOut(new URL(document.getElementById('btnSite').dataset.href, location.href).href);
 document.getElementById('btnDc').onclick = () => openOut(document.getElementById('btnDc').dataset.href);
 document.getElementById('langBtn').onclick = () => { if (window.QI) QI.setLang(QI.lang === 'ru' ? 'en' : 'ru'); paintLangBtn(); };
 fetch('/api/links').then(r => r.json()).then(l => {
   if (l && l.x) document.getElementById('btnX').dataset.href = l.x;
+  if (l && l.site) document.getElementById('btnSite').dataset.href = l.site;
   if (l && l.discord) { const b = document.getElementById('btnDc'); b.dataset.href = l.discord; b.classList.remove('hidden'); }
 }).catch(() => {});
 const H = { 'x-telegram-init-data': initData };

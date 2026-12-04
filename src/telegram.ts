@@ -17,6 +17,7 @@ import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, 
 import { reportError } from './monitor.ts';
 import { moderationGate, isBlockedTelegram } from './moderation.ts';
 import { callApi } from './channel.ts';
+import { siteUrl } from './site.ts';
 import { pick, startIntro, smallTalk, unknownCommandIntro, IDEA_THANKS, IDEA_THANKS_OWNER, VOTE_THANKS, VOTE_THANKS_OWNER } from './persona.ts';
 
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
@@ -95,6 +96,9 @@ function voteKeyboard(myVote: number | null = null) {
   }) };
 }
 const miniAppButton = (publicUrl: string, text = '🚀 Открыть Mini App') => [{ text, web_app: { url: `${publicUrl}/app` }, style: 'primary' }];
+/** Website address for buttons: SITE_URL, else <public url>/portfolio. */
+export const siteLink = (publicUrl: string) => siteUrl({ ...process.env, PUBLIC_URL: process.env.PUBLIC_URL || publicUrl });
+const siteButton = (publicUrl: string) => [{ text: '🌐 Сайт / Website', url: siteLink(publicUrl) }];
 
 type Call = { method: string; optional?: boolean } & Record<string, unknown>;
 
@@ -102,6 +106,7 @@ type Call = { method: string; optional?: boolean } & Record<string, unknown>;
 export const PUBLIC_COMMANDS = [
   { command: 'start', description: 'Открыть Mini App' },
   { command: 'vote', description: 'Голосовать за следующий арт' },
+  { command: 'site', description: 'Сайт с артами / Website' },
   { command: 'idea', description: 'Предложить идею арта' },
   { command: 'subscribe', description: 'Уведомлять о новых артах' },
   { command: 'unsubscribe', description: 'Отключить уведомления' },
@@ -148,8 +153,8 @@ export const OWNER_COMMANDS = [
   { command: 'bans', description: 'Список банов и мутов' },
   { command: 'whois', description: 'Кто это: ID, ник, статус' },
 ];
-const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /orders, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel, /weektop, /ban, /unban, /mute, /unmute, /kick, /bans, /whois, /id';
+const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /site, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
+const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /site, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /orders, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel, /weektop, /ban, /unban, /mute, /unmute, /kick, /bans, /whois, /id';
 
 const IDEA_PROMPT = '💡 Напиши идею арта';
 const ideaOwnerKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ В голосование', callback_data: `idea:${id}:ok`, style: 'success' }, { text: '🗑 Отклонить', callback_data: `idea:${id}:no`, style: 'danger' }]] });
@@ -247,9 +252,10 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       return [typing('upload_photo'), {
         method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty-bot.png`, caption, parse_mode: 'HTML',
         ...(isPrivate ? { message_effect_id: EFFECT_CONFETTI } : {}),
-        reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote', style: 'success' }]] },
+        reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote', style: 'success' }], siteButton(publicUrl)] },
       }, react('❤')];
     }
+    if (cmd === '/site') return [html('🌐 <b>Сайт Кванти</b> — арты по темам, «Обо мне» и все ссылки.\n<i>Quanty’s website — art by theme, About and all links.</i>', { inline_keyboard: [siteButton(publicUrl)] })];
     if (cmd === '/vote') return voteReply();
     if (cmd === '/status') return owner ? [typing(), html(statusHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:status' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/tasks') return owner ? [typing(), html(tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:tasks' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];

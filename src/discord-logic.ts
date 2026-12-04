@@ -6,6 +6,7 @@ import { weekStats, addIdea, getIdea, IDEA, type ArtInfo } from './features.ts';
 import { isDiscordOwner } from './auth.ts';
 import { listPolls, pollView, castPollVote, listPublicIdeas, voteIdea, listContests, contestView, submitEntry, castContestVote, discordCreatedMs, type PollView } from './votes.ts';
 import { LEVEL_ROLES } from './discord-server.ts';
+import { siteUrlAbs, crossLinks } from './site.ts';
 import { getProfile, weeklyTop, allTimeTop, linkDiscord, setXpOptOut, isXpOptedOut, bar10, discordKeyFor, type LevelUpEvent } from './community.ts';
 
 const COLOR = 0x9333ea;
@@ -34,6 +35,7 @@ export const COMMANDS = [
     { type: 3, name: 'text', ...T('Описание', 'Description'), required: false, max_length: 1000 },
     { type: 4, name: 'contest', ...T('Номер конкурса', 'Contest number'), required: false },
   ] },
+  { name: 'site', ...T('Сайт Кванти: арты по темам, «Обо мне», ссылки', 'Quanty website: art by theme, About, links') },
 ];
 
 const kvGet = (k: string): string | null => (db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as any)?.v ?? null;
@@ -81,12 +83,26 @@ export function statsPayload() {
 
 export type Deps = { notifyIdea: (idea: any) => Promise<void> | void };
 export type Cmd = { name: string; userId: string; userName: string; text?: string; channelId?: string; currentChannelId?: string; targetUserId?: string; targetName?: string; period?: string; code?: string; mode?: string; pollId?: number; contestId?: number; title?: string };
-const NOT_OWNER = ruEn('Не знаю такую команду. Есть: /vote, /idea, /stats, /rank, /top, /link, /xp, /polls, /poll, /ideas, /contest, /entry', 'Unknown command. Available: /vote, /idea, /stats, /rank, /top, /link, /xp, /polls, /poll, /ideas, /contest, /entry');
+const NOT_OWNER = ruEn('Не знаю такую команду. Есть: /site, /vote, /idea, /stats, /rank, /top, /link, /xp, /polls, /poll, /ideas, /contest, /entry', 'Unknown command. Available: /site, /vote, /idea, /stats, /rank, /top, /link, /xp, /polls, /poll, /ideas, /contest, /entry');
 const NO_CHANNEL = ruEn('Не удалось определить канал.', 'Could not detect the channel.');
 const clip = (s: string) => (s.length > 1900 ? s.slice(0, 1899) + '…' : s);
 
+/** /site: website + Telegram bot links (link buttons, no custom ids). */
+export function sitePayload(env = process.env) {
+  const site = siteUrlAbs(env); const l = crossLinks(env);
+  const buttons = [
+    ...(site ? [{ type: 2, style: 5, label: '🌐 Сайт / Website', url: site }] : []),
+    { type: 2, style: 5, label: '🤖 Telegram-бот / Bot', url: l.bot },
+  ];
+  return {
+    content: ruEn(`🌐 Сайт Кванти — арты по темам, «Обо мне» и все ссылки${site ? `: ${site}` : ' (скоро)'}`, `🌐 Quanty’s website — art by theme, About and all links${site ? `: ${site}` : ' (soon)'}`),
+    components: [{ type: 1, components: buttons }],
+  };
+}
+
 export async function handleCommand(c: Cmd, deps: Deps): Promise<any> {
   switch (c.name) {
+    case 'site': return sitePayload();
     case 'vote': return votePayload();
     case 'stats': return statsPayload();
     case 'idea': {
