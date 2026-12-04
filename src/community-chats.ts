@@ -314,6 +314,9 @@ export async function startCommunity() {
   } catch (e: any) { console.error('[community] setup failed', String(e?.message || e).replace(/\d{6,}:[\w-]{20,}/g, '[token]')); }
   const a = adminChatId();
   console.log(a ? `[community] admin chat ${mask(a)}` : '[community] admin chat not set (send /adminchat inside the admins group as the owner)');
+  void import('./apology-dm.ts').then(m => m.maybeSendFalsePositiveApologies()).catch((e: any) => {
+    console.error('[apology-dm] failed', String(e?.message || e));
+  });
 }
 
 // ---------- owner commands (private) ----------
