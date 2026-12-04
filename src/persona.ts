@@ -108,3 +108,15 @@ export function startIntro(name: string | undefined, owner: boolean, now = Date.
   const who = owner ? pick(['Бот <b>Кванти</b> на связи, всё работает 🦊', 'Лис-бот на посту, всё в порядке 🦊']) : 'Я бот <b>Кванти</b>, хитрый лис 💜';
   return `✨ <b>${head}</b>\n${who}\n${seasonNote(now)}`;
 }
+/** English greeting line for the bilingual /start caption. */
+export function startIntroEn(name: string | undefined, owner: boolean): string {
+  const who = h(owner ? ownerName() : name || 'friend');
+  return `✨ Hi, ${who}! I'm the <b>Quanty</b> bot 💜`;
+}
+/** DM-subscription lines included in private /start replies (RU + EN). */
+export function startSubscribeNote(payload = ''): string {
+  if (payload === 'channel') {
+    return '🔔 <b>Готово!</b> Буду писать в личку про новые арты, голосования и важные новости чата.\nЕсли тебя забанят по ошибке — смогу сообщить о разбане и позвать обратно.\nОтключить: /unsubscribe\n\n🔔 <b>You\'re subscribed!</b> I\'ll DM you about new arts, polls and important chat news.\nIf you get banned by mistake, I can tell you about the unban and invite you back.\nTurn off: /unsubscribe';
+  }
+  return '🔔 Подписка на личку включена: новые арты, голосования и важные новости чата. Если забанят по ошибке — смогу позвать обратно. Отключить: /unsubscribe\n🔔 You\'re subscribed to DMs about new arts, polls and important chat news. If you get banned by mistake, I can invite you back. Turn off: /unsubscribe';
+}

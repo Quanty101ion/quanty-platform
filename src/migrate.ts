@@ -295,6 +295,23 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       db.exec('CREATE TABLE IF NOT EXISTS idea_hidden (idea_id INTEGER PRIMARY KEY, hidden_at INTEGER NOT NULL)');
     },
   },
+  {
+    // DM subscribers from /start (username, name, source). features.ts also adds these for a fresh database.
+    version: 26,
+    name: 'subscriber_profile',
+    up() {
+      db.exec(`CREATE TABLE IF NOT EXISTS subscribers (
+        user_id INTEGER PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        username TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT ''
+      )`);
+      addColumn('subscribers', 'username', "TEXT NOT NULL DEFAULT ''");
+      addColumn('subscribers', 'name', "TEXT NOT NULL DEFAULT ''");
+      addColumn('subscribers', 'source', "TEXT NOT NULL DEFAULT ''");
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

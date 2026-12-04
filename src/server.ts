@@ -520,9 +520,13 @@ export const server = createServer(async (req, res) => {
         const { on } = await readBody(req);
         if (tgMode !== 'full') return json(res, 503, { error: 'Уведомления пока недоступны' });
         if (!on) { unsubscribe(user.id); return json(res, 200, { subscribed: false }); }
-        subscribe(user.id);
+        subscribe(user.id, { name: user.name, source: 'miniapp' });
         const r = await tg('sendMessage', { chat_id: user.id, parse_mode: 'HTML', text: '🔔 <b>Уведомления включены.</b> Напишу, когда выйдет новый арт или откроется голосование.\nОтключить: /unsubscribe' });
-        if (!r.ok) { unsubscribe(user.id); return json(res, 409, { error: 'Сначала нажми «Start» в чате с ботом, потом включи уведомления' }); }
+        if (!r.ok) {
+          unsubscribe(user.id);
+          const blocked = r.error_code === 403 || /blocked/i.test(String(r.description || ''));
+          return json(res, 409, { error: blocked ? 'Бот заблокирован — подписка снята. / The bot is blocked, so the subscription was removed.' : 'Сначала нажми «Start» в чате с ботом, потом включи уведомления' });
+        }
         return json(res, 200, { subscribed: true });
       }
     }
