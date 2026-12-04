@@ -8,6 +8,7 @@
 import { db } from './db.ts';
 import { getChannel } from './channel.ts';
 import { crossLinks } from './site.ts';
+import { SEASONS, tagGroup, tagLabel, type Label } from './gallery-tags.ts';
 
 db.exec(`CREATE TABLE IF NOT EXISTS portfolio_arts (
   art_id INTEGER PRIMARY KEY,
@@ -91,12 +92,33 @@ export function portfolioThemes(env = process.env): { tag: string; count: number
   for (const a of publicArts(env)) for (const t of a.tags) { const k = t.toLowerCase(); n.set(k, (n.get(k) || 0) + 1); }
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 16).map(([tag, count]) => ({ tag, count }));
 }
-export function portfolioPage(page: number, env = process.env, tag = '') {
-  const t = String(tag || '').trim().toLowerCase().replace(/^#/, '').slice(0, 32);
-  const all = publicArts(env).filter(a => !t || a.tags.some(x => x.toLowerCase() === t));
+export type FilterChip = { tag: string; count: number; label: Label };
+/**
+ * Filter chips for the site: `season` (winter, newyear, … from gallery-tags.ts) and `theme` (species + free themes),
+ * each with RU/EN labels, most used first. Counted over every public art (not the current filter).
+ */
+export function portfolioFilters(env = process.env): { season: FilterChip[]; theme: FilterChip[] } {
+  const n = new Map<string, number>();
+  for (const a of publicArts(env)) for (const t of new Set(a.tags.map(x => x.toLowerCase()))) n.set(t, (n.get(t) || 0) + 1);
+  const sorted = [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const order = Object.keys(SEASONS);
+  const chip = ([tag, count]: [string, number]): FilterChip => ({ tag, count, label: tagLabel(tag) });
+  return {
+    // Seasons in calendar order (winter, new year, spring…), themes by use.
+    season: sorted.filter(([t]) => tagGroup(t) === 'season').sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(chip),
+    theme: sorted.filter(([t]) => tagGroup(t) !== 'season').slice(0, 24).map(chip),
+  };
+}
+const cleanTag = (v: unknown) => String(v || '').trim().toLowerCase().replace(/^#/, '').slice(0, 32);
+/** One page of public arts. `tag` and `season` are AND-ed (both optional). */
+export function portfolioPage(page: number, env = process.env, tag = '', season = '') {
+  const t = cleanTag(tag), s = cleanTag(season);
+  const has = (a: PortfolioArt, x: string) => a.tags.some(y => y.toLowerCase() === x);
+  const all = publicArts(env).filter(a => (!t || has(a, t)) && (!s || has(a, s)));
   const p = Number.isInteger(page) && page >= 1 ? page : 1;
   const start = (p - 1) * PORTFOLIO_PAGE;
-  return { arts: all.slice(start, start + PORTFOLIO_PAGE), page: p, pageSize: PORTFOLIO_PAGE, total: all.length, hasMore: start + PORTFOLIO_PAGE < all.length, links: portfolioLinks(env), tag: t, themes: portfolioThemes(env) };
+  const arts = all.slice(start, start + PORTFOLIO_PAGE).map(a => ({ ...a, labels: a.tags.map(x => tagLabel(x.toLowerCase())) }));
+  return { arts, page: p, pageSize: PORTFOLIO_PAGE, total: all.length, hasMore: start + PORTFOLIO_PAGE < all.length, links: portfolioLinks(env), tag: t, season: s, themes: portfolioThemes(env), filters: portfolioFilters(env) };
 }
 
 /** True when this art id is on the public page right now (image proxy checks this). */
