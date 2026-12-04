@@ -112,7 +112,7 @@ export function captchaForget(chatId: number, userId: number) {
   if (r.msg_id) api('deleteMessage', { chat_id: chatId, message_id: Number(r.msg_id) }).catch(() => {});
 }
 
-export async function captchaCallback(q: any): Promise<boolean> {
+export async function captchaCallback(q: any, now = Date.now()): Promise<boolean> {
   const m = /^cap:(\d+)$/.exec(String(q?.data || ''));
   if (!m) return false;
   const uid = Number(m[1]);
@@ -124,7 +124,7 @@ export async function captchaCallback(q: any): Promise<boolean> {
   const r = await api('restrictChatMember', { chat_id: chatId, user_id: uid, permissions: GENERAL_PERMISSIONS, use_independent_chat_permissions: true });
   if (!r?.ok) { await ans('Не вышло, попробуй ещё раз / Failed, try again'); return true; }
   db.prepare('DELETE FROM chat_captcha WHERE chat_id = ? AND user_id = ?').run(chatId, uid);
-  recordEvent('captcha_pass');
+  recordEvent('captcha_pass', now);
   const mid = Number(row.msg_id || q.message?.message_id);
   if (mid) await api('deleteMessage', { chat_id: chatId, message_id: mid }).catch(() => {});
   await ans('Готово ✅ / Done ✅');
@@ -138,7 +138,7 @@ export async function captchaSweep(now = Date.now()): Promise<number> {
   for (const r of rows) {
     const chat_id = Number(r.chat_id), user_id = Number(r.user_id);
     const b = await api('banChatMember', { chat_id, user_id });
-    if (b?.ok) { await api('unbanChatMember', { chat_id, user_id, only_if_banned: true }); n++; recordEvent('captcha_fail'); }
+    if (b?.ok) { await api('unbanChatMember', { chat_id, user_id, only_if_banned: true }); n++; recordEvent('captcha_fail', now); }
     else console.log('[captcha] kick failed: ' + String(b?.description || '').slice(0, 80));
     db.prepare('DELETE FROM chat_captcha WHERE chat_id = ? AND user_id = ?').run(chat_id, user_id);
     if (r.msg_id) await api('deleteMessage', { chat_id, message_id: Number(r.msg_id) }).catch(() => {});
