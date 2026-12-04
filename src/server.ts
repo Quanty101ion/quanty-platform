@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { recordRequest, cacheGet, cachePut, cacheInvalidate } from './perf.ts';
 import { open as openFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
-import { readFile } from 'node:fs/promises';
+import { json, readBody, sendFile } from './http-util.ts';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as store from './db.ts';
@@ -47,26 +47,7 @@ const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
 const LAPTOP_KEY = process.env.LAPTOP_KEY || '';
 const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
-const PUB = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
-function json(res: ServerResponse, code: number, body: unknown, extra: Record<string, string> = {}) {
-  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra });
-  res.end(JSON.stringify(body));
-}
-async function readBody(req: IncomingMessage, limit = 256 * 1024): Promise<any> {
-  const raw = await readLimitedOrThrow(req, limit);
-  const s = raw.toString('utf8');
-  return s ? JSON.parse(s) : {};
-}
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg' };
-async function sendFile(res: ServerResponse, name: string) {
-  try {
-    const data = await readFile(join(PUB, name));
-    const ext = name.slice(name.lastIndexOf('.'));
-    res.writeHead(200, { 'content-type': TYPES[ext] || 'application/octet-stream', 'cache-control': ext === '.jpg' || ext === '.png' || ext === '.ico' || ext === '.ogg' || ext === '.mp3' ? 'public, max-age=3600' : 'no-cache' });
-    res.end(data);
-  } catch { json(res, 404, { error: 'not found' }); }
-}
 const isAdmin = (req: IncomingMessage) => secretEquals((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), ADMIN_TOKEN);
 function telegramUser(req: IncomingMessage) {
   return verifyInitData(String(req.headers['x-telegram-init-data'] || ''));

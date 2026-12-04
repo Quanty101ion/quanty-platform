@@ -10,6 +10,7 @@
  * OWNER_DIGEST=1 turns the scheduler on (default off). OWNER_DIGEST_AT = `sun 20:00` format (same as GALLERY_WEEK_TOP_AT).
  * /digest (owner) sends a digest for the last 7 days right now, whatever the flag. A week is sent once (kv digest.last).
  */
+import { modDigestLines } from './modlog.ts';
 import { db } from './db.ts';
 import { ownerTelegramId } from './auth.ts';
 import { tg, TOKEN } from './tgapi.ts';
@@ -121,6 +122,8 @@ export async function buildDigest(from: number, to: number): Promise<string> {
       ? `Mini App: ${s.total} голосов от ${s.unique} чел. / ${s.total} votes from ${s.unique} people${s.leader ? `; лидер «${h(s.leader.title)}» ${s.leader.pct}% / leader` : ''}`
       : 'итогов опроса за неделю нет / no poll results this week');
   }
+  // 4. moderation
+  try { lines.push(...modDigestLines(from, to)); } catch { /* journal is optional */ }
   return lines.join('\n').slice(0, 4000);
 }
 
