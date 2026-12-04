@@ -17,6 +17,7 @@ import { isTelegramOwner, isOwnerUsername } from './auth.ts';
 import { TOKEN } from './tgapi.ts';
 import { getChannel } from './channel.ts';
 import { notOwnerModeration, pick } from './persona.ts';
+import { logMod } from './modlog.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS tg_users (
@@ -220,27 +221,29 @@ export async function ownerModeration(m: any, api: Api | null, now = Date.now())
   if (rest[0] && parseDuration(rest[0]) != null) { dur = parseDuration(rest[0]); rest = rest.slice(1); }
   const reason = rest.join(' ').trim();
   const until = dur ? now + dur : null;
+  const log = (action: 'ban' | 'unban' | 'mute' | 'unmute' | 'kick') => logMod({ platform: 'tg', chatId: m.chat?.id, userId: t.id, name: t.name || t.username || '', action, reason, actor: 'owner', until, ts: now });
   if (cmd === '/ban') {
-    setSanction(t.id, 'ban', reason, until, now);
+    setSanction(t.id, 'ban', reason, until, now); log('ban');
     const tgNote = await applyInChats(api, 'ban', t.id, m.chat, until);
     return `${pick(BAN_LINES)}\n${who(t)} · ${fmtUntil(until)}${reason ? `\nПричина: ${h(reason)}` : ''}${tgNote}\nСнять: <code>/unban ${t.id}</code>`;
   }
   if (cmd === '/unban') {
-    const was = clearSanction(t.id, 'ban');
+    const was = clearSanction(t.id, 'ban'); log('unban');
     const tgNote = await applyInChats(api, 'unban', t.id, m.chat, null);
     return `${was ? '🕊 Разбанен' : '🤷 Он и не был в бане'}: ${who(t)}${tgNote}`;
   }
   if (cmd === '/mute') {
-    setSanction(t.id, 'mute', reason, until, now);
+    setSanction(t.id, 'mute', reason, until, now); log('mute');
     const tgNote = await applyInChats(api, 'mute', t.id, m.chat, until);
     return `${pick(MUTE_LINES)}\n${who(t)} · ${fmtUntil(until)}${reason ? `\nПричина: ${h(reason)}` : ''}${tgNote}\nСнять: <code>/unmute ${t.id}</code>`;
   }
   if (cmd === '/unmute') {
-    const was = clearSanction(t.id, 'mute');
+    const was = clearSanction(t.id, 'mute'); log('unmute');
     const tgNote = await applyInChats(api, 'unmute', t.id, m.chat, null);
     return `${was ? '🔊 Мут снят' : '🤷 Он и не был в муте'}: ${who(t)}${tgNote}`;
   }
   if (cmd === '/kick') {
+    log('kick');
     const tgNote = await applyInChats(api, 'kick', t.id, m.chat, null);
     return `${pick(KICK_LINES)}\n${who(t)}${tgNote || '\n<i>Кикать неоткуда: команда работает в группе или в обсуждении канала, где я админ.</i>'}`;
   }

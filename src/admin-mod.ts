@@ -12,7 +12,9 @@ import { clearSanction, listSanctions, protectedReason, seenUser, setSanction } 
 import { listInbox } from './artqueue.ts';
 import { listQueue } from './schedule.ts';
 import { subscriberCount } from './features.ts';
-import { chatStats } from './community-more.ts';
+import { chatStats, stopCommand, stopList } from './community-more.ts';
+import { badwordCommand, extraList, SEED_COUNT } from './badwords.ts';
+import { listModLog, logMod, modSettingsState, setModSetting, modSummary } from './modlog.ts';
 
 db.exec(`CREATE TABLE IF NOT EXISTS admin_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,6 +65,7 @@ export function banUser(actor: number, body: any, now = Date.now()): AdminReply 
     until = now + Math.round(hours * 3_600_000);
   }
   setSanction(id, 'ban', reason, until, now);
+  logMod({ platform: 'tg', userId: id, name: seenUser(id)?.name || '', action: 'ban', reason, actor: 'miniapp', until, ts: now });
   audit(actor, 'ban', String(id), `${reason}${until ? ` · до ${new Date(until).toISOString()}` : ' · навсегда'}`, now);
   return { status: 200, body: { ok: true, userId: id, until } };
 }
@@ -72,6 +75,7 @@ export function unbanUser(actor: number, body: any, now = Date.now()): AdminRepl
   if (id == null) return { status: 400, body: { error: 'Нужен числовой Telegram ID / Numeric Telegram ID required' } };
   const was = clearSanction(id, 'ban');
   const mute = clearSanction(id, 'mute');
+  if (was || mute) logMod({ platform: 'tg', userId: id, name: seenUser(id)?.name || '', action: was ? 'unban' : 'unmute', actor: 'miniapp', ts: now });
   audit(actor, 'unban', String(id), was || mute ? '' : 'не был в бане', now);
   return { status: 200, body: { ok: true, userId: id, wasBanned: was } };
 }
@@ -92,14 +96,40 @@ export function adminSummary(now = Date.now()) {
   };
 }
 
+/** Stop words and custom strict roots for the Mini App editor. Built-in roots are never listed, only counted. */
+export function wordsState() {
+  return { stop: stopList(), bad: extraList(), builtIn: SEED_COUNT };
+}
+export function editWords(actor: number, body: any, now = Date.now()): AdminReply {
+  const list = body?.list, op = body?.op;
+  const word = String(body?.word ?? '').replace(/\s+/g, ' ').trim();
+  if (!['stop', 'bad'].includes(list) || !['add', 'remove'].includes(op)) return { status: 400, body: { error: 'list: stop|bad, op: add|remove' } };
+  if (!word || word.length > 60) return { status: 400, body: { error: 'Слово: 1–60 символов / Word: 1–60 characters' } };
+  const run = list === 'stop' ? stopCommand : badwordCommand;
+  const text = run(`${op} ${word}`).replace(/<[^>]+>/g, '');
+  audit(actor, `words.${list}.${op}`, word, '', now);
+  return { status: 200, body: { ok: true, message: text, ...wordsState() } };
+}
+export function editModSettings(actor: number, body: any, now = Date.now()): AdminReply {
+  const r = setModSetting(String(body?.key ?? ''), body?.value);
+  if (!r.ok) return { status: 400, body: { error: r.error } };
+  audit(actor, 'mod.set', String(body.key), String(r.value), now);
+  return { status: 200, body: { ok: true, settings: modSettingsState() } };
+}
+
 /** Routes /api/admin/mod*, /api/admin/summary. Returns null when the path is not ours. */
 export function handleAdminMod(method: string, path: string, user: AdminUser, body: unknown, now = Date.now()): AdminReply | null {
-  const mine = path === '/api/admin/mod' || path === '/api/admin/mod/ban' || path === '/api/admin/mod/unban' || path === '/api/admin/summary' || path === '/api/admin/chatstats';
+  const mine = ['/api/admin/modlog', '/api/admin/modsettings', '/api/admin/words'].includes(path) || path === '/api/admin/mod' || path === '/api/admin/mod/ban' || path === '/api/admin/mod/unban' || path === '/api/admin/summary' || path === '/api/admin/chatstats';
   if (!mine) return null;
   if (!user || !isTelegramOwner(user.id)) return { status: 403, body: { error: 'forbidden' } };
   if (method === 'GET' && path === '/api/admin/mod') return { status: 200, body: modState(now) };
   if (method === 'GET' && path === '/api/admin/summary') return { status: 200, body: adminSummary(now) };
   if (method === 'GET' && path === '/api/admin/chatstats') return { status: 200, body: chatStats(now) };
+  if (method === 'GET' && path === '/api/admin/modlog') return { status: 200, body: { log: listModLog(100), week: modSummary(now - 7 * 86_400_000, now + 1) } };
+  if (method === 'GET' && path === '/api/admin/modsettings') return { status: 200, body: { settings: modSettingsState() } };
+  if (method === 'POST' && path === '/api/admin/modsettings') return editModSettings(user.id, body, now);
+  if (method === 'GET' && path === '/api/admin/words') return { status: 200, body: wordsState() };
+  if (method === 'POST' && path === '/api/admin/words') return editWords(user.id, body, now);
   if (method === 'POST' && path === '/api/admin/mod/ban') return banUser(user.id, body, now);
   if (method === 'POST' && path === '/api/admin/mod/unban') return unbanUser(user.id, body, now);
   return { status: 405, body: { error: 'method not allowed' } };
