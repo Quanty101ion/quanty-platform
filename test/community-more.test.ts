@@ -128,7 +128,7 @@ test('stats: joins once per person, captcha pass/fail, messages and active per d
   const j = { chat: { id: GEN }, new_chat_members: [{ id: 21, first_name: 'A' }, { id: 22, first_name: 'B' }, { id: 23, is_bot: true }] };
   await x.extrasMessage(j, null, NOW);
   await x.extrasChatMember({ chat: { id: GEN }, old_chat_member: { status: 'left', user: { id: 21 } }, new_chat_member: { status: 'member', user: { id: 21 } } }, NOW); // same person again
-  await x.captchaCallback({ id: 'q', data: 'cap:21', from: { id: 21 }, message: { chat: { id: GEN }, message_id: 1 } });
+  await x.captchaCallback({ id: 'q', data: 'cap:21', from: { id: 21 }, message: { chat: { id: GEN }, message_id: 1 } }, NOW + 60_000);
   await x.captchaSweep(NOW + 10 * 60_000); // 22 fails
   await x.extrasMessage(gmsg(21, 'hello world'), null, NOW + 11 * 60_000);
   await x.extrasMessage(gmsg(21, 'hello again'), null, NOW + 12 * 60_000);
