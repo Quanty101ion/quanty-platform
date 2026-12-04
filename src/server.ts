@@ -35,7 +35,8 @@ import { startExtras } from './community-extras.ts';
 import { statsOverview, startStatsSnapshots } from './owner-stats.ts';
 import { getProfile, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, setProfileTheme, XP_RULES } from './community.ts';
 import * as votes from './votes.ts';
-import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio } from './portfolio.ts';
+import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortfolio, portfolioLinks } from './portfolio.ts';
+import { verifyTelegramLogin, readSession, signSession, sessionCookie, getAbout, setAbout, siteHost, botUsername, crossLinks, siteUrl } from './site.ts';
 import { handleAdminMod } from './admin-mod.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
@@ -208,16 +209,18 @@ export const server = createServer(async (req, res) => {
       return res.end(r.ok ? 'X подключён ✅ Можно закрыть вкладку.' : `X не подключён: ${r.error}`);
     }
     if (m === 'GET' && p === '/api/season') return json(res, 200, publicSeason(), { 'cache-control': 'public, max-age=300' });
-    if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim() });
+    if (m === 'GET' && p === '/api/links') return json(res, 200, { x: 'https://x.com/Quanty_101_ion', discord: (process.env.DISCORD_INVITE || '').trim(), site: siteUrl() });
     // Gallery image/thumb have their own limiter (gallery.ts): a feed of 20 thumbnails would trip the generic burst.
     if (p.startsWith('/api/') && !/^\/api\/(gallery|portfolio)\/\d+\/(image|thumb)$/.test(p)) {
       const user = telegramUser(req);
       const decision = checkHttp(clientIp(req.headers, req.socket.remoteAddress), user ? `tg:${user.id}` : null);
       if (!decision.ok) return json(res, 429, { error: 'Слишком часто. Подожди немного.' }, { 'retry-after': String(decision.retryAfterSec) });
     }
+    // SITE_URL on its own domain (e.g. quantyfamily.com): "/" and "/about" are the public site there.
+    if (m === 'GET' && (p === '/' || p === '/about') && siteHost() && String(req.headers.host || '').toLowerCase() === siteHost()) return sendFile(res, 'portfolio.html');
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
-    if (m === 'GET' && (p === '/portfolio' || p === '/portfolio/')) return sendFile(res, 'portfolio.html');
+    if (m === 'GET' && (p === '/portfolio' || p === '/portfolio/' || p === '/portfolio/about')) return sendFile(res, 'portfolio.html');
     if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'favicon.ico');
     if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
 
@@ -291,7 +294,36 @@ export const server = createServer(async (req, res) => {
     }
 
     // Public portfolio: only arts the owner approved for it, never hidden or adult-tagged (src/portfolio.ts).
-    if (m === 'GET' && p === '/api/portfolio') return json(res, 200, portfolioPage(Number(url.searchParams.get('page') || 1)), { 'cache-control': 'public, max-age=60' });
+    if (m === 'GET' && p === '/api/portfolio') return json(res, 200, portfolioPage(Number(url.searchParams.get('page') || 1), process.env, String(url.searchParams.get('tag') || '')), { 'cache-control': 'public, max-age=60' });
+    // Website: links, About, Telegram Login session; admin (owner id only) edits the portfolio and About.
+    if (p === '/api/site' || p.startsWith('/api/site/')) {
+      const me = readSession(req.headers.cookie);
+      if (m === 'GET' && p === '/api/site') return json(res, 200, { links: { ...portfolioLinks(), ...crossLinks() }, about: getAbout(), me, bot: botUsername(), login: !!process.env.TELEGRAM_BOT_TOKEN });
+      if (m !== 'POST' && m !== 'GET') return json(res, 405, { error: 'method not allowed' });
+      if (m === 'POST' && req.headers['x-site-csrf'] !== '1') return json(res, 403, { error: 'csrf' });
+      if (m === 'POST' && p === '/api/site/login') {
+        const u = verifyTelegramLogin(await readBody(req, 4 * 1024).catch(() => ({})));
+        if (!u) return json(res, 401, { error: 'Вход не подтверждён / Login not verified' });
+        const days = Math.min(30, Math.max(1, Number(process.env.SITE_SESSION_DAYS) || 7));
+        return json(res, 200, { me: { id: u.id, name: u.name, admin: isTelegramOwner(u.id) } }, { 'set-cookie': sessionCookie(signSession(u), days * 86_400) });
+      }
+      if (m === 'POST' && p === '/api/site/logout') return json(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) });
+      if (p.startsWith('/api/site/admin/')) {
+        if (!me?.admin) return json(res, 403, { error: 'forbidden' });
+        if (m === 'GET' && p === '/api/site/admin/arts') return json(res, 200, portfolioAdminList());
+        if (m === 'POST' && p === '/api/site/admin/portfolio') {
+          const body = await readBody(req, 8 * 1024).catch(() => ({}));
+          if (typeof body?.on !== 'boolean') return json(res, 400, { error: 'on: true|false' });
+          const r = setInPortfolio(Array.isArray(body?.ids) ? body.ids : [body?.id], body.on);
+          return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+        }
+        if (m === 'POST' && p === '/api/site/admin/about') {
+          const r = setAbout(await readBody(req, 24 * 1024).catch(() => ({})));
+          return r.ok ? json(res, 200, r) : json(res, 400, { error: r.error });
+        }
+      }
+      return json(res, 404, { error: 'not found' });
+    }
     const pfImg = /^\/api\/portfolio\/(\d+)\/(image|thumb)$/.exec(p);
     if (m === 'GET' && pfImg) {
       if (!isPublicArt(Number(pfImg[1]))) return json(res, 404, { error: 'not found' });

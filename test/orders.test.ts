@@ -142,7 +142,7 @@ test('/orders is owner-only; buttons accept, reject and done, and the customer i
   assert.strictEqual(created.ok, true);
   if (!created.ok) return;
   const id = created.order.id;
-  const unknown = '🤔 Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
+  const unknown = '🤔 Не знаю такую команду. Есть: /start, /vote, /site, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
   const stranger = buildReplies({ message: { text: '/orders', chat: { id: 51 }, from: { id: 51 } } }, 'https://ex.test').filter(c => !c.optional);
   assert.strictEqual(stranger[0].text, unknown);
   const list = buildReplies({ message: { text: '/orders', chat: { id: OWNER }, from: { id: OWNER } } }, 'https://ex.test').filter(c => !c.optional);

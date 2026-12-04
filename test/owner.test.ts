@@ -21,7 +21,7 @@ test('isDiscordOwner is false when OWNER_DISCORD_ID is unset', () => {
 });
 
 test('non-owner /status and /tasks look like unknown commands', () => {
-  const unknown = '🤔 Не знаю такую команду. Есть: /start, /vote, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
+  const unknown = '🤔 Не знаю такую команду. Есть: /start, /vote, /site, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
   for (const cmd of ['/status', '/tasks', '/secret']) {
     const r = buildReplies({ message: { text: cmd, chat: { id: 99 }, from: { id: 99 } } }, 'https://ex.test').filter(c => !c.optional);
     assert.strictEqual(r[0].text, unknown, cmd);

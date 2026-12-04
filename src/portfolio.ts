@@ -7,6 +7,7 @@
  */
 import { db } from './db.ts';
 import { getChannel } from './channel.ts';
+import { crossLinks } from './site.ts';
 
 db.exec(`CREATE TABLE IF NOT EXISTS portfolio_arts (
   art_id INTEGER PRIMARY KEY,
@@ -37,7 +38,7 @@ export function isAdult(tags: string[], blocked = blockedTags()): boolean {
   });
 }
 
-export type Links = { telegram: string; discord: string; x: string; instagram: string; vk: string; vkName: string; miniApp: string };
+export type Links = { telegram: string; discord: string; x: string; instagram: string; vk: string; vkName: string; miniApp: string; bot: string; site: string };
 /** Social links. Overridable by env; defaults are Quanty's public profiles. */
 export function portfolioLinks(env = process.env): Links {
   const ch = getChannel();
@@ -50,7 +51,9 @@ export function portfolioLinks(env = process.env): Links {
     instagram: String(env.PORTFOLIO_INSTAGRAM_URL || '').trim() || 'https://www.instagram.com/quanty_101_ion/',
     vk: String(env.PORTFOLIO_VK_URL || '').trim() || 'https://vk.ru/quanty__family',
     vkName: 'Quanty family',
-    miniApp: `https://t.me/${bot}`,
+    miniApp: crossLinks(env).miniApp,
+    bot: `https://t.me/${bot}`,
+    site: crossLinks(env).site,
   };
 }
 
@@ -82,11 +85,18 @@ export function publicArts(env = process.env): PortfolioArt[] {
   }));
 }
 
-export function portfolioPage(page: number, env = process.env) {
-  const all = publicArts(env);
+/** Themes = tags of the public arts, most used first (max 16). */
+export function portfolioThemes(env = process.env): { tag: string; count: number }[] {
+  const n = new Map<string, number>();
+  for (const a of publicArts(env)) for (const t of a.tags) { const k = t.toLowerCase(); n.set(k, (n.get(k) || 0) + 1); }
+  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 16).map(([tag, count]) => ({ tag, count }));
+}
+export function portfolioPage(page: number, env = process.env, tag = '') {
+  const t = String(tag || '').trim().toLowerCase().replace(/^#/, '').slice(0, 32);
+  const all = publicArts(env).filter(a => !t || a.tags.some(x => x.toLowerCase() === t));
   const p = Number.isInteger(page) && page >= 1 ? page : 1;
   const start = (p - 1) * PORTFOLIO_PAGE;
-  return { arts: all.slice(start, start + PORTFOLIO_PAGE), page: p, pageSize: PORTFOLIO_PAGE, total: all.length, hasMore: start + PORTFOLIO_PAGE < all.length, links: portfolioLinks(env) };
+  return { arts: all.slice(start, start + PORTFOLIO_PAGE), page: p, pageSize: PORTFOLIO_PAGE, total: all.length, hasMore: start + PORTFOLIO_PAGE < all.length, links: portfolioLinks(env), tag: t, themes: portfolioThemes(env) };
 }
 
 /** True when this art id is on the public page right now (image proxy checks this). */
