@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { recordRequest, cacheGet, cachePut, cacheInvalidate } from './perf.ts';
 import { open as openFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
-import { json, readBody, sendFile } from './http-util.ts';
+import { json, readBody, sendFile, sendBytes } from './http-util.ts';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as store from './db.ts';
@@ -40,6 +40,9 @@ import { portfolioPage, isPublicArt, adminList as portfolioAdminList, setInPortf
 import { verifyTelegramLogin, readSession, signSession, sessionCookie, getAbout, setAbout, isSiteHost, botUsername, crossLinks, siteUrl, DOSSIER } from './site.ts';
 import { handleAdminMod } from './admin-mod.ts';
 import { siteCabinet, setSiteFavorite } from './site-cabinet.ts';
+import { renderSitePage, routeOf, robotsTxt, sitemapXml, type Lang } from './site-seo.ts';
+import { sendSiteImage } from './site-images.ts';
+import { latestNews, adminNews, setNewsHidden } from './site-news.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
 import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
@@ -52,6 +55,16 @@ const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
 
 /** Site routes (on SITE_URL's host at the root, elsewhere under /portfolio). The page picks the view from the path. */
 const SITE_PAGES = new Set(['/', '/gallery', '/about', '/cabinet']);
+/** The website page with its server-rendered <head> (SEO / link previews) and versioned assets. */
+async function sendSitePage(req: IncomingMessage, res: ServerResponse, path: string, url: URL) {
+  const lang: Lang = url.searchParams.get('lang') === 'en' ? 'en' : 'ru';
+  const route = routeOf(path);
+  const art = route === 'gallery' ? Number(url.searchParams.get('art')) || undefined : undefined;
+  try {
+    const html = await renderSitePage({ route, lang, artId: art, host: String(req.headers.host || '') });
+    return sendBytes(req, res, Buffer.from(html), 'text/html; charset=utf-8', 'no-cache');
+  } catch (e) { logError('site', e); return sendFile(res, 'portfolio.html', { req }); }
+}
 const isAdmin = (req: IncomingMessage) => secretEquals((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), ADMIN_TOKEN);
 function telegramUser(req: IncomingMessage) {
   return verifyInitData(String(req.headers['x-telegram-init-data'] || ''));
@@ -223,12 +236,14 @@ export const server = createServer(async (req, res) => {
       if (!decision.ok) return json(res, 429, { error: 'Слишком часто. Подожди немного.' }, { 'retry-after': String(decision.retryAfterSec) });
     }
     // SITE_URL on its own domain (e.g. quantyfamily.com): "/", "/gallery" and "/about" are the public site there.
-    if (m === 'GET' && SITE_PAGES.has(p) && isSiteHost(req.headers.host)) return sendFile(res, 'portfolio.html');
+    if ((m === 'GET' || m === 'HEAD') && SITE_PAGES.has(p) && isSiteHost(req.headers.host)) return sendSitePage(req, res, p, url);
+    if (m === 'GET' && p === '/robots.txt' && isSiteHost(req.headers.host)) return sendBytes(req, res, Buffer.from(robotsTxt(req.headers.host)), 'text/plain; charset=utf-8', 'public, max-age=3600');
+    if (m === 'GET' && (p === '/sitemap.xml' || p === '/portfolio/sitemap.xml')) return sendBytes(req, res, Buffer.from(sitemapXml(req.headers.host)), 'application/xml; charset=utf-8', 'public, max-age=3600');
     if (m === 'GET' && (p === '/' || p === '/dashboard')) return sendFile(res, 'index.html');
     if (m === 'GET' && p === '/app') return sendFile(res, 'app.html');
-    if (m === 'GET' && (p === '/portfolio' || p === '/portfolio/' || (p.startsWith('/portfolio/') && SITE_PAGES.has(p.slice(10))))) return sendFile(res, 'portfolio.html');
+    if ((m === 'GET' || m === 'HEAD') && (p === '/portfolio' || p === '/portfolio/' || (p.startsWith('/portfolio/') && SITE_PAGES.has(p.slice(10))))) return sendSitePage(req, res, p, url);
     if (m === 'GET' && p === '/favicon.ico') return sendFile(res, 'favicon.ico');
-    if (m === 'GET' && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8));
+    if ((m === 'GET' || m === 'HEAD') && /^\/static\/[\w.-]+$/.test(p)) return sendFile(res, p.slice(8), { req, immutable: url.searchParams.has('v') });
 
     if (m === 'POST' && p === '/tg/webhook') {
       if (!secretEquals(String(req.headers['x-telegram-bot-api-secret-token'] || ''), WEBHOOK_SECRET)) return json(res, 401, { error: 'bad secret' });
@@ -323,6 +338,8 @@ export const server = createServer(async (req, res) => {
         return json(res, 200, { me: { id: u.id, name: u.name, admin: isTelegramOwner(u.id) } }, { 'set-cookie': sessionCookie(signSession(u), days * 86_400) });
       }
       if (m === 'POST' && p === '/api/site/logout') return json(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) });
+      // Latest posts of the linked Telegram channel (src/site-news.ts), public.
+      if (m === 'GET' && p === '/api/site/news') return json(res, 200, { items: latestNews(Number(url.searchParams.get('limit')) || undefined) }, { 'cache-control': 'public, max-age=60' });
       // Personal cabinet (any logged-in Telegram user): level/XP from the bot, favorite arts shared with the Mini App.
       if (m === 'GET' && p === '/api/site/me') return me ? json(res, 200, { me, ...siteCabinet(me) }) : json(res, 401, { error: 'login' });
       if (m === 'POST' && p === '/api/site/favorite') {
@@ -341,6 +358,12 @@ export const server = createServer(async (req, res) => {
           const r = setInPortfolio(Array.isArray(body?.ids) ? body.ids : [body?.id], body.on);
           return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
         }
+        if (m === 'GET' && p === '/api/site/admin/news') return json(res, 200, { items: adminNews() });
+        if (m === 'POST' && p === '/api/site/admin/news') {
+          const body = await readBody(req, 1024).catch(() => ({}));
+          const r = setNewsHidden(body?.id, body?.hidden);
+          return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+        }
         if (m === 'POST' && p === '/api/site/admin/about') {
           const r = setAbout(await readBody(req, 24 * 1024).catch(() => ({})));
           return r.ok ? json(res, 200, r) : json(res, 400, { error: r.error });
@@ -351,9 +374,13 @@ export const server = createServer(async (req, res) => {
     const pfImg = /^\/api\/portfolio\/(\d+)\/(image|thumb)$/.exec(p);
     if (m === 'GET' && pfImg) {
       if (!isPublicArt(Number(pfImg[1]))) return json(res, 404, { error: 'not found' });
-      const gal = await handleGallery('GET', new URL(`/api/gallery/${pfImg[1]}/${pfImg[2]}`, 'http://x'), { client: clientIp(req.headers, req.socket.remoteAddress) });
-      if (gal?.file) { res.writeHead(gal.status, { ...gal.file.headers, ...gal.headers }); res.end(gal.file.bytes); return; }
-      return json(res, gal?.status || 404, gal?.body || { error: 'not found' }, gal?.headers);
+      // WebP for browsers that accept it, in-memory cache, ETag/304 (src/site-images.ts).
+      const r = await sendSiteImage(req, res, Number(pfImg[1]), pfImg[2] as 'image' | 'thumb', async () => {
+        const gal = await handleGallery('GET', new URL(`/api/gallery/${pfImg[1]}/${pfImg[2]}`, 'http://x'), { client: clientIp(req.headers, req.socket.remoteAddress) });
+        return gal?.file ? { status: 200, bytes: gal.file.bytes, type: gal.file.headers['content-type'] } : { status: gal?.status || 404, body: gal?.body, headers: gal?.headers };
+      });
+      if (!r.ok) return json(res, r.status || 404, r.body || { error: 'not found' }, r.headers);
+      return;
     }
     if (m === 'GET' && p === '/api/me') {
       const user = telegramUser(req);

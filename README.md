@@ -195,6 +195,12 @@
 - `GET /api/site/me` (нужна сессия) → `{ me, profile, favoriteIds, favorites, favoriteCount }`; `POST /api/site/favorite` `{ id, on }` (сессия + `x-site-csrf: 1`). Избранное общее с Mini App (`gallery_favorites`). С сайта можно отметить только публичный арт; скрытые, 18+ и не попавшие на сайт арты в кабинете не показываются.
 - В галерее у вошедшего на артах есть ♡, в просмотре есть кнопка «В избранное». Модуль `src/site-cabinet.ts`.
 
+### Сайт: SEO, скорость, новости / SEO, speed, news
+
+- **Превью и SEO** (`src/site-seo.ts`): сервер подставляет в `<head>` страницы (между `<!--seo-->…<!--/seo-->`) title, description, canonical (от `SITE_URL`), Open Graph (`og:image` = `public/og-image.jpg` 1200×630, абсолютный URL), Twitter card, JSON-LD (WebSite + Person со ссылками соцсетей). Свои тексты у главной, галереи, «Обо мне», кабинета (`noindex`); `?lang=en` даёт английские. Ссылка на арт `/gallery?art=<id>` (кнопка «Поделиться» в просмотре) получает название и картинку арта, но только у публичного арта. На домене сайта есть `/robots.txt` и `/sitemap.xml` (страницы и публичные арты, hreflang ru/en). Telegram и VK кэшируют превью: после смены обнови его через @WebpageBot (Telegram) и заново вставь ссылку в VK.
+- **Скорость**: картинки портфолио отдаются в WebP, если браузер их принимает (`sharp`; превью до 720 px q78, полные до 2560 px q86, только если WebP меньше оригинала), лежат в памяти (`SITE_IMAGE_CACHE_MB`, по умолчанию 64), приходят с ETag/304 и `Cache-Control: max-age=604800` (`src/site-images.ts`). Статика: ETag/304, br/gzip для текста; ресурсы страницы с `?v=<хэш>` кэшируются на год (`immutable`). Арт главной в WebP (`preload`).
+- **Новости канала** (`src/site-news.ts`): посты привязанного канала из обновлений `channel_post`/`edited_channel_post`, которые бот уже получает (текст или подпись до 700 символов, дата, ссылка). Bot API не отдаёт историю, поэтому список начнётся с первого поста после деплоя. Посты с 18+ хэштегами на сайт не попадают, хранятся последние 100. `GET /api/site/news` отдаёт 6 последних, на главной блок «Новости канала». В админке сайта любой пост можно скрыть (`GET/POST /api/site/admin/news` `{ id: "chat:message", hidden }`).
+
 ## Публикация артов
 
 `POST /api/publish-art` публикует картинку без подписи: сначала в Telegram-канал, затем тот же файл в Discord-канал из `/setchannel`. Дедуп 24 часа, лимит 30 публикаций в час, ответ `{ ok, id, telegram, discord }`. Авторизация: `Authorization: Bearer` с `ADMIN_TOKEN` или `PUBLISH_KEY`.
