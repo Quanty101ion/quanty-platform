@@ -1,7 +1,7 @@
 /**
  * Fast images for the public site (/api/portfolio/:id/thumb|image):
  * - WebP when the browser sends Accept: image/webp (sharp, loaded lazily; without it or on a decode error the
- *   original JPEG/PNG is sent). Thumb: longest side 720, q78. Full image: longest side 2560, q86, and only when it
+ *   original JPEG/PNG is sent). Thumb: longest side 720, q78; `?w=320|480` gives a smaller thumb for `srcset`. Full image: longest side 2560, q86, and only when it
  *   is actually smaller than the original.
  * - In-memory LRU of the ready bytes (SITE_IMAGE_CACHE_MB, default 64), so a repeat view does not download from
  *   Telegram or re-encode. Key includes the Telegram file_id, so a replaced file is never served stale.
@@ -40,11 +40,14 @@ export const _clearImageCache = () => { lru.clear(); used = 0; };
 export const wantsWebp = (req: IncomingMessage) => /image\/webp/i.test(String(req.headers.accept || ''));
 
 /** Re-encode to WebP; null when sharp is missing, the bytes do not decode, or (full image) WebP is not smaller. */
-export async function toWebp(bytes: Uint8Array, kind: Kind): Promise<Uint8Array | null> {
+export const THUMB_WIDTHS = [320, 480];
+/** Only the fixed sizes are allowed, so a client cannot fill the cache with arbitrary variants. */
+export const thumbWidth = (raw: unknown): number => { const n = Number(raw); return THUMB_WIDTHS.includes(n) ? n : 0; };
+export async function toWebp(bytes: Uint8Array, kind: Kind, width = 0): Promise<Uint8Array | null> {
   const sharp = await loadSharp();
   if (!sharp) return null;
   try {
-    const side = kind === 'thumb' ? 720 : 2560;
+    const side = kind === 'thumb' ? (THUMB_WIDTHS.includes(width) ? width : 720) : 2560;
     const out = await sharp(bytes, { failOn: 'error' }).rotate().resize(side, side, { fit: 'inside', withoutEnlargement: true })
       .webp({ quality: kind === 'thumb' ? 78 : 86, effort: 4 }).toBuffer();
     if (kind === 'image' && out.length >= bytes.length) return null;
@@ -57,11 +60,12 @@ type Loader = () => Promise<{ status: number; bytes?: Uint8Array; type?: string;
  * Serve a public art image. `load` fetches the original (the gallery proxy with its own rate limit), used only
  * on a cache miss. Returns false when the loader failed (the caller sends its error).
  */
-export async function sendSiteImage(req: IncomingMessage, res: ServerResponse, artId: number, kind: Kind, load: Loader): Promise<{ ok: true } | { ok: false; status: number; body: unknown; headers?: Record<string, string> }> {
+export async function sendSiteImage(req: IncomingMessage, res: ServerResponse, artId: number, kind: Kind, load: Loader, width = 0): Promise<{ ok: true } | { ok: false; status: number; body: unknown; headers?: Record<string, string> }> {
   const row = db.prepare('SELECT file_id, thumb_file_id FROM gallery_arts WHERE id = ?').get(artId) as any;
   const fileId = String((kind === 'thumb' ? row?.thumb_file_id || row?.file_id : row?.file_id) || '');
   const webp = wantsWebp(req);
-  const key = `${artId}:${kind}:${webp ? 'w' : 'o'}:${fileId}`;
+  const w = kind === 'thumb' && webp && THUMB_WIDTHS.includes(width) ? width : 0;
+  const key = `${artId}:${kind}:${webp ? 'w' + (w || '') : 'o'}:${fileId}`;
   let e = take(key);
   if (!e) {
     const orig = take(`${artId}:${kind}:o:${fileId}`);
@@ -73,8 +77,8 @@ export async function sendSiteImage(req: IncomingMessage, res: ServerResponse, a
       put(`${artId}:${kind}:o:${fileId}`, { bytes, type, etag: etagOf(bytes) });
     }
     if (webp) {
-      const w = await toWebp(bytes, kind);
-      e = w ? { bytes: w, type: 'image/webp', etag: etagOf(w) } : { bytes, type: type!, etag: etagOf(bytes) };
+      const out = await toWebp(bytes, kind, w);
+      e = out ? { bytes: out, type: 'image/webp', etag: etagOf(out) } : { bytes, type: type!, etag: etagOf(bytes) };
       put(key, e);
     } else e = take(key) || { bytes, type: type!, etag: etagOf(bytes) };
   }
