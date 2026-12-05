@@ -89,12 +89,21 @@
     return { theme: theme, scheme: scheme, bg: bg };
   }
 
+  /** Smooth colour change (site and Mini App): .theme-fade lives in style.css and is on for 450 ms. Skipped with prefers-reduced-motion. */
+  function fade() {
+    try {
+      if (!root.document || (root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+      var el = root.document.documentElement; el.classList.add('theme-fade');
+      setTimeout(function () { el.classList.remove('theme-fade'); }, 450);
+    } catch (e) {}
+  }
   root.QTheme = {
     KEY: KEY,
     THEMES: THEMES.slice(),
     normalize: normalize,
     read: read,
     write: write,
+    fade: fade,
     schemeOf: schemeOf,
     apply: apply,
   };

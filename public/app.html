@@ -637,6 +637,7 @@ document.getElementById('themeSeg').addEventListener('click', e => {
   const next = QTheme.normalize(b.dataset.theme);
   if (!next || next === QTheme.read()) return;
   themeTouched = true;
+  QTheme.fade();
   QTheme.write(next);
   applyTheme();
   hap('sel');

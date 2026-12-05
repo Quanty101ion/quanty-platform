@@ -50,8 +50,7 @@
   $('themeSeg').addEventListener('click', function (e) {
     var b = e.target.closest('[data-theme]'); if (!b) return;
     var next = QTheme.normalize(b.dataset.theme); if (!next) return;
-    var root = document.documentElement;
-    if (!reduced) { root.classList.add('theme-fade'); setTimeout(function () { root.classList.remove('theme-fade'); }, 450); }
+    QTheme.fade();
     QTheme.write(next); applyTheme(next); paintTheme();
   });
   if (window.matchMedia) { var mq = matchMedia('(prefers-color-scheme: light)'); var onSys = function () { if (themeNow() === 'auto') applyTheme('auto'); }; mq.addEventListener ? mq.addEventListener('change', onSys) : mq.addListener && mq.addListener(onSys); }

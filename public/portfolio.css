@@ -82,12 +82,10 @@
 .pf-link.main{position:relative;overflow:hidden}
 .pf-cta .pf-link.main::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.35) 50%,transparent 65%);transform:translateX(-120%);transition:transform .6s}
 .pf-cta .pf-link.main:hover::after{transform:translateX(120%)}
-/* smooth theme change (class is set for 400 ms by the switcher) */
-.theme-fade,.theme-fade *,.theme-fade *::before,.theme-fade *::after{transition:background-color .35s,color .35s,border-color .35s,box-shadow .35s!important}
 @media (prefers-reduced-motion:reduce){
   .js .pf-rise,.js .rv{opacity:1!important;transform:none!important;animation:none!important;transition:none!important}
   .pf-aurora i,.pf-core,.pf-r,.pf-glass,.pf-spark,.pf-title,.js .pf-title.pf-rise{animation:none!important}
-  .pf-cta .pf-link.main::after,.theme-fade,.theme-fade *{transition:none!important}
+  .pf-cta .pf-link.main::after{transition:none!important}
   .pf-mark:hover{transform:none}
 }
 .pf-stats{display:flex;gap:8px;flex-wrap:wrap}

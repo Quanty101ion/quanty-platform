@@ -37,6 +37,8 @@
   function apply(season) {
     var d = doc(); if (!d || !d.body) return;
     if (root.QSeasonOverride) { try { season = root.QSeasonOverride(season); } catch (e) {} }
+    // The visitor's own "decor off" (website toggle, localStorage quanty-decor) also applies in the Mini App.
+    try { if (root.localStorage && root.localStorage.getItem('quanty-decor') === 'off') season = null; } catch (e) {}
     clear();
     if (!season || !season.theme || !THEMES[season.theme]) return;
     var t = THEMES[season.theme];
