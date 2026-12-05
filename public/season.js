@@ -28,8 +28,15 @@
     }
     return out;
   }
+  // Optional hook (the website sets it): may replace or drop the server's season, e.g. a visitor's on/off choice.
+  var NAMES = {
+    winter: { ru: 'Зима', en: 'Winter' }, newyear: { ru: 'Новый год', en: 'New Year' }, spring: { ru: 'Весна', en: 'Spring' },
+    summer: { ru: 'Лето', en: 'Summer' }, autumn: { ru: 'Осень', en: 'Autumn' }, halloween: { ru: 'Хэллоуин', en: 'Halloween' },
+    valentine: { ru: 'День святого Валентина', en: "Valentine's Day" }
+  };
   function apply(season) {
     var d = doc(); if (!d || !d.body) return;
+    if (root.QSeasonOverride) { try { season = root.QSeasonOverride(season); } catch (e) {} }
     clear();
     if (!season || !season.theme || !THEMES[season.theme]) return;
     var t = THEMES[season.theme];
@@ -56,7 +63,7 @@
       apply(s);
     }).catch(function () {});
   }
-  root.QSeason = { THEMES: THEMES, apply: apply, reload: load };
+  root.QSeason = { THEMES: THEMES, NAMES: NAMES, apply: apply, reload: load, refresh: function () { apply(last); } };
   if (doc()) {
     var go = function () { load(); if (root.QI && root.QI.onChange) root.QI.onChange(function () { if (last) apply(last); }); };
     if (doc().readyState === 'loading') doc().addEventListener('DOMContentLoaded', go); else go();

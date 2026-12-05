@@ -253,3 +253,12 @@ button.pf-link{cursor:pointer;font:inherit;font-weight:600;font-size:14px}
   .pf-chip{flex:none}
 }
 @media (max-width:600px){.pf-nav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-4px;padding:0 4px 2px}.pf-nav::-webkit-scrollbar{display:none}.pf-tab{flex:none;padding:7px 12px}}
+
+/* decor toggle + festive accents (the particles and garland come from season.js / style.css) */
+.pf-decor{min-width:36px;padding:0;display:inline-grid;place-items:center}
+.pf-decor .px{width:17px;height:17px;margin:0;--px-a:var(--accent);--px-b:var(--accent2)}
+.pf-decor.on{color:var(--text);border-color:var(--accent);box-shadow:var(--glow)}
+html[data-season="winter"] .pf-aurora .a1,html[data-season="newyear"] .pf-aurora .a1{background:#38bdf8}
+html[data-season="newyear"] .pf-aurora .a2{background:#ef4444}
+html[data-season="winter"] .pf-hero,html[data-season="newyear"] .pf-hero{border-color:color-mix(in srgb,var(--season-glow) 55%,var(--line2))}
+html[data-season="newyear"] .pf-title{background-image:linear-gradient(90deg,var(--text),#fda4af 45%,#7dd3fc)}
