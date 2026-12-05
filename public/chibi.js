@@ -30,7 +30,7 @@
     opts = opts || {};
     var d = root.document; if (!d || inst) return inst;
     var KEY = opts.key || 'quanty-mascot';
-    var el = d.createElement('div'); el.className = 'qc-mascot qc-off'; el.id = 'qcMascot';
+    var el = d.createElement('div'); el.className = 'qc-mascot qc-off' + (opts.className ? ' ' + opts.className : ''); el.id = 'qcMascot';
     el.innerHTML = '<div class="qc-bubble" role="status" aria-live="polite" hidden></div>' +
       '<button type="button" class="qc-btn" aria-label="Quanty"><img class="qc-img" src="' + src('wave') + '" width="150" height="200" alt="" decoding="async"></button>' +
       '<button type="button" class="qc-x" aria-label="×" title="×">×</button>';
@@ -85,6 +85,7 @@
       /** Site/app tells whether the mascot may be on screen right now (e.g. hidden over the home hero). The visitor's own "hide" always wins. */
       setVisible: function (v) { wantVisible = !!v; show(); },
       /** Brings it back after the visitor hid it. */
+      hide: function () { store('set', KEY, 'off'); api.setVisible(false); },
       restore: function () { store('set', KEY, 'on'); api.setVisible(true); },
       dismissed: function () { return store('get', KEY) === 'off'; }
     };

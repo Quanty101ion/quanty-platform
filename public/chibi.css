@@ -22,3 +22,5 @@
 @keyframes qcPop{0%{transform:scale(.88)}60%{transform:scale(1.1)}100%{transform:scale(1)}}
 @keyframes qcJump{0%{transform:translateY(0)}35%{transform:translateY(-16px) rotate(-3deg)}70%{transform:translateY(0) rotate(2deg)}100%{transform:none}}
 @media (prefers-reduced-motion:reduce){.qc-mascot,.qc-bubble{transition:none}.qc-img{animation:none!important;transition:none}.qc-btn:hover .qc-img{transform:none}}
+/* Mini App: sits above the bottom nav, a bit smaller */
+.qc-mascot.qc-app{bottom:calc(var(--nav-h,68px) + 14px + env(safe-area-inset-bottom));width:clamp(60px,15vw,84px)}

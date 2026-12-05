@@ -17,6 +17,7 @@
 <script src="/static/theme.js"></script>
 <script>try{var tw0=window.Telegram&&Telegram.WebApp;QTheme.apply(document,QTheme.read(),{forced:new URLSearchParams(location.search).get('scheme'),colorScheme:tw0&&tw0.colorScheme,themeParams:(tw0&&tw0.themeParams)||{}});}catch(e){}</script>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/chibi.css">
 </head><body>
 <div class="splash" id="splash" aria-hidden="true"><div class="core">
   <div class="head"><div class="ava"><img src="/static/quanty-bot.png" width="512" height="512" alt="" decoding="async"></div><div><div class="word">Кванти</div><div class="sptag">quantum art · v1</div></div></div>
@@ -119,6 +120,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
         <button type="button" data-theme="dark" role="radio" aria-checked="false" data-i18n="theme.dark">Тёмная</button>
         <button type="button" data-theme="light" role="radio" aria-checked="false" data-i18n="theme.light">Светлая</button>
       </div>
+      <div class="switch" style="margin-top:12px"><div><b data-i18n="mascot.title">Чиби-Кванти</b><p class="lead" style="margin:2px 0 0" data-i18n="mascot.lead">Маленький талисман: здоровается и радуется достижениям</p></div><div class="tg on" id="mascotTg" role="switch" aria-checked="true" tabindex="0"></div></div>
     </div>
     <div class="card hero" id="profCard">
       <div class="prof-head">
@@ -241,6 +243,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   <button data-tab="admin" class="owner hidden"><i data-px="gear"></i><span data-i18n="nav.admin">Управление</span></button>
 </div></nav>
 
+<script src="/static/chibi.js" defer></script>
 <script src="/static/common.js"></script>
 <script src="/static/community.js"></script>
 <script src="/static/gallery.js"></script>
@@ -567,6 +570,7 @@ async function loadProfile() {
     adoptServerTheme(p);
     document.getElementById('linkBtn').style.display = p.linkedDiscord ? 'none' : '';
     try { if (window.QSound && QSound.noteLevel(p.level)) hap('success'); } catch (e) {}
+    try { mascot.noteProfile(p); } catch (e) {}
   } catch { profEl.textContent = t('prof.fail'); }
 }
 let likePage = 0, likeArts = [], likeMore = false, likesLoading = false;
@@ -641,6 +645,7 @@ document.getElementById('themeSeg').addEventListener('click', e => {
   QTheme.write(next);
   applyTheme();
   hap('sel');
+  if (window.QChibi) QChibi.react('theme');
   pushTheme(next);
 });
 paintTheme();
@@ -648,6 +653,48 @@ document.getElementById('linkBtn').onclick = async () => {
   const r = await fetch('/api/link-code', { method: 'POST', headers: H }).then(x => x.json()).catch(() => ({}));
   if (r.code) { document.getElementById('linkOut').innerHTML = t('prof.linkOk', { code: esc(r.code) }); hap('success'); } else toast('⚠️ ' + t('error'));
 };
+/* Chibi Quanty in the Mini App: greets once per session, cheers new achievements and levels, reacts to the theme switch. */
+const mascot = (() => {
+  const SEEN = 'quanty-app-seen';
+  const mc = () => window.QChibi && QChibi.instance();
+  const mountMascot = () => {
+    if (!window.QChibi || QChibi.instance()) return;
+    const m = QChibi.mount({ key: 'quanty-mascot-app', className: 'qc-app', greet: false, sleepMs: 90000, onHide: () => paintMascotTg() });
+    paintMascotTg();
+    setTimeout(() => { if (pending) { const p = pending; pending = null; noteProfile(p); } else helloOnce(''); }, 1200);
+    return m;
+  };
+  let helloDone = false, pending = null;
+  function helloOnce(name) {
+    const m = mc(); if (helloDone || !m) return;
+    try { if (sessionStorage.getItem('qc-app-hello')) { helloDone = true; return; } sessionStorage.setItem('qc-app-hello', '1'); } catch {}
+    helloDone = true;
+    m.react('greet', { text: name ? t('mascot.hello', { name }) : undefined });
+  }
+  /** New achievements / level compared with what this device saw last time (the first visit only records them, no confetti). */
+  function noteProfile(p) {
+    const m = mc(); if (!p) return;
+    if (!m) { pending = p; return; }
+    let seen = null; try { seen = JSON.parse(localStorage.getItem(SEEN) || 'null'); } catch {}
+    const codes = (p.achievements || []).filter(a => a.unlocked).map(a => a.code);
+    try { localStorage.setItem(SEEN, JSON.stringify({ codes, level: p.level || 1 })); } catch {}
+    if (!seen) { helloOnce(p.name || ''); return; }
+    const fresh = (p.achievements || []).filter(a => a.unlocked && !(seen.codes || []).includes(a.code));
+    if (fresh.length) { const a = fresh[0]; m.react('achievement', { text: t('mascot.ach', { title: achText(a.code, a.title) }), ms: 3200 }); hap('success'); }
+    else if ((p.level || 1) > (seen.level || 1)) m.react('level', { text: t('mascot.lvl', { n: p.level }), ms: 3200 });
+    else helloOnce(p.name || '');
+  }
+  if (document.readyState === 'complete') setTimeout(mountMascot, 2200); else addEventListener('load', () => setTimeout(mountMascot, 2200));
+  return { noteProfile, mount: mountMascot };
+})();
+const mascotTg = document.getElementById('mascotTg');
+function paintMascotTg() { const on = !(window.QChibi && QChibi.instance() && QChibi.instance().dismissed()); mascotTg.classList.toggle('on', on); mascotTg.setAttribute('aria-checked', on ? 'true' : 'false'); }
+function toggleMascot() {
+  const m = window.QChibi && QChibi.instance(); if (!m) return;
+  if (m.dismissed()) { m.restore(); hap('sel'); setTimeout(() => m.react('greet', { force: true }), 400); } else { m.hide(); hap('sel'); }
+  paintMascotTg();
+}
+mascotTg.onclick = toggleMascot; mascotTg.onkeydown = e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleMascot());
 loadProfile(); loadTop(); setInterval(() => { loadTop(); loadProfile(); }, 60000);
 startCommunity({ headers: () => H, canVote: () => !!initData, publicEl: () => document.getElementById('voteCommunity'), adminEl: () => isOwner ? document.getElementById('adminCommunity') : null });
 loadStats(); loadSub(); setInterval(loadStats, 60000);
