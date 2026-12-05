@@ -34,6 +34,8 @@ export const SEASONS: Record<string, Label> = {
   summer: { ru: 'лето', en: 'summer' }, autumn: { ru: 'осень', en: 'autumn' }, halloween: { ru: 'хэллоуин', en: 'halloween' },
   valentine: { ru: 'день святого валентина', en: "valentine's day" },
 };
+/** Holidays are shown in their own filter row on the site, apart from the four seasons. */
+export const HOLIDAYS = ['newyear', 'halloween', 'valentine'];
 export const THEMES: Record<string, Label> = {
   selfie: { ru: 'селфи', en: 'selfie' }, bath: { ru: 'ванна', en: 'bath' }, garland: { ru: 'гирлянды', en: 'garlands' },
   snow: { ru: 'снег', en: 'snow' }, cozy: { ru: 'уют', en: 'cozy' }, portrait: { ru: 'портрет', en: 'portrait' },

@@ -80,8 +80,14 @@
   <!-- Gallery -->
   <section class="card pf-view-sec" id="view-gallery" hidden>
     <h2><i data-px="gallery"></i> <span data-t="gallery">Галерея</span> <span class="pill" id="count"></span></h2>
+    <form class="pf-search" id="searchForm" role="search" onsubmit="return false">
+      <i data-px="spark" aria-hidden="true"></i>
+      <input type="search" id="q" maxlength="40" autocomplete="off" enterkeyhint="search" data-tph="searchPh" placeholder="Поиск по названию и тегам" aria-label="Поиск">
+      <button type="button" id="qClear" class="pf-qx" hidden aria-label="×">×</button>
+    </form>
     <div class="pf-filters" id="filters">
       <div class="pf-frow" id="rowSeason" hidden><small data-t="season">Сезон</small><div class="pf-chips" id="chipsSeason"></div></div>
+      <div class="pf-frow" id="rowHoliday" hidden><small data-t="holiday">Праздник</small><div class="pf-chips" id="chipsHoliday"></div></div>
       <div class="pf-frow" id="rowTheme" hidden><small data-t="themes">Тема</small><div class="pf-chips" id="chipsTheme"></div></div>
     </div>
     <div class="pf-grid" id="grid" aria-live="polite"></div>

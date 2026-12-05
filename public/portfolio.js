@@ -1,4 +1,4 @@
-/* Public website (/portfolio, or "/" on SITE_URL's own domain). Data: GET /api/site, GET /api/portfolio?tag=&season=.
+/* Public website (/portfolio, or "/" on SITE_URL's own domain). Data: GET /api/site, GET /api/portfolio?tag=&season=&q=.
    Views: home (typographic hero, latest arts), gallery (season/theme filters, lazy loading, fullscreen lightbox), about, admin.
    RU/EN, Mini App themes (auto/dark/light + seasonal decor), Telegram Login (admin = owner id, checked on the server). */
 (function () {
@@ -16,7 +16,7 @@
   var px = function (n) { return window.px ? window.px(n) : ''; };
   var reduced = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   var IG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><path d="M17.5 6.5h.01"/></svg>';
-  var bust = 0, arts = [], page = 0, hasMore = true, total = 0, cur = -1, loading = false, tag = '', season = '', filters = { season: [], theme: [] }, allTotal = 0;
+  var bust = 0, arts = [], page = 0, hasMore = true, total = 0, cur = -1, loading = false, tag = '', season = '', sq = '', filters = { season: [], holiday: [], theme: [] }, allTotal = 0;
   var site = { links: null, about: { ru: '', en: '' }, dossier: [], me: null, bot: 'Quanty101bot', login: false };
   // Season decor (season.js) reads the language from window.QI.
   var langHooks = [];
@@ -61,6 +61,8 @@
     document.documentElement.lang = lang;
     setTitle();
     document.querySelectorAll('[data-t]').forEach(function (el) { el.textContent = t(el.getAttribute('data-t')); });
+    document.querySelectorAll('[data-tph]').forEach(function (el) { el.placeholder = t(el.getAttribute('data-tph')); });
+    $('q').setAttribute('aria-label', t('search'));
     var b = $('langBtn').children; b[0].className = lang === 'ru' ? 'on' : ''; b[1].className = lang === 'en' ? 'on' : '';
     $('links').setAttribute('aria-label', t('links')); $('footLinks').setAttribute('aria-label', t('links')); $('socialsAbout').setAttribute('aria-label', t('links')); $('nav').setAttribute('aria-label', t('sections'));
     $('viewClose').setAttribute('aria-label', t('close')); $('viewFs').setAttribute('aria-label', t('fullscreen'));
@@ -103,7 +105,7 @@
     }).join('');
   }
   function paintStats() {
-    var n = allTotal || 0, th = (filters.theme || []).length + (filters.season || []).length;
+    var n = allTotal || 0, th = (filters.theme || []).length + (filters.season || []).length + (filters.holiday || []).length;
     $('stats').innerHTML = n ? '<span class="pf-stat"><b data-n="' + n + '">' + n + '</b>' + esc(t('artsStat')) + '</span>' + (th ? '<span class="pf-stat"><b data-n="' + th + '">' + th + '</b>' + esc(t('themesStat')) + '</span>' : '') : '';
     countUp();
   }
@@ -125,9 +127,10 @@
       list.map(function (x) { return '<button type="button" class="pf-chip' + (curTag === x.tag ? ' on' : '') + '" data-kind="' + kind + '" data-tag="' + esc(x.tag) + '" aria-pressed="' + (curTag === x.tag) + '">' + esc(label(x.label, x.tag)) + '<small>' + x.count + '</small></button>'; }).join('');
   }
   function paintChips() {
-    var s = filters.season || [], th = filters.theme || [];
-    $('rowSeason').hidden = !s.length; $('rowTheme').hidden = !th.length;
+    var s = filters.season || [], h = filters.holiday || [], th = filters.theme || [];
+    $('rowSeason').hidden = !s.length; $('rowHoliday').hidden = !h.length; $('rowTheme').hidden = !th.length;
     $('chipsSeason').innerHTML = s.length ? chipsHtml(s, season, 'season') : '';
+    $('chipsHoliday').innerHTML = h.length ? chipsHtml(h, season, 'season') : '';
     $('chipsTheme').innerHTML = th.length ? chipsHtml(th, tag, 'tag') : '';
   }
 
@@ -318,7 +321,7 @@
     for (var i = from; i < arts.length; i++) html += tileHtml(arts[i], i, reduced ? 0 : Math.min(i - from, 12) * 40);
     g.insertAdjacentHTML('beforeend', html);
     $('empty').hidden = arts.length > 0;
-    $('empty').textContent = tag || season ? t('noMatch') : t('empty');
+    $('empty').textContent = tag || season || sq ? t('noMatch') : t('empty');
     $('more').hidden = !hasMore || !!io;
   }
   function paintLatest(list) {
@@ -332,12 +335,12 @@
     if (loading || !hasMore) return;
     loading = true;
     if (!arts.length) $('grid').innerHTML = skeletons(8);
-    var url = '/api/portfolio?page=' + (page + 1) + (tag ? '&tag=' + encodeURIComponent(tag) : '') + (season ? '&season=' + encodeURIComponent(season) : '') + (bust ? '&v=' + bust : '');
+    var url = '/api/portfolio?page=' + (page + 1) + (tag ? '&tag=' + encodeURIComponent(tag) : '') + (season ? '&season=' + encodeURIComponent(season) : '') + (sq ? '&q=' + encodeURIComponent(sq) : '') + (bust ? '&v=' + bust : '');
     fetch(url).then(function (r) { if (!r.ok) throw new Error('http'); return r.json(); }).then(function (j) {
       page = j.page; hasMore = !!j.hasMore; total = j.total; filters = j.filters || filters;
-      if (!tag && !season) allTotal = j.total;
+      if (!tag && !season && !sq) allTotal = j.total;
       if (!site.links) site.links = j.links;
-      if (j.page === 1 && !tag && !season) { latest = j.arts || []; paintLatest(latest); }
+      if (j.page === 1 && !tag && !season && !sq) { latest = j.arts || []; paintLatest(latest); }
       var from = arts.length; arts = arts.concat(j.arts || []);
       paintStatic(); paintGrid(from);
       if (j.page === 1 && !sharedDone) { sharedDone = true; openShared(); }
@@ -352,6 +355,16 @@
   function sentinelVisible() { var r = $('sentinel').getBoundingClientRect(); return !$('view-gallery').hidden && r.top < innerHeight + 600; }
   var observing = false;
   function observe() { if (io && !observing) { io.observe($('sentinel')); observing = true; } }
+  // Search: debounced, AND-ed with the chips; Escape or × clears it.
+  var qTimer = 0;
+  function runSearch(v) {
+    v = String(v || '').replace(/\s+/g, ' ').trim().slice(0, 40).toLowerCase();
+    if (v === sq) return;
+    sq = v; $('qClear').hidden = !$('q').value; resetGallery(); load();
+  }
+  $('q').addEventListener('input', function () { $('qClear').hidden = !this.value; clearTimeout(qTimer); qTimer = setTimeout(function () { runSearch($('q').value); }, 250); });
+  $('q').addEventListener('keydown', function (e) { if (e.key === 'Escape') { this.value = ''; clearTimeout(qTimer); runSearch(''); } });
+  $('qClear').addEventListener('click', function () { $('q').value = ''; clearTimeout(qTimer); runSearch(''); $('q').focus(); });
   $('filters').addEventListener('click', function (e) {
     var b = e.target.closest('.pf-chip'); if (!b) return;
     if (b.dataset.kind === 'season') season = b.dataset.tag || ''; else tag = b.dataset.tag || '';

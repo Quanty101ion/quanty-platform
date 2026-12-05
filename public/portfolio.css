@@ -111,6 +111,13 @@
 .pf-strip .pf-item{scroll-snap-align:start}
 
 /* gallery */
+.pf-search{position:relative;display:flex;align-items:center;margin:8px 0 10px}
+.pf-search .px{position:absolute;left:12px;width:16px;height:16px;margin:0;pointer-events:none;opacity:.8}
+.pf-search input{width:100%;min-height:44px;padding:10px 40px 10px 38px;border-radius:14px;border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit;font-size:16px;transition:border-color .15s,box-shadow .15s}
+.pf-search input:focus{outline:none;border-color:var(--accent);box-shadow:var(--glow)}
+.pf-search input::-webkit-search-cancel-button{display:none}
+.pf-qx{position:absolute;right:6px;width:32px;height:32px;border-radius:10px;border:0;background:transparent;color:var(--muted);font-size:20px;cursor:pointer}
+.pf-qx:hover{color:var(--text);background:var(--line)}
 .pf-filters{display:grid;gap:8px;margin:6px 0 12px}
 .pf-frow{display:flex;gap:8px;align-items:flex-start}
 .pf-frow>small{flex:none;min-width:52px;padding-top:7px;color:var(--muted);font-weight:600}

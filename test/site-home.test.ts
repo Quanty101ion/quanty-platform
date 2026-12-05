@@ -95,3 +95,27 @@ test('home redesign: typographic/gradient hero with no Kvanti artwork, scroll re
   const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
   for (const s of ["classList.add('in')", 'theme-fade', 'countUp', 'pointermove', 'QTheme.write']) assert.ok(js.includes(s), s);
 });
+
+test('gallery: search (title, tag, RU/EN label), holiday row, femboy first', async () => {
+  db.prepare(`INSERT INTO gallery_arts (id, published_id, file_id, thumb_file_id, url, sha, created_at, tags, hidden, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`).run(21, 9021, 'f21', 't21', 'https://t.me/quanty/21', 'sha21', Date.UTC(2026, 10, 21), JSON.stringify(['portrait', 'newyear', 'fox']), 'Снежный портрет');
+  db.prepare('INSERT INTO portfolio_arts (art_id, added_at, position) VALUES (?, ?, 0)').run(21, Date.now());
+  db.prepare(`INSERT INTO gallery_arts (id, published_id, file_id, thumb_file_id, url, sha, created_at, tags, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`).run(22, 9022, 'f22', 't22', 'https://t.me/quanty/22', 'sha22', Date.UTC(2026, 10, 22), JSON.stringify(['femboy', 'halloween']));
+  db.prepare('INSERT INTO portfolio_arts (art_id, added_at, position) VALUES (?, ?, 0)').run(22, Date.now());
+  const ids = async (qs: string) => (await (await fetch(base + '/api/portfolio?' + qs)).json()).arts.map((a: any) => a.id).sort((x: number, y: number) => x - y);
+  assert.deepStrictEqual(await ids('q=' + encodeURIComponent('снежный')), [21], 'title');
+  assert.deepStrictEqual(await ids('q=' + encodeURIComponent('портрет')), [21], 'RU label');
+  assert.deepStrictEqual(await ids('q=portrait'), [21]);
+  assert.deepStrictEqual(await ids('q=' + encodeURIComponent('лис')), [1, 2, 21], 'label "лис" finds fox arts');
+  assert.deepStrictEqual(await ids('q=fox&tag=portrait'), [21], 'search is AND-ed with the tag');
+  assert.deepStrictEqual(await ids('q=zzzz'), []);
+  const f = (await (await fetch(base + '/api/portfolio')).json()).filters;
+  assert.deepStrictEqual(f.holiday.map((c: any) => c.tag), ['newyear', 'halloween']);
+  assert.ok(!f.season.some((c: any) => ['newyear', 'halloween', 'valentine'].includes(c.tag)), 'holidays are not in the season row');
+  assert.strictEqual(f.theme[0].tag, 'femboy');
+  assert.deepStrictEqual(f.theme[0].label, { ru: 'фембой', en: 'femboy' });
+  const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
+  for (const s of ['id="q"', 'id="rowHoliday"', 'id="chipsHoliday"']) assert.ok(html.includes(s), s);
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  assert.ok(!/[ ,]q = ''/.test(js), 'q is the URL query object; the search text is sq');
+  assert.ok(js.includes("'&q=' + encodeURIComponent(sq)"));
+});

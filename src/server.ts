@@ -324,7 +324,7 @@ export const server = createServer(async (req, res) => {
     }
 
     // Public portfolio: only arts the owner approved for it, never hidden or adult-tagged (src/portfolio.ts).
-    if (m === 'GET' && p === '/api/portfolio') return json(res, 200, portfolioPage(Number(url.searchParams.get('page') || 1), process.env, String(url.searchParams.get('tag') || ''), String(url.searchParams.get('season') || '')), { 'cache-control': 'public, max-age=60' });
+    if (m === 'GET' && p === '/api/portfolio') return json(res, 200, portfolioPage(Number(url.searchParams.get('page') || 1), process.env, String(url.searchParams.get('tag') || ''), String(url.searchParams.get('season') || ''), String(url.searchParams.get('q') || '')), { 'cache-control': 'public, max-age=60' });
     // Website: links, About, Telegram Login session; admin (owner id only) edits the portfolio and About.
     if (p === '/api/site' || p.startsWith('/api/site/')) {
       const me = readSession(req.headers.cookie);
