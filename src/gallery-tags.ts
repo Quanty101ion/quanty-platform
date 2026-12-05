@@ -40,7 +40,7 @@ export const THEMES: Record<string, Label> = {
   selfie: { ru: 'селфи', en: 'selfie' }, bath: { ru: 'ванна', en: 'bath' }, garland: { ru: 'гирлянды', en: 'garlands' },
   snow: { ru: 'снег', en: 'snow' }, cozy: { ru: 'уют', en: 'cozy' }, portrait: { ru: 'портрет', en: 'portrait' },
   space: { ru: 'космос', en: 'space' }, neon: { ru: 'неон', en: 'neon' }, nature: { ru: 'природа', en: 'nature' },
-  sweater: { ru: 'свитер', en: 'sweater' }, chibi: { ru: 'чиби', en: 'chibi' }, fembov: { ru: 'фембой', en: 'femboy' }, femboy: { ru: 'фембой', en: 'femboy' },
+  sweater: { ru: 'свитер', en: 'sweater' }, fembov: { ru: 'фембой', en: 'femboy' }, femboy: { ru: 'фембой', en: 'femboy' },
 };
 
 export function tagGroup(tag: string): TagGroup {

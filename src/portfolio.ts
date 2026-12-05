@@ -105,10 +105,10 @@ export function portfolioFilters(env = process.env): { season: FilterChip[]; hol
   const chip = ([tag, count]: [string, number]): FilterChip => ({ tag, count, label: tagLabel(tag) });
   const seasonal = (t: string) => tagGroup(t) === 'season';
   const calendar = (a: [string, number], b: [string, number]) => order.indexOf(a[0]) - order.indexOf(b[0]);
-  const PINNED = ['chibi', 'femboy'];
+  const PINNED = ['femboy'];
   const themes = sorted.filter(([t]) => !seasonal(t));
   return {
-    // Seasons in calendar order, holidays (new year, halloween, valentine) in their own row, themes by use with chibi and femboy first.
+    // Seasons in calendar order, holidays (new year, halloween, valentine) in their own row, themes by use with femboy first.
     season: sorted.filter(([t]) => seasonal(t) && !HOLIDAYS.includes(t)).sort(calendar).map(chip),
     holiday: sorted.filter(([t]) => HOLIDAYS.includes(t)).sort(calendar).map(chip),
     theme: [...themes.filter(([t]) => PINNED.includes(t)).sort((a, b) => PINNED.indexOf(a[0]) - PINNED.indexOf(b[0])), ...themes.filter(([t]) => !PINNED.includes(t))].slice(0, 24).map(chip),
