@@ -84,8 +84,8 @@ test('page: home hero, Mini App theme switch, season decor, filters, lazy loadin
 
 test('home redesign: typographic/gradient hero with no Kvanti artwork, scroll reveal, reduced-motion, reserved space', () => {
   const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
-  const home = html.slice(html.indexOf('id="view-home"'), html.indexOf('id="view-gallery"'));
-  for (const s of ['id="hero"', 'class="pf-aurora"', 'class="pf-orbit"', 'id="hello"', 'id="cta"', 'id="stats"', 'id="links"', 'id="login"', 'id="newsCard"', 'id="latestCard"'])
+  const home = html.slice(html.indexOf('id="view-home"'), html.indexOf('id="newsCard"')); // the hero part (the chibi section comes later)
+  for (const s of ['id="hero"', 'class="pf-aurora"', 'class="pf-orbit"', 'id="hello"', 'id="cta"', 'id="stats"', 'id="links"', 'id="login"'])
     assert.ok(home.includes(s), s);
   assert.ok(!/<img|<picture|kvanti-hero|quanty-sm|chibi/i.test(home), 'no character art in the home hero');
   assert.ok(!/preload[^>]*kvanti-hero/.test(html), 'no hero image preload');
@@ -127,4 +127,22 @@ test('winter decor: toggle button, auto in winter, visitor choice saved, season.
   const season = readFileSync(new URL('../public/season.js', import.meta.url), 'utf8');
   for (const s of ['QSeasonOverride', 'refresh:', 'NAMES']) assert.ok(season.includes(s), s);
   assert.ok(season.includes('prefers-reduced-motion') || readFileSync(new URL('../public/style.css', import.meta.url), 'utf8').includes('.season-fx{display:none}'), 'no snow with reduced motion');
+});
+
+test('chibi section: 8 transparent WebP poses served from /static, RU/EN captions, not in the hero', async () => {
+  const names = ['wave', 'happy', 'cheer', 'heart', 'thumbs', 'wow', 'sleepy', 'think'];
+  const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
+  const hero = html.slice(html.indexOf('id="hero"'), html.indexOf('id="newsCard"'));
+  assert.ok(!/chibi/i.test(hero), 'no chibi in the hero');
+  assert.ok(html.includes('id="chibiCard"') && html.includes('id="chibiGrid"'));
+  const texts = readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8');
+  for (const n of names) {
+    assert.ok(html.includes(`/static/chibi-${n}.webp`), n);
+    assert.ok(texts.split(`cb_${n}:`).length === 3, `cb_${n} in RU and EN`);
+    const r = await fetch(base + `/static/chibi-${n}.webp`);
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.headers.get('content-type'), 'image/webp');
+    const b = Buffer.from(await r.arrayBuffer());
+    assert.ok(b.length > 5000 && b.length < 120000, `${n} size ${b.length}`);
+    assert.strictEqual(b.subarray(8, 12).toString(), 'WEBP');
+  }
 });

@@ -262,3 +262,16 @@ html[data-season="winter"] .pf-aurora .a1,html[data-season="newyear"] .pf-aurora
 html[data-season="newyear"] .pf-aurora .a2{background:#ef4444}
 html[data-season="winter"] .pf-hero,html[data-season="newyear"] .pf-hero{border-color:color-mix(in srgb,var(--season-glow) 55%,var(--line2))}
 html[data-season="newyear"] .pf-title{background-image:linear-gradient(90deg,var(--text),#fda4af 45%,#7dd3fc)}
+
+/* chibi section */
+.pf-chibi-lead{margin:0 0 12px}
+.pf-chibi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:700px){.pf-chibi{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
+.pf-cb{margin:0;display:grid;gap:6px;justify-items:center;padding:10px 8px 8px;border-radius:18px;background:var(--card2);border:1px solid var(--line);transition:transform .2s,border-color .2s,box-shadow .2s}
+.pf-cb:hover{transform:translateY(-3px);border-color:var(--line2);box-shadow:var(--glow)}
+.pf-cb-art{display:block;width:100%;aspect-ratio:3/4;position:relative}
+.pf-cb-art::before{content:"";position:absolute;inset:14% 10% 4%;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--accent) 30%,transparent),transparent 70%);filter:blur(8px);opacity:.8}
+.pf-cb img{position:relative;display:block;width:100%;height:100%;object-fit:contain;transform-origin:50% 90%;transition:transform .3s cubic-bezier(.3,1.6,.5,1)}
+.pf-cb:hover img{transform:scale(1.06) rotate(-2deg)}
+.pf-cb figcaption{font-size:13px;font-weight:600;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.pf-cb,.pf-cb img{transition:none}.pf-cb:hover,.pf-cb:hover img{transform:none}}
