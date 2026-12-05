@@ -132,7 +132,7 @@ button.pf-link{cursor:pointer;font:inherit;font-weight:600;font-size:14px}
 .pf-soc .ic .px{--px-a:#fff;--px-b:rgba(0,0,0,.25);width:20px;height:20px;margin:0}
 .pf-soc b{display:block;font-size:14px}
 .pf-soc small{display:block;color:var(--muted);font-size:12px;margin-top:1px}
-.pf-soc.tg{--c:#2aabee}.pf-soc.dc{--c:#5865f2}.pf-soc.vk{--c:#0077ff}.pf-soc.x{--c:#16131c}.pf-soc.boosty{--c:#f15f2c}
+.pf-soc.tg{--c:#2aabee}.pf-soc.dc{--c:#5865f2}.pf-soc.vk{--c:#0077ff}.pf-soc.x{--c:#16131c}
 .pf-soc.ig .ic{background:radial-gradient(circle at 30% 107%,#fdf497 0,#fd5949 45%,#d6249f 60%,#285aeb 90%)}.pf-soc.ig{--c:#d6249f}
 [data-scheme=light] .pf-soc.x{--c:#000}
 .pf-socials-sm{display:flex;flex-wrap:wrap;gap:8px}

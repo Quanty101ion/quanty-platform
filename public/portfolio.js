@@ -70,9 +70,8 @@
     langHooks.forEach(function (f) { try { f(lang); } catch (e) {} });
   }
   function linkHtml(i) { return '<a class="pf-link ' + (i[3] || '') + '" href="' + esc(safe(i[0])) + '" target="_blank" rel="noopener">' + i[1] + '<span>' + esc(i[2]) + '</span></a>'; }
-  // Brand icons that are not in icons.js (VK and Boosty are letter marks, no external assets).
+  // Brand icons that are not in icons.js (VK is a letter mark, no external assets).
   var VK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.8 17.6C6.6 17.6 3.1 13.4 3 6.4h3.1c.1 5.1 2.4 7.3 4.1 7.7V6.4h2.9v4.4c1.8-.2 3.6-2.2 4.2-4.4h2.9c-.5 2.7-2.5 4.7-3.9 5.5 1.4.7 3.7 2.4 4.6 5.7h-3.2c-.7-2.2-2.4-3.9-4.6-4.1v4.1h-.3z"/></svg>';
-  var BOOSTY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7.5 3h3.3l-1.2 4.2c.6-.2 1.2-.3 1.9-.3 3.2 0 5.3 2.2 4.6 5.6-.8 4-4.3 6.5-8.2 6.5-3.5 0-5.4-2.2-4.6-5.9zm1.7 7.3-.9 3.2c-.3 1.4.4 2.3 1.7 2.3 1.5 0 2.8-1 3.1-2.5.3-1.4-.4-2.3-1.7-2.3-.8 0-1.5.4-2.2-.7z"/></svg>';
   /** Social profiles from /api/site links (configured on the server; nothing is hard-coded here). */
   function socials() {
     var links = site.links || {};
@@ -81,8 +80,7 @@
       ['dc', links.discord, px('discord'), 'Discord', t('dcSub')],
       ['vk', links.vk, VK, links.vkName || 'Quanty family', 'VK'],
       ['ig', links.instagram, IG, 'Instagram', '@quanty_101_ion'],
-      ['x', links.x, px('x'), 'X', '@Quanty_101_ion'],
-      ['boosty', links.boosty, BOOSTY, 'Boosty', t('boostySub')]
+      ['x', links.x, px('x'), 'X', '@Quanty_101_ion']
     ].filter(function (i) { return safe(i[1]); });
   }
   function socialHtml(i) {

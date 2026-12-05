@@ -80,7 +80,7 @@ export function seoTags(i: SeoInput, env = process.env): string {
     '@graph': [
       { '@type': 'WebSite', name: 'Quanty family', alternateName: ['Кванти', 'Quanty'], url: pageUrl(root, 'home'), inLanguage: ['ru', 'en'] },
       { '@type': 'Person', name: 'Quanty', alternateName: 'Кванти', url: pageUrl(root, 'home'), image: origin + OG_IMAGE,
-        sameAs: [links.telegram, links.discord, links.vk, links.instagram, links.x, links.boosty].filter(u => /^https:\/\//.test(u)) },
+        sameAs: [links.telegram, links.discord, links.vk, links.instagram, links.x].filter(u => /^https:\/\//.test(u)) },
     ],
   };
   const tags = [
