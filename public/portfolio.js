@@ -56,6 +56,43 @@
   });
   if (window.matchMedia) { var mq = matchMedia('(prefers-color-scheme: light)'); var onSys = function () { if (themeNow() === 'auto') applyTheme('auto'); }; mq.addEventListener ? mq.addEventListener('change', onSys) : mq.addListener && mq.addListener(onSys); }
 
+  // ---------- winter / New Year decor: on by itself in winter, a visitor can switch it off or on ----------
+  // Choice: localStorage `quanty-decor` = on | off; nothing saved = automatic (winter by the Yekaterinburg calendar).
+  // A theme set by the owner on the server (season mode) is kept; the visitor's "off" hides any decor.
+  function decorPref() { var v = store('get', 'quanty-decor'); return v === 'on' || v === 'off' ? v : ''; }
+  function ekb() { return new Date(Date.now() + 5 * 3600000); }
+  /** Calendar theme for the winter months only (same boundaries as the server): New Year 1 Dec - 15 Jan, winter to the end of Feb. */
+  function winterTheme() {
+    var d = ekb(), m = d.getUTCMonth() + 1, day = d.getUTCDate();
+    if (m === 12 || (m === 1 && day <= 15)) return 'newyear';
+    if (m === 2 && day >= 8 && day <= 15) return 'valentine';
+    if (m === 1 || m === 2) return 'winter';
+    return '';
+  }
+  function synth(theme) { var n = window.QSeason && QSeason.NAMES[theme]; return { theme: theme, name: n || { ru: theme, en: theme } }; }
+  window.QSeasonOverride = function (s) {
+    var pref = decorPref();
+    if (pref === 'off') return null;
+    if (s && s.theme) return s;
+    var w = winterTheme();
+    if (pref === 'on') return synth(w || 'winter');
+    return w ? synth(w) : s;
+  };
+  function decorOn() { return !!document.getElementById('seasonFx') || !!document.getElementById('seasonGarland') || !!document.documentElement.getAttribute('data-season'); }
+  function paintDecor() {
+    var b = $('decorBtn'); if (!b) return;
+    var on = decorOn();
+    b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.classList.toggle('on', on);
+    b.setAttribute('aria-label', t('decor')); b.title = t('decor');
+  }
+  $('decorBtn').addEventListener('click', function () {
+    store('set', 'quanty-decor', decorOn() ? 'off' : 'on');
+    if (window.QSeason) QSeason.refresh();
+    paintDecor();
+  });
+  window.addEventListener('load', function () { setTimeout(paintDecor, 300); });
+  langHooks.push(function () { paintDecor(); });
+
   // ---------- static texts, links ----------
   function paintStatic() {
     document.documentElement.lang = lang;

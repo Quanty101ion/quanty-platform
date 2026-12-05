@@ -118,3 +118,13 @@ test('gallery: search (title, tag, RU/EN label), holiday row, chibi and femboy f
   assert.ok(!/[ ,]q = ''/.test(js), 'q is the URL query object; the search text is sq');
   assert.ok(js.includes("'&q=' + encodeURIComponent(sq)"));
 });
+
+test('winter decor: toggle button, auto in winter, visitor choice saved, season.js hook', () => {
+  const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="decorBtn"') && html.includes('aria-pressed'));
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  for (const s of ['quanty-decor', 'winterTheme', 'QSeasonOverride', 'QSeason.refresh']) assert.ok(js.includes(s), s);
+  const season = readFileSync(new URL('../public/season.js', import.meta.url), 'utf8');
+  for (const s of ['QSeasonOverride', 'refresh:', 'NAMES']) assert.ok(season.includes(s), s);
+  assert.ok(season.includes('prefers-reduced-motion') || readFileSync(new URL('../public/style.css', import.meta.url), 'utf8').includes('.season-fx{display:none}'), 'no snow with reduced motion');
+});
