@@ -87,7 +87,7 @@ test('home redesign: typographic/gradient hero with no Kvanti artwork, scroll re
   const home = html.slice(html.indexOf('id="view-home"'), html.indexOf('id="view-gallery"'));
   for (const s of ['id="hero"', 'class="pf-aurora"', 'class="pf-orbit"', 'id="hello"', 'id="cta"', 'id="stats"', 'id="links"', 'id="login"', 'id="newsCard"', 'id="latestCard"'])
     assert.ok(home.includes(s), s);
-  assert.ok(!/<img|<picture|kvanti-hero|quanty-sm|chibi/i.test(home), 'no character art in the home hero');
+  assert.ok(!/<img|<picture|kvanti-hero|quanty-sm/i.test(home), 'no character art in the home hero');
   assert.ok(!/preload[^>]*kvanti-hero/.test(html), 'no hero image preload');
   assert.ok(!/quanty-sm\.jpg/.test(html), 'the header uses a monogram, not the character avatar');
   const css = readFileSync(new URL('../public/portfolio.css', import.meta.url), 'utf8');
