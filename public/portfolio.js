@@ -1,5 +1,5 @@
 /* Public website (/portfolio, or "/" on SITE_URL's own domain). Data: GET /api/site, GET /api/portfolio?tag=&season=.
-   Views: home (hero art, latest arts), gallery (season/theme filters, lazy loading, fullscreen lightbox), about, admin.
+   Views: home (typographic hero, latest arts), gallery (season/theme filters, lazy loading, fullscreen lightbox), about, admin.
    RU/EN, Mini App themes (auto/dark/light + seasonal decor), Telegram Login (admin = owner id, checked on the server). */
 (function () {
   var T = window.QI18N || { ru: {}, en: {} };
@@ -50,6 +50,8 @@
   $('themeSeg').addEventListener('click', function (e) {
     var b = e.target.closest('[data-theme]'); if (!b) return;
     var next = QTheme.normalize(b.dataset.theme); if (!next) return;
+    var root = document.documentElement;
+    if (!reduced) { root.classList.add('theme-fade'); setTimeout(function () { root.classList.remove('theme-fade'); }, 450); }
     QTheme.write(next); applyTheme(next); paintTheme();
   });
   if (window.matchMedia) { var mq = matchMedia('(prefers-color-scheme: light)'); var onSys = function () { if (themeNow() === 'auto') applyTheme('auto'); }; mq.addEventListener ? mq.addEventListener('change', onSys) : mq.addListener && mq.addListener(onSys); }
@@ -102,7 +104,21 @@
   }
   function paintStats() {
     var n = allTotal || 0, th = (filters.theme || []).length + (filters.season || []).length;
-    $('stats').innerHTML = n ? '<span class="pf-stat"><b>' + n + '</b>' + esc(t('artsStat')) + '</span>' + (th ? '<span class="pf-stat"><b>' + th + '</b>' + esc(t('themesStat')) + '</span>' : '') : '';
+    $('stats').innerHTML = n ? '<span class="pf-stat"><b data-n="' + n + '">' + n + '</b>' + esc(t('artsStat')) + '</span>' + (th ? '<span class="pf-stat"><b data-n="' + th + '">' + th + '</b>' + esc(t('themesStat')) + '</span>' : '') : '';
+    countUp();
+  }
+  // Numbers count up once, the first time they appear (skipped with reduced motion).
+  var counted = false;
+  function countUp() {
+    if (counted || reduced) return;
+    var els = $('stats').querySelectorAll('b[data-n]'); if (!els.length) return;
+    counted = true;
+    var t0 = performance.now();
+    (function step(now) {
+      var k = Math.min(1, (now - t0) / 900), e = 1 - Math.pow(1 - k, 3);
+      els.forEach(function (b) { b.textContent = Math.round(Number(b.dataset.n) * e); });
+      if (k < 1) requestAnimationFrame(step);
+    })(t0);
   }
   function chipsHtml(list, curTag, kind) {
     return '<button type="button" class="pf-chip' + (curTag ? '' : ' on') + '" data-kind="' + kind + '" data-tag="">' + esc(t('all')) + '</button>' +
@@ -232,6 +248,24 @@
   var VIEWS = ['home', 'gallery', 'about', 'cabinet', 'admin'];
   var curRoute = 'home';
   function setTitle() { document.title = (T[lang] && T[lang]['page_' + curRoute]) || t('docTitle'); }
+  // ---------- home effects: scroll reveal and the hero spotlight (both off with reduced motion) ----------
+  (function () {
+    var els = document.querySelectorAll('.rv');
+    if (reduced || !('IntersectionObserver' in window)) { els.forEach(function (e) { e.classList.add('in'); }); }
+    else {
+      var rio = new IntersectionObserver(function (es) { es.forEach(function (x) { if (x.isIntersecting) { x.target.classList.add('in'); rio.unobserve(x.target); } }); }, { rootMargin: '0px 0px -8% 0px', threshold: 0.05 });
+      els.forEach(function (e) { rio.observe(e); });
+    }
+    var hero = $('hero');
+    if (hero && !reduced && window.matchMedia && matchMedia('(hover: hover)').matches) {
+      var raf = 0, px_ = 0, py_ = 0;
+      hero.addEventListener('pointermove', function (e) {
+        var r = hero.getBoundingClientRect(); px_ = (e.clientX - r.left) / r.width * 100; py_ = (e.clientY - r.top) / r.height * 100;
+        if (!raf) raf = requestAnimationFrame(function () { raf = 0; hero.style.setProperty('--mx', px_.toFixed(1) + '%'); hero.style.setProperty('--my', py_.toFixed(1) + '%'); });
+      }, { passive: true });
+    }
+  })();
+
   function route() {
     var r = routeFromUrl();
     if (r === 'admin' && !(site.me && site.me.admin)) r = 'home';

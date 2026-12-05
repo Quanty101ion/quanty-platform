@@ -16,14 +16,6 @@
 .pf-tab.on{border-color:var(--accent);box-shadow:var(--glow);background:color-mix(in srgb,var(--accent) 18%,var(--card2))}
 
 /* hero */
-.pf-hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:18px;align-items:center;padding:22px;min-height:420px}
-@media (max-width:760px){.pf-hero{grid-template-columns:1fr;min-height:0}.pf-art{order:-1;max-width:360px;margin:0 auto}}
-.pf-hero-text{display:grid;gap:14px;align-content:center;position:relative;z-index:1}
-.pf-hello{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.pf-hello .season-tag{margin:0}
-.pf-title{margin:0;font-size:clamp(40px,7vw,72px);line-height:1;letter-spacing:-.02em;font-weight:850;background:linear-gradient(90deg,var(--text),var(--accent) 55%,var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent;background-size:200% 100%;animation:pfShine 8s ease-in-out infinite}
-@keyframes pfShine{50%{background-position:100% 0}}
-.pf-lead{margin:0;color:var(--muted);font-size:16px;max-width:52ch}
 .pf-art{position:relative;margin:0;aspect-ratio:5/6;width:100%;justify-self:center;max-width:440px}
 .pf-art picture,.pf-art img{display:block;width:100%;height:100%;object-fit:cover;border-radius:28px;position:relative;z-index:1}
 .pf-art img{box-shadow:0 24px 60px rgba(8,3,20,.55);animation:pfFloat 7s ease-in-out infinite}
@@ -31,9 +23,73 @@
 @property --pfa{syntax:'<angle>';inherits:false;initial-value:0deg}
 @keyframes pfSpin{to{--pfa:360deg}}
 @keyframes pfFloat{50%{transform:translateY(-8px)}}
+/* header mark: a gradient monogram (no character art) */
+.avatar.pf-mark{display:block}
+.pf-mark span{display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:var(--bg);font:850 21px/1 system-ui,sans-serif;color:var(--accent);text-shadow:0 0 12px color-mix(in srgb,var(--pink) 60%,transparent)}
+.pf-mark{transition:transform .25s}.pf-mark:hover{transform:rotate(-8deg) scale(1.06)}
+
+/* hero: typographic + aurora gradient, no artwork */
+.pf-hero{--mx:72%;--my:28%;position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:24px;align-items:center;padding:clamp(20px,4vw,44px);min-height:480px;margin:0 0 16px;border-radius:calc(var(--radius) + 10px);border:1px solid var(--line2);background:var(--card);box-shadow:var(--shadow)}
+.pf-hero::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(460px circle at var(--mx) var(--my),color-mix(in srgb,var(--accent) 22%,transparent),transparent 62%);transition:opacity .3s}
+.pf-aurora{position:absolute;inset:0;z-index:-2;overflow:hidden;background:linear-gradient(135deg,color-mix(in srgb,var(--accent2) 30%,transparent),color-mix(in srgb,var(--pink) 14%,transparent))}
+.pf-aurora i{position:absolute;border-radius:50%;filter:blur(60px);will-change:transform}
+.pf-aurora .a1{width:46%;aspect-ratio:1;left:-8%;top:-30%;background:var(--accent2);opacity:.45;animation:pfDrift 16s ease-in-out infinite}
+.pf-aurora .a2{width:40%;aspect-ratio:1;right:-6%;bottom:-34%;background:var(--pink);opacity:.32;animation:pfDrift 20s ease-in-out -6s infinite reverse}
+.pf-aurora .a3{width:30%;aspect-ratio:1;right:26%;top:-24%;background:#4f46e5;opacity:.3;animation:pfDrift 22s ease-in-out -11s infinite}
+.pf-aurora .grid{inset:0;border-radius:0;filter:none;opacity:.5;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:44px 44px;-webkit-mask-image:radial-gradient(70% 90% at 78% 40%,#000,transparent 75%);mask-image:radial-gradient(70% 90% at 78% 40%,#000,transparent 75%)}
+:root[data-scheme="light"] .pf-aurora .a1,:root[data-scheme="light"] .pf-aurora .a2,:root[data-scheme="light"] .pf-aurora .a3{opacity:.2}
+@keyframes pfDrift{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(4%,6%) scale(1.12)}}
+.pf-hero-text{display:grid;gap:14px;align-content:start;position:relative;z-index:1}
+.pf-hello{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-height:28px}
+.pf-hello .season-tag{margin:0}
+.pf-title{margin:0;font-size:clamp(44px,9vw,92px);line-height:1;letter-spacing:-.03em;font-weight:850;background:linear-gradient(90deg,var(--text),var(--accent) 55%,var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent;background-size:200% 100%;animation:pfShine 8s ease-in-out infinite;padding-bottom:.06em}
+@keyframes pfShine{50%{background-position:100% 0}}
+.pf-lead{margin:0;color:var(--muted);font-size:clamp(15px,2.2vw,18px);max-width:52ch}
+/* orbit: abstract visual */
+.pf-orbit{position:relative;aspect-ratio:1;width:100%;max-width:400px;justify-self:center;pointer-events:none}
+.pf-core{position:absolute;inset:30%;border-radius:50%;background:conic-gradient(from var(--pfa,0deg),var(--accent),var(--pink),var(--accent2),var(--accent));box-shadow:0 0 70px color-mix(in srgb,var(--accent) 60%,transparent),inset 0 0 40px rgba(255,255,255,.25);animation:pfSpin 10s linear infinite,pfBreath 6s ease-in-out infinite}
+.pf-core::after{content:"";position:absolute;inset:8%;border-radius:50%;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.55),transparent 55%)}
+.pf-r{position:absolute;border-radius:50%;border:1px solid var(--line2);animation:pfRot 30s linear infinite}
+.pf-r.r1{inset:18%}.pf-r.r2{inset:7%;border-style:dashed;animation-duration:44s;animation-direction:reverse}.pf-r.r3{inset:-4%;animation-duration:64s;opacity:.7}
+.pf-r i{position:absolute;top:-4px;left:50%;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--pink);box-shadow:0 0 12px var(--pink)}
+.pf-r.r2 i{background:var(--accent);box-shadow:0 0 12px var(--accent)}.pf-r.r3 i{background:#fff;box-shadow:0 0 12px var(--accent2)}
+@keyframes pfRot{to{transform:rotate(360deg)}}
+@keyframes pfBreath{50%{transform:scale(1.05)}}
+.pf-glass{position:absolute;border-radius:16px;background:color-mix(in srgb,var(--card2) 70%,transparent);border:1px solid var(--line2);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:var(--shadow)}
+.pf-glass.g1{width:34%;height:15%;left:-2%;top:16%;animation:pfBob 7s ease-in-out infinite}
+.pf-glass.g2{width:26%;height:12%;right:-2%;bottom:14%;animation:pfBob 9s ease-in-out -3s infinite}
+.pf-glass::after{content:"";position:absolute;left:12%;right:42%;top:42%;height:16%;border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--pink));opacity:.8}
+@keyframes pfBob{50%{transform:translateY(-10px)}}
 .pf-spark{position:absolute;z-index:2;width:8px;height:8px;background:#fff;box-shadow:0 0 12px var(--accent),0 0 4px #fff;image-rendering:pixelated;animation:pfTw 3.2s ease-in-out infinite}
-.pf-spark.s1{top:8%;left:-2%}.pf-spark.s2{top:22%;right:-3%;animation-delay:-1s}.pf-spark.s3{bottom:16%;left:6%;animation-delay:-2s;width:6px;height:6px}.pf-spark.s4{bottom:4%;right:12%;animation-delay:-.5s}
+.pf-spark.s1{top:6%;left:30%}.pf-spark.s2{top:22%;right:6%;animation-delay:-1s}.pf-spark.s3{bottom:12%;left:14%;animation-delay:-2s;width:6px;height:6px}.pf-spark.s4{bottom:4%;right:34%;animation-delay:-.5s}.pf-spark.s5{top:48%;left:-3%;animation-delay:-1.6s;width:5px;height:5px}
 @keyframes pfTw{0%,100%{opacity:.2;transform:scale(.6) rotate(0)}50%{opacity:1;transform:scale(1.1) rotate(45deg)}}
+@media (max-width:760px){
+  .pf-hero{grid-template-columns:1fr;min-height:0;gap:0;padding:22px 18px}
+  .pf-orbit{position:absolute;right:-70px;top:-50px;width:250px;max-width:none;opacity:.5;z-index:0}
+  .pf-glass{display:none}
+}
+/* entrance (only when JS marked the page; no-JS shows everything) */
+.js .pf-rise{opacity:0;transform:translateY(16px);animation:pfRise .7s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--d,0) * 70ms + 60ms)}
+.js .pf-title.pf-rise{animation:pfRise .8s cubic-bezier(.2,.7,.2,1) both,pfShine 8s ease-in-out 1s infinite;animation-delay:calc(var(--d,0) * 70ms + 60ms),0s;filter:blur(0)}
+@keyframes pfRise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+/* scroll reveal */
+.js .rv{opacity:0;transform:translateY(26px);animation:none;transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1),border-color .2s,box-shadow .2s}
+.js .rv.in{opacity:1;transform:none}
+.card.rv:hover{border-color:var(--line2);box-shadow:var(--shadow),var(--glow)}
+/* space is reserved for the parts that arrive from the API, so nothing jumps */
+.pf-hero .pf-cta{min-height:42px}.pf-hero .pf-stats{min-height:62px}.pf-hero #links{min-height:44px}.pf-hero .pf-login{min-height:34px}
+@media (max-width:700px){.pf-hero #links{min-height:128px;align-content:flex-start}}
+.pf-link.main{position:relative;overflow:hidden}
+.pf-cta .pf-link.main::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.35) 50%,transparent 65%);transform:translateX(-120%);transition:transform .6s}
+.pf-cta .pf-link.main:hover::after{transform:translateX(120%)}
+/* smooth theme change (class is set for 400 ms by the switcher) */
+.theme-fade,.theme-fade *,.theme-fade *::before,.theme-fade *::after{transition:background-color .35s,color .35s,border-color .35s,box-shadow .35s!important}
+@media (prefers-reduced-motion:reduce){
+  .js .pf-rise,.js .rv{opacity:1!important;transform:none!important;animation:none!important;transition:none!important}
+  .pf-aurora i,.pf-core,.pf-r,.pf-glass,.pf-spark,.pf-title,.js .pf-title.pf-rise{animation:none!important}
+  .pf-cta .pf-link.main::after,.theme-fade,.theme-fade *{transition:none!important}
+  .pf-mark:hover{transform:none}
+}
 .pf-stats{display:flex;gap:8px;flex-wrap:wrap}
 .pf-stat{padding:8px 12px;border-radius:14px;background:var(--card2);border:1px solid var(--line);font-size:13px;color:var(--muted)}
 .pf-stat b{display:block;font-size:20px;color:var(--text)}

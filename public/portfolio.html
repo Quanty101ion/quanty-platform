@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="dns-prefetch" href="https://telegram.org">
-<link rel="preload" as="image" href="/static/kvanti-hero.webp" type="image/webp" fetchpriority="high">
+<script>document.documentElement.classList.add('js');</script>
 <script src="/static/icons.js"></script>
 <script src="/static/theme.js"></script>
 <script>try{QTheme.apply(document,QTheme.read(),{forced:new URLSearchParams(location.search).get('scheme'),colorScheme:matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'});}catch(e){}</script>
@@ -23,7 +23,7 @@
 <div class="app wide nonav" id="app">
   <header class="top stack pf-top">
     <div class="top-row">
-      <a class="avatar pf-home-link" href="./" data-route="home" aria-label="Кванти"><img src="/static/quanty-sm.jpg" width="128" height="128" alt="" decoding="async"></a>
+      <a class="avatar pf-home-link pf-mark" href="./" data-route="home" aria-label="Quanty"><span aria-hidden="true">Q</span></a>
       <div class="grow"><b class="pf-brand" data-t="title">Кванти</b><small data-t="subtitle">портфолио артов</small></div>
       <div class="pf-tools">
         <div class="themes pf-themes" id="themeSeg" role="radiogroup" aria-label="Тема">
@@ -46,31 +46,30 @@
   <main id="main">
   <!-- Home -->
   <section id="view-home" class="pf-view-sec">
-    <div class="card hero pf-hero">
+    <div class="pf-hero" id="hero">
+      <div class="pf-aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i><i class="grid"></i></div>
       <div class="pf-hero-text">
-        <div class="pf-hello"><span class="pill" id="hello"><i data-px="heart"></i> <span data-t="hello">Привет! Это Кванти</span></span></div>
-        <h1 class="pf-title"><span data-t="title">Кванти</span></h1>
-        <p class="pf-lead" data-t="lead">Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.</p>
-        <div class="pf-cta" id="cta"></div>
-        <div class="pf-stats" id="stats"></div>
-        <nav class="pf-socials pf-socials-sm" id="links" aria-label="Соцсети"></nav>
-        <div class="pf-login" id="login"></div>
+        <div class="pf-hello pf-rise" style="--d:0"><span class="pill" id="hello"><i data-px="heart"></i> <span data-t="hello">Привет! Это Кванти</span></span></div>
+        <h1 class="pf-title pf-rise" style="--d:1"><span data-t="title">Кванти</span></h1>
+        <p class="pf-lead pf-rise" style="--d:2" data-t="lead">Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.</p>
+        <div class="pf-cta pf-rise" style="--d:3" id="cta"></div>
+        <div class="pf-stats pf-rise" style="--d:4" id="stats"></div>
+        <nav class="pf-socials pf-socials-sm pf-rise" style="--d:5" id="links" aria-label="Соцсети"></nav>
+        <div class="pf-login pf-rise" style="--d:6" id="login"></div>
       </div>
-      <figure class="pf-art" aria-hidden="true">
-        <span class="pf-ring"></span>
-        <picture>
-          <source srcset="/static/kvanti-hero.webp" type="image/webp">
-          <img src="/static/kvanti-hero.jpg" width="600" height="720" alt="" decoding="async" fetchpriority="high">
-        </picture>
-        <span class="pf-spark s1"></span><span class="pf-spark s2"></span><span class="pf-spark s3"></span><span class="pf-spark s4"></span>
-      </figure>
+      <div class="pf-orbit" aria-hidden="true">
+        <span class="pf-core"></span>
+        <span class="pf-r r1"><i></i></span><span class="pf-r r2"><i></i></span><span class="pf-r r3"><i></i></span>
+        <span class="pf-spark s1"></span><span class="pf-spark s2"></span><span class="pf-spark s3"></span><span class="pf-spark s4"></span><span class="pf-spark s5"></span>
+        <span class="pf-glass g1"></span><span class="pf-glass g2"></span>
+      </div>
     </div>
-    <div class="card" id="newsCard" hidden>
+    <div class="card rv" id="newsCard" hidden>
       <h2><i data-px="megaphone"></i> <span data-t="news">Новости канала</span></h2>
       <div class="pf-news" id="news"></div>
       <p class="pf-more"><a class="pf-link" id="newsMore" target="_blank" rel="noopener"><i data-px="telegram"></i><span data-t="newsMore">Все посты в Telegram</span></a></p>
     </div>
-    <div class="card" id="latestCard">
+    <div class="card rv" id="latestCard">
       <h2><i data-px="spark"></i> <span data-t="latest">Новые арты</span></h2>
       <div class="pf-strip" id="latest"></div>
       <p class="pf-empty" id="latestEmpty" hidden data-t="empty">Скоро здесь появятся арты.</p>
