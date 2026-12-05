@@ -349,7 +349,7 @@
   // ---------- gallery ----------
   function tileHtml(a, i, delay) {
     return '<div class="pf-cell" data-id="' + a.id + '" style="animation-delay:' + delay + 'ms"><button type="button" class="pf-item" data-i="' + i + '" aria-label="' + esc(a.title || t('art') + ' #' + a.id) + '">' +
-      '<img src="' + esc(a.thumb) + '" alt="' + esc(a.title || '') + '" loading="lazy" decoding="async" width="400" height="500" onload="this.classList.add(\'ld\')" onerror="this.classList.add(\'ld\')"></button>' + heartHtml(a) + '</div>';
+      '<img src="' + esc(a.thumb) + '" srcset="' + esc(a.thumb) + '?w=320 320w, ' + esc(a.thumb) + '?w=480 480w, ' + esc(a.thumb) + ' 720w" sizes="(max-width:520px) 46vw, (max-width:1000px) 30vw, 220px" alt="' + esc(a.title || '') + '" loading="lazy" decoding="async" width="400" height="500" onload="this.classList.add(\'ld\')" onerror="this.classList.add(\'ld\')"></button>' + heartHtml(a) + '</div>';
   }
   function skeletons(n) { var h = ''; for (var i = 0; i < n; i++) h += '<span class="pf-item pf-skel" aria-hidden="true"></span>'; return h; }
   function paintGrid(from) {

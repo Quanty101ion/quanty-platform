@@ -41,7 +41,7 @@ import { verifyTelegramLogin, readSession, signSession, sessionCookie, getAbout,
 import { handleAdminMod } from './admin-mod.ts';
 import { siteCabinet, setSiteFavorite } from './site-cabinet.ts';
 import { renderSitePage, routeOf, robotsTxt, sitemapXml, type Lang } from './site-seo.ts';
-import { sendSiteImage } from './site-images.ts';
+import { sendSiteImage, thumbWidth } from './site-images.ts';
 import { latestNews, adminNews, setNewsHidden } from './site-news.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
@@ -378,7 +378,7 @@ export const server = createServer(async (req, res) => {
       const r = await sendSiteImage(req, res, Number(pfImg[1]), pfImg[2] as 'image' | 'thumb', async () => {
         const gal = await handleGallery('GET', new URL(`/api/gallery/${pfImg[1]}/${pfImg[2]}`, 'http://x'), { client: clientIp(req.headers, req.socket.remoteAddress) });
         return gal?.file ? { status: 200, bytes: gal.file.bytes, type: gal.file.headers['content-type'] } : { status: gal?.status || 404, body: gal?.body, headers: gal?.headers };
-      });
+      }, thumbWidth(url.searchParams.get('w')));
       if (!r.ok) return json(res, r.status || 404, r.body || { error: 'not found' }, r.headers);
       return;
     }
