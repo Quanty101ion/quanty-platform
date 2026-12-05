@@ -146,3 +146,20 @@ test('chibi section: 8 transparent WebP poses served from /static, RU/EN caption
     assert.strictEqual(b.subarray(8, 12).toString(), 'WEBP');
   }
 });
+
+test('mascot: chibi.js/css are served and wired; hidden over the home hero; the visitor can hide it and bring it back', async () => {
+  for (const f of ['chibi.js', 'chibi.css']) { const r = await fetch(base + '/static/' + f); assert.strictEqual(r.status, 200, f); }
+  const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
+  for (const s of ['/static/chibi.js', '/static/chibi.css', 'id="mascotBack"']) assert.ok(html.includes(s), s);
+  const hero = html.slice(html.indexOf('id="hero"'), html.indexOf('id="newsCard"'));
+  assert.ok(!/qcMascot|chibi/i.test(hero), 'the mascot is not part of the hero markup');
+  const js = readFileSync(new URL('../public/chibi.js', import.meta.url), 'utf8');
+  assert.doesNotThrow(() => new Function(js));
+  for (const s of ["quanty-mascot", 'prefers-reduced-motion', 'setVisible', 'restore', 'sleepy', "react: function"]) assert.ok(js.includes(s), s);
+  const site = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  for (const s of ["curRoute === 'home' && heroSeen", 'QChibi.mount', "QChibi.react('theme')", 'mascotBack']) assert.ok(site.includes(s), s);
+  const css = readFileSync(new URL('../public/chibi.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('prefers-reduced-motion:reduce') && css.includes('z-index:40'));
+  const page = await (await fetch(base + '/portfolio/')).text();
+  assert.match(page, /\/static\/chibi\.js\?v=[0-9a-f]{10}/, 'versioned for long caching');
+});

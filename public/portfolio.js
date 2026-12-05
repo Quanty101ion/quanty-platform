@@ -53,6 +53,7 @@
     var root = document.documentElement;
     if (!reduced) { root.classList.add('theme-fade'); setTimeout(function () { root.classList.remove('theme-fade'); }, 450); }
     QTheme.write(next); applyTheme(next); paintTheme();
+    if (window.QChibi) QChibi.react('theme');
   });
   if (window.matchMedia) { var mq = matchMedia('(prefers-color-scheme: light)'); var onSys = function () { if (themeNow() === 'auto') applyTheme('auto'); }; mq.addEventListener ? mq.addEventListener('change', onSys) : mq.addListener && mq.addListener(onSys); }
 
@@ -89,6 +90,7 @@
     store('set', 'quanty-decor', decorOn() ? 'off' : 'on');
     if (window.QSeason) QSeason.refresh();
     paintDecor();
+    if (window.QChibi && decorOn()) QChibi.react('decor');
   });
   window.addEventListener('load', function () { setTimeout(paintDecor, 300); });
   langHooks.push(function () { paintDecor(); });
@@ -306,10 +308,25 @@
     }
   })();
 
+  // ---------- chibi mascot (chibi.js): not over the home hero, can be hidden and brought back ----------
+  var heroSeen = false, mascot = null;
+  function mascotVis() {
+    if (!mascot) return;
+    mascot.setVisible(!(curRoute === 'home' && heroSeen));
+    $('mascotBack').hidden = !mascot.dismissed();
+  }
+  if (window.QChibi) {
+    mascot = QChibi.mount({ startHidden: routeFromUrl() === 'home', onHide: function () { $('mascotBack').hidden = false; } });
+    var hero0 = $('hero');
+    if (hero0 && 'IntersectionObserver' in window) {
+      new IntersectionObserver(function (es) { heroSeen = es[es.length - 1].intersectionRatio > 0.25; mascotVis(); }, { threshold: [0, 0.25, 0.5] }).observe(hero0);
+    }
+    $('mascotBack').addEventListener('click', function () { mascot.restore(); $('mascotBack').hidden = true; mascotVis(); });
+  }
   function route() {
     var r = routeFromUrl();
     if (r === 'admin' && !(site.me && site.me.admin)) r = 'home';
-    curRoute = r; setTitle();
+    curRoute = r; setTitle(); mascotVis();
     VIEWS.forEach(function (k) { var el = $('view-' + k); if (el) el.hidden = k !== r; });
     document.querySelectorAll('.pf-tab').forEach(function (a) { var on = a.dataset.route === r; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     if (r === 'admin') loadAdmin();

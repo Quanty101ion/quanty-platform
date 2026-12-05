@@ -14,7 +14,7 @@ import { siteTexts, translateHtml } from './site-i18n.ts';
 export type SiteRoute = 'home' | 'gallery' | 'about' | 'cabinet';
 export type Lang = 'ru' | 'en';
 export const OG_IMAGE = '/static/og-image.jpg'; // 1200×630
-const VERSIONED = ['style.css', 'portfolio.css', 'portfolio.js', 'site-i18n.js', 'theme.js', 'icons.js', 'season.js', 'kvanti-hero.webp', 'kvanti-hero.jpg'];
+const VERSIONED = ['style.css', 'portfolio.css', 'portfolio.js', 'site-i18n.js', 'theme.js', 'icons.js', 'season.js', 'chibi.js', 'chibi.css', 'kvanti-hero.webp', 'kvanti-hero.jpg'];
 const PATHS: Record<SiteRoute, string> = { home: '/', gallery: '/gallery', about: '/about', cabinet: '/cabinet' };
 
 const META: Record<SiteRoute, Record<Lang, { title: string; desc: string }>> = {

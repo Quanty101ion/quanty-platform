@@ -17,6 +17,7 @@
 <script>try{QTheme.apply(document,QTheme.read(),{forced:new URLSearchParams(location.search).get('scheme'),colorScheme:matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'});}catch(e){}</script>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/portfolio.css">
+<link rel="stylesheet" href="/static/chibi.css">
 </head><body>
 <a class="pf-skip" href="#main" data-t="skip">К содержимому</a>
 <div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="stars"></div></div>
@@ -182,7 +183,7 @@
     <div class="pf-admin-news" id="adminNews"></div>
   </section>
   </main>
-  <footer class="pf-foot"><nav class="pf-socials pf-socials-sm pf-foot-links" id="footLinks" aria-label="Соцсети"></nav><p id="foot">© Quanty</p></footer>
+  <footer class="pf-foot"><nav class="pf-socials pf-socials-sm pf-foot-links" id="footLinks" aria-label="Соцсети"></nav><p id="foot">© Quanty</p><button type="button" class="pf-link pf-mback" id="mascotBack" hidden><i data-px="heart"></i><span data-t="mascotBack">Показать Кванти</span></button></footer>
 </div>
 
 <!-- Lightbox -->
@@ -203,6 +204,7 @@
   <div class="pf-bar"><button type="button" class="pf-fav big" id="viewFav" hidden aria-pressed="false"><i data-px="heart"></i><span data-t="favAdd">В избранное</span></button><div class="pf-vtags" id="viewTags"></div><button type="button" class="pf-link" id="viewShare"><i data-px="share"></i><span data-t="share">Поделиться</span></button><a class="pf-link" id="viewPost" target="_blank" rel="noopener" hidden><i data-px="telegram"></i><span data-t="post">Пост в Telegram</span></a></div>
 </div>
 <script src="/static/season.js" defer></script>
+<script src="/static/chibi.js"></script>
 <script src="/static/site-i18n.js"></script>
 <script src="/static/portfolio.js"></script>
 </body></html>
