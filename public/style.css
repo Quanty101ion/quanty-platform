@@ -428,3 +428,7 @@ button.gfav.on .px{--px-a:#fde047;--px-b:#a16207;--px-c:#fef9c3}
 .season-tag .px{width:14px;height:14px;margin:0 2px 0 0;vertical-align:-2px}
 html[data-season] .top{border-bottom-color:var(--season-glow)}
 @media (prefers-reduced-motion:reduce){.season-fx{display:none}.season-garland i{animation:none}}
+
+/* smooth theme change: QTheme.fade() sets the class for 450 ms (shared by the website and the Mini App) */
+.theme-fade,.theme-fade *,.theme-fade *::before,.theme-fade *::after{transition:background-color .35s,color .35s,border-color .35s,box-shadow .35s!important}
+@media (prefers-reduced-motion:reduce){.theme-fade,.theme-fade *{transition:none!important}}
