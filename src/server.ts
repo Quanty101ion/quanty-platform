@@ -42,6 +42,7 @@ import { handleAdminMod } from './admin-mod.ts';
 import { siteCabinet, setSiteFavorite } from './site-cabinet.ts';
 import { renderSitePage, routeOf, robotsTxt, sitemapXml, type Lang } from './site-seo.ts';
 import { sendSiteImage, thumbWidth } from './site-images.ts';
+import { stickersZip } from './site-stickers.ts';
 import { latestNews, adminNews, setNewsHidden } from './site-news.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
@@ -325,6 +326,10 @@ export const server = createServer(async (req, res) => {
 
     // Public portfolio: only arts the owner approved for it, never hidden or adult-tagged (src/portfolio.ts).
     if (m === 'GET' && p === '/api/portfolio') return json(res, 200, portfolioPage(Number(url.searchParams.get('page') || 1), process.env, String(url.searchParams.get('tag') || ''), String(url.searchParams.get('season') || ''), String(url.searchParams.get('q') || '')), { 'cache-control': 'public, max-age=60' });
+    // Chibi sticker pack (ZIP of the PNG files in public/), public and cacheable.
+    if ((m === 'GET' || m === 'HEAD') && p === '/api/site/stickers.zip') {
+      return sendBytes(req, res, await stickersZip(), 'application/zip', 'public, max-age=86400', { 'content-disposition': 'attachment; filename="Quanty-chibi-stickers.zip"', 'x-content-type-options': 'nosniff' });
+    }
     // Website: links, About, Telegram Login session; admin (owner id only) edits the portfolio and About.
     if (p === '/api/site' || p.startsWith('/api/site/')) {
       const me = readSession(req.headers.cookie);

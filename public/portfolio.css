@@ -277,3 +277,7 @@ html[data-season="newyear"] .pf-title{background-image:linear-gradient(90deg,var
 @media (prefers-reduced-motion:reduce){.pf-cb,.pf-cb img{transition:none}.pf-cb:hover,.pf-cb:hover img{transform:none}}
 .pf-foot{position:relative}
 .pf-mback{margin-top:8px;font-size:13px;padding:6px 12px}
+.pf-dl-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.pf-dl{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:700;text-decoration:none;color:var(--text);background:var(--card);border:1px solid var(--line);transition:border-color .15s,box-shadow .15s}
+.pf-dl:hover,.pf-dl:focus-visible{border-color:var(--accent);box-shadow:var(--glow);outline:none}
+.pf-dl .px{width:13px;height:13px;margin:0}
