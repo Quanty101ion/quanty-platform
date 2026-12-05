@@ -81,3 +81,17 @@ test('page: home hero, Mini App theme switch, season decor, filters, lazy loadin
   const css = readFileSync(new URL('../public/portfolio.css', import.meta.url), 'utf8');
   assert.match(css, /prefers-reduced-motion:reduce/);
 });
+
+test('home redesign: typographic/gradient hero with no Kvanti artwork, scroll reveal, reduced-motion, reserved space', () => {
+  const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
+  const home = html.slice(html.indexOf('id="view-home"'), html.indexOf('id="view-gallery"'));
+  for (const s of ['id="hero"', 'class="pf-aurora"', 'class="pf-orbit"', 'id="hello"', 'id="cta"', 'id="stats"', 'id="links"', 'id="login"', 'id="newsCard"', 'id="latestCard"'])
+    assert.ok(home.includes(s), s);
+  assert.ok(!/<img|<picture|kvanti-hero|quanty-sm|chibi/i.test(home), 'no character art in the home hero');
+  assert.ok(!/preload[^>]*kvanti-hero/.test(html), 'no hero image preload');
+  assert.ok(!/quanty-sm\.jpg/.test(html), 'the header uses a monogram, not the character avatar');
+  const css = readFileSync(new URL('../public/portfolio.css', import.meta.url), 'utf8');
+  for (const s of ['.pf-aurora', '.pf-orbit', '.js .rv', '.js .pf-rise', 'prefers-reduced-motion:reduce', '.theme-fade', 'min-height:42px']) assert.ok(css.includes(s), s);
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  for (const s of ["classList.add('in')", 'theme-fade', 'countUp', 'pointermove', 'QTheme.write']) assert.ok(js.includes(s), s);
+});
