@@ -9,7 +9,6 @@ process.env.DISCORD_BOT_TOKEN = '';
 process.env.MONITOR_ALERTS = '0';
 process.env.RATE_LIMIT_HTTP_BURST_MAX = '500';
 process.env.RATE_LIMIT_IP_PER_MIN = '5000';
-delete process.env.PORTFOLIO_BOOSTY_URL;
 
 const { server } = await import('../src/server.ts');
 const pf = await import('../src/portfolio.ts');
@@ -30,21 +29,20 @@ test('dossier: Кванти canon look in RU and EN', async () => {
   for (const r of site.DOSSIER) { assert.ok(r.ru && r.en && r.valueRu && r.valueEn, r.key); if (r.swatch) assert.match(r.swatch, /^#[0-9a-f]{6}$/i); }
 });
 
-test('socials: Telegram, Discord, VK, Instagram from the configured links; Boosty only when PORTFOLIO_BOOSTY_URL is an https URL', async () => {
+test('socials: Telegram, Discord, VK, Instagram and X from the configured links; Boosty is not on the site', async () => {
   const j = await (await fetch(base + '/api/site')).json();
   assert.strictEqual(j.links.discord, 'https://discord.gg/RuEzVfbWYt');
   assert.strictEqual(j.links.vk, 'https://vk.ru/quanty__family'); assert.strictEqual(j.links.vkName, 'Quanty family');
   assert.strictEqual(j.links.instagram, 'https://www.instagram.com/quanty_101_ion/');
   assert.match(j.links.telegram, /^https:\/\/t\.me\//);
-  assert.strictEqual(j.links.boosty, '', 'no invented Boosty link');
-  assert.strictEqual(pf.portfolioLinks({ PORTFOLIO_BOOSTY_URL: 'https://boosty.to/quanty' } as any).boosty, 'https://boosty.to/quanty');
-  for (const bad of ['javascript:alert(1)', 'http://boosty.to/x', 'https://boosty.to/"x', '']) assert.strictEqual(pf.portfolioLinks({ PORTFOLIO_BOOSTY_URL: bad } as any).boosty, '', bad);
+  assert.ok(!('boosty' in j.links), 'Boosty is not exposed on the site API');
+  assert.ok(!('boosty' in pf.portfolioLinks({ PORTFOLIO_BOOSTY_URL: 'https://boosty.to/quanty' } as any)), 'env does not bring Boosty back');
 });
 
 test('page: About shows the dossier, the owner text and brand social buttons', () => {
   const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
   for (const s of ['id="facts"', 'id="aboutText"', 'id="socialsAbout"', 'data-t="dossier"']) assert.ok(html.includes(s), s);
   const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8') + readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8'); // texts live in site-i18n.js
-  for (const s of ['links.telegram', 'links.discord', 'links.vk', 'links.instagram', 'links.boosty', 'site.dossier', 'Где меня найти', 'Find me', 'rel="noopener me"']) assert.ok(js.includes(s), s);
-  assert.ok(!/boosty\.to/.test(js), 'no hard-coded Boosty URL');
+  for (const s of ['links.telegram', 'links.discord', 'links.vk', 'links.instagram', 'site.dossier', 'Где меня найти', 'Find me', 'rel="noopener me"']) assert.ok(js.includes(s), s);
+  assert.ok(!/boosty/i.test(js), 'no Boosty button, icon, i18n or URL on the site');
 });
