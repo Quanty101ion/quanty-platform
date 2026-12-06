@@ -7,7 +7,7 @@ process.env.TELEGRAM_BOT_TOKEN = '123:TEST';
 process.env.DATA_DIR = '/tmp/quanty-test-owner-' + process.pid;
 
 const { isTelegramOwner, isDiscordOwner } = await import('../src/auth.ts');
-const { buildReplies } = await import('../src/telegram.ts');
+const { buildReplies, UNKNOWN_PUBLIC } = await import('../src/telegram.ts');
 
 test('isTelegramOwner matches only the configured id', () => {
   assert.strictEqual(isTelegramOwner(6346641244), true);
@@ -21,7 +21,7 @@ test('isDiscordOwner is false when OWNER_DISCORD_ID is unset', () => {
 });
 
 test('non-owner /status and /tasks look like unknown commands', () => {
-  const unknown = '🤔 Не знаю такую команду. Есть: /start, /vote, /site, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
+  const unknown = `🤔 ${UNKNOWN_PUBLIC}`;
   for (const cmd of ['/status', '/tasks', '/secret']) {
     const r = buildReplies({ message: { text: cmd, chat: { id: 99 }, from: { id: 99 } } }, 'https://ex.test').filter(c => !c.optional);
     assert.strictEqual(r[0].text, unknown, cmd);

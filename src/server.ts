@@ -45,6 +45,7 @@ import { sendSiteImage, thumbWidth } from './site-images.ts';
 import { latestNews, adminNews, setNewsHidden } from './site-news.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
+import { applySecurityHeaders, parseRequestUrl, logEnvAudit } from './ops.ts';
 import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -203,11 +204,32 @@ async function sendBackupFile(res: ServerResponse, info: { name: string; path: s
   }
 }
 
+const BOOTED_AT = Date.now();
+/** Public, harmless numbers for uptime monitors: process uptime and the short commit (database state stays on /healthz). */
+function healthExtras() {
+  return {
+    uptimeSec: Math.round((Date.now() - BOOTED_AT) / 1000),
+    commit: String(process.env.RAILWAY_GIT_COMMIT_SHA || process.env.DEPLOY_REV || '').slice(0, 7) || null,
+  };
+}
+/** One log line for a 5xx or a slow request (path only, no query string, no ids of people). */
+const SLOW_LOG_MS = readEnvInt('SLOW_REQUEST_LOG_MS', 3000, 200, 120_000);
+function logRequestOutlier(m: string, p: string, ms: number, status: number) {
+  if (status >= 500) console.warn(`[http] ${status} ${m} ${p.slice(0, 80)} ${Math.round(ms)} ms`);
+  else if (ms >= SLOW_LOG_MS) console.warn(`[http] slow ${m} ${p.slice(0, 80)} ${Math.round(ms)} ms (${status})`);
+}
+
 export const server = createServer(async (req, res) => {
-  const url = new URL(req.url || '/', 'http://x');
+  applySecurityHeaders(req, res);
+  const url = parseRequestUrl(req.url);
+  if (!url) return json(res, 400, { error: 'bad request' });
   const p = url.pathname; const m = req.method || 'GET';
   const t0 = performance.now();
-  res.once('finish', () => recordRequest(m, p, performance.now() - t0, res.statusCode));
+  res.once('finish', () => {
+    const ms = performance.now() - t0;
+    recordRequest(m, p, ms, res.statusCode);
+    logRequestOutlier(m, p, ms, res.statusCode);
+  });
   if (draining) {
     const headers = { connection: 'close' };
     if (m === 'GET' && p === '/healthz') return json(res, 503, { ok: false, status: 'not-ready' }, headers);
@@ -217,11 +239,11 @@ export const server = createServer(async (req, res) => {
   // the socket closes: a client that hangs up early must not let the drain stop mid-work.
   inflight++;
   try {
-    if (m === 'GET' && p === '/healthz') {
+    if ((m === 'GET' || m === 'HEAD') && p === '/healthz') {
       const ok = store.dbHealthy();
       return json(res, ok ? 200 : 503, ok ? { ok: true } : { ok: false, status: 'db' });
     }
-    if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, x: xReady(), time: new Date().toISOString() });
+    if ((m === 'GET' || m === 'HEAD') && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, x: xReady(), time: new Date().toISOString(), ...healthExtras() });
     if (m === 'GET' && p === '/x/oauth2/callback') {
       const r = await oauth2Callback(String(url.searchParams.get('code') || ''), String(url.searchParams.get('state') || ''));
       res.writeHead(r.ok ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
@@ -980,6 +1002,7 @@ export function start() {
     const addr = server.address();
     console.log(`[http] listening on ${typeof addr === 'object' && addr ? addr.port : PORT}, public url: ${PUBLIC_URL || '(none)'}`);
     warnMissingBotToken();
+    logEnvAudit();
     if (!ADMIN_TOKEN) console.warn('[http] ADMIN_TOKEN not set: admin API disabled');
     if (!WEBHOOK_SECRET) console.warn('[http] TELEGRAM_WEBHOOK_SECRET not set: Telegram webhook rejects all updates');
     if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');

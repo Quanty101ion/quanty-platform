@@ -14,11 +14,14 @@ import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, g
 import { orderOwnerHtml, ordersListHtml, orderUserHtml, setOrderStatus, type ArtOrder, type OrderAction } from './orders.ts';
 import { applyTelegramPoll, type CloseEffect } from './votes.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
-import { reportError } from './monitor.ts';
+import { reportError, metrics } from './monitor.ts';
+import { dbHealthy } from './db.ts';
+import { helpHtml, pingHtml, didYouMean } from './botcmds.ts';
+import { newYearHtml, fortuneHtml } from './newyear.ts';
 import { moderationGate, isBlockedTelegram } from './moderation.ts';
 import { callApi } from './channel.ts';
 import { siteUrl } from './site.ts';
-import { pick, startIntro, startIntroEn, startSubscribeNote, smallTalk, unknownCommandIntro, IDEA_THANKS, IDEA_THANKS_OWNER, VOTE_THANKS, VOTE_THANKS_OWNER } from './persona.ts';
+import { pick, startIntro, startIntroEn, startSubscribeNote, smallTalk, unknownCommandIntro, ownerName, IDEA_THANKS, IDEA_THANKS_OWNER, VOTE_THANKS, VOTE_THANKS_OWNER } from './persona.ts';
 
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
 const BOT_ID = process.env.TELEGRAM_BOT_ID || TOKEN.split(':')[0] || '';
@@ -117,6 +120,9 @@ export const PUBLIC_COMMANDS = [
   { command: 'birthday', description: 'День рождения: /birthday 25.12 | /birthday off' },
   { command: 'suggest', description: 'Предложить арт админам (потом пришли картинку)' },
   { command: 'chatrank', description: 'Мой ранг активности в общем чате' },
+  { command: 'newyear', description: 'Сколько осталось до Нового года' },
+  { command: 'fortune', description: 'Предсказание лиса на сегодня' },
+  { command: 'help', description: 'Что умеет бот' },
 ];
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'chat_member', 'message_reaction', 'message_reaction_count', 'poll'];
 export const OWNER_COMMANDS = [
@@ -152,9 +158,27 @@ export const OWNER_COMMANDS = [
   { command: 'kick', description: 'Выкинуть из группы (сможет вернуться)' },
   { command: 'bans', description: 'Список банов и мутов' },
   { command: 'whois', description: 'Кто это: ID, ник, статус' },
+  { command: 'ping', description: 'Состояние сервера: аптайм, база, бэкап' },
 ];
-const UNKNOWN_PUBLIC = 'Не знаю такую команду. Есть: /start, /vote, /site, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
-const UNKNOWN_OWNER = 'Не знаю такую команду. Есть: /start, /vote, /site, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp, /status, /tasks, /orders, /stats, /channel, /postvote, /pin, /queue, /cancel, /linkchannel, /weektop, /ban, /unban, /mute, /unmute, /kick, /bans, /whois, /id';
+const cmdList = (list: readonly { command: string }[], max = 14) => list.slice(0, max).map(c => `/${c.command}`).join(', ');
+export const UNKNOWN_PUBLIC = `Не знаю такую команду. Есть: ${cmdList(PUBLIC_COMMANDS)} и другие, полный список: /help`;
+const UNKNOWN_OWNER = `Не знаю такую команду. Есть: ${cmdList(PUBLIC_COMMANDS, 8)}, /status, /tasks, /orders, /stats, /channel, /postvote, /pin, /queue, /cancel, /weektop, /ban, /unban, /mute, /unmute, /kick, /bans, /whois, /id, /ping; полный список: /help`;
+const PUBLIC_NAMES = new Set(PUBLIC_COMMANDS.map(c => c.command));
+const OWNER_ONLY_NAMES = new Set(OWNER_COMMANDS.map(c => c.command).filter(n => !PUBLIC_NAMES.has(n)));
+/** Typo hint. Strangers only get hints from the public menu, and an owner command typed by a stranger gets none (it must look unknown). */
+function typoHint(cmd: string, owner: boolean): string {
+  const name = cmd.replace(/^\//, '');
+  if (!owner && OWNER_ONLY_NAMES.has(name)) return '';
+  return didYouMean(cmd, owner ? OWNER_COMMANDS.map(c => c.command) : [...PUBLIC_NAMES]);
+}
+function pingInfo() {
+  const m = metrics();
+  const last = m.backup.last ? Date.parse(m.backup.last.createdAt) : NaN;
+  return {
+    uptimeSec: m.uptimeSec, commit: String(process.env.RAILWAY_GIT_COMMIT_SHA || process.env.DEPLOY_REV || '').slice(0, 7), db: dbHealthy(),
+    telegram: m.telegram.mode, discord: m.discord.state, backupAgeH: Number.isFinite(last) ? Math.max(0, Math.round((Date.now() - last) / 3_600_000)) : null,
+  };
+}
 
 const IDEA_PROMPT = '💡 Напиши идею арта';
 const ideaOwnerKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ В голосование', callback_data: `idea:${id}:ok`, style: 'success' }, { text: '🗑 Отклонить', callback_data: `idea:${id}:no`, style: 'danger' }]] });
@@ -294,7 +318,14 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       if (payload === 'now' || payload === 'post') return [html(`Публикация нужна боту с токеном. Предпросмотр:\n\n${preview}`)];
       return [typing(), html(preview)];
     }
-    if (cmd.startsWith('/')) return [html(owner ? `${unknownCommandIntro(true)}\n${UNKNOWN_OWNER.replace(/^Не знаю такую команду\. /, '')}` : `🤔 ${UNKNOWN_PUBLIC}`), react(pick(['🤔', '🤨', '👀']))];
+    if (cmd === '/help') return [html(helpHtml(PUBLIC_COMMANDS, owner && isPrivate, OWNER_COMMANDS))];
+    if (cmd === '/newyear' || cmd === '/ny') return [html(newYearHtml())];
+    if (cmd === '/fortune') return [typing(), html(fortuneHtml(fromId, isTelegramOwner(fromId) ? ownerName() : u.message.from?.first_name))];
+    if (cmd === '/ping') return [html(pingHtml(owner && isPrivate, pingInfo()))];
+    if (cmd.startsWith('/')) {
+      const hint = typoHint(cmd, owner);
+      return [html(owner ? `${unknownCommandIntro(true)}\n${UNKNOWN_OWNER.replace(/^Не знаю такую команду\. /, '')}${hint}` : `🤔 ${UNKNOWN_PUBLIC}${hint}`), react(pick(['🤔', '🤨', '👀']))];
+    }
     // free text in a private chat: a short live answer in Кванти's voice
     if (isPrivate) return [typing(), html(smallTalk(u.message.text, u.message.from?.first_name, owner))];
   } else if (u.callback_query) {
