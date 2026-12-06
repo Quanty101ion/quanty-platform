@@ -61,6 +61,48 @@ test('perf: route keys hide ids, percentiles, slow count, alert only with enough
   assert.strictEqual(perf.cacheGet('/api/gallery?page=1', now), null);
 });
 
+test('perfAlert: POST /api/publish-art is in metrics but excluded from overall p95; own threshold 15000 (env)', () => {
+  perf._resetPerf();
+  const now = 20_000_000;
+  // Same shape as the 2026-12-06 alert: 10 publishes ~2 s + other fast traffic. Must not alert.
+  for (let i = 0; i < 10; i++) perf.recordRequest('POST', '/api/publish-art', 2017, 200, now - i * 2000);
+  for (let i = 0; i < 17; i++) perf.recordRequest('POST', '/api/heartbeat', 370, 200, now - i * 3000);
+  const s = perf.perfStats(now, 5 * 60_000);
+  const pub = s.routes.find(r => r.route === perf.PUBLISH_ART_ROUTE);
+  assert.ok(pub); assert.strictEqual(pub.count, 10); assert.strictEqual(pub.p95, 2017);
+  assert.ok(s.total >= 27); assert.ok(s.p95 >= 2017); // overall metrics still include publish-art
+  assert.strictEqual(s.alertTotal, 17); assert.ok(s.alertP95 < 1500);
+  assert.strictEqual(s.publishSlowMs, 15_000);
+  assert.strictEqual(perf.perfAlert(now), null);
+
+  // Real stall on publish-art (above 15 s) still alerts, even if other traffic is fine.
+  perf._resetPerf();
+  for (let i = 0; i < 5; i++) perf.recordRequest('POST', '/api/publish-art', 16_000, 200, now - i * 1000);
+  for (let i = 0; i < 20; i++) perf.recordRequest('GET', '/healthz', 4, 200, now - i * 1000);
+  const stall = String(perf.perfAlert(now));
+  assert.match(stall, /POST \/api\/publish-art/);
+  assert.match(stall, /15000/);
+  assert.doesNotMatch(stall, /хуже всех/);
+
+  // MONITOR_PUBLISH_SLOW_MS raises the stall bar; invalid values fall back to 15000.
+  process.env.MONITOR_PUBLISH_SLOW_MS = '20000';
+  assert.strictEqual(perf.publishSlowMs(), 20_000);
+  assert.strictEqual(perf.perfAlert(now), null);
+  process.env.MONITOR_PUBLISH_SLOW_MS = 'nope';
+  assert.strictEqual(perf.publishSlowMs(), 15_000);
+  assert.match(String(perf.perfAlert(now)), /15000/);
+  delete process.env.MONITOR_PUBLISH_SLOW_MS;
+
+  // Other routes still trip the general 1500 ms / 20+ alert; publish-art is not named as "worst".
+  perf._resetPerf();
+  for (let i = 0; i < 10; i++) perf.recordRequest('POST', '/api/publish-art', 2017, 200, now - i * 1000);
+  for (let i = 0; i < 30; i++) perf.recordRequest('GET', '/api/top', 2500, 200, now - i * 1000);
+  const general = String(perf.perfAlert(now));
+  assert.match(general, /p95 2500/);
+  assert.match(general, /GET \/api\/top/);
+  assert.doesNotMatch(general, /хуже всех POST \/api\/publish-art/);
+});
+
 test('metrics expose perf, S3 status (names only) and the drill; no secret values', () => {
   process.env.BACKUP_S3_SECRET_ACCESS_KEY = 'super-secret-value';
   const m: any = mon.metrics();
