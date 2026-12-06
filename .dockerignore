@@ -2,3 +2,11 @@ node_modules
 .git
 data
 *.db
+.github
+test
+docs
+.env
+.env.*
+!.env.example
+*.log
+npm-debug.log*

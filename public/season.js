@@ -34,6 +34,24 @@
     summer: { ru: 'Лето', en: 'Summer' }, autumn: { ru: 'Осень', en: 'Autumn' }, halloween: { ru: 'Хэллоуин', en: 'Halloween' },
     valentine: { ru: 'День святого Валентина', en: "Valentine's Day" }
   };
+  // New Year countdown by the Yekaterinburg calendar (UTC+5): Dec 1 - Dec 31 counts down, Jan 1 - 15 celebrates.
+  // Mirrors src/newyear.ts so the Mini App and the bot say the same number.
+  function newYearLeft(now) {
+    now = now == null ? Date.now() : now;
+    var e = new Date(now + 5 * 3600000), m = e.getUTCMonth() + 1, d = e.getUTCDate();
+    if (m === 12) {
+      var ms = Date.UTC(e.getUTCFullYear() + 1, 0, 1) - 5 * 3600000 - now;
+      return { phase: 'countdown', days: Math.floor(ms / 86400000), hours: Math.floor(ms % 86400000 / 3600000) };
+    }
+    if (m === 1 && d <= 15) return { phase: 'celebration' };
+    return null;
+  }
+  function newYearShort(now, lng) {
+    var n = newYearLeft(now); if (!n) return '';
+    if (n.phase === 'celebration') return '\uD83C\uDF89';
+    if (n.days > 0) return lng === 'en' ? n.days + ' d' : n.days + ' дн.';
+    return lng === 'en' ? n.hours + ' h' : n.hours + ' ч';
+  }
   function apply(season) {
     var d = doc(); if (!d || !d.body) return;
     if (root.QSeasonOverride) { try { season = root.QSeasonOverride(season); } catch (e) {} }
@@ -50,7 +68,9 @@
     var host = d.getElementById('hello');
     if (host && host.parentNode) {
       var tag = d.createElement('span'); tag.id = 'seasonTag'; tag.className = 'pill season-tag';
-      tag.innerHTML = (root.px ? root.px(t.icon) : '') + ' ' + (season.name ? season.name[lang()] : season.theme);
+      var left = season.theme === 'newyear' ? newYearShort(null, lang()) : '';
+      tag.innerHTML = (root.px ? root.px(t.icon) : '') + ' ' + (season.name ? season.name[lang()] : season.theme) + (left ? ' · ' + left : '');
+      if (left) tag.title = lang() === 'en' ? 'Until New Year, Yekaterinburg time' : 'До Нового года по времени Екатеринбурга';
       host.parentNode.appendChild(tag);
     }
   }
@@ -65,7 +85,7 @@
       apply(s);
     }).catch(function () {});
   }
-  root.QSeason = { THEMES: THEMES, NAMES: NAMES, apply: apply, reload: load, refresh: function () { apply(last); } };
+  root.QSeason = { newYearLeft: newYearLeft, newYearShort: newYearShort, THEMES: THEMES, NAMES: NAMES, apply: apply, reload: load, refresh: function () { apply(last); } };
   if (doc()) {
     var go = function () { load(); if (root.QI && root.QI.onChange) root.QI.onChange(function () { if (last) apply(last); }); };
     if (doc().readyState === 'loading') doc().addEventListener('DOMContentLoaded', go); else go();

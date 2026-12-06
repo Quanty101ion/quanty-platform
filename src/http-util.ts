@@ -8,9 +8,24 @@ import { fileURLToPath } from 'node:url';
 import { readLimited as readLimitedOrThrow } from './net.ts';
 
 export const PUB = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+/** JSON bodies above this size are gzipped when the client asks for it (gallery lists, admin cards). */
+export const JSON_GZIP_MIN = 1400;
 export function json(res: ServerResponse, code: number, body: unknown, extra: Record<string, string> = {}) {
-  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra });
-  res.end(JSON.stringify(body));
+  const text = JSON.stringify(body);
+  const req = (res as ServerResponse & { req?: IncomingMessage }).req;
+  const head: Record<string, string> = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra };
+  // 204/304 and HEAD carry no body; the encoding is only chosen for real payloads.
+  if (text.length > JSON_GZIP_MIN && code !== 204 && code !== 304 && req?.method !== 'HEAD' && /\bgzip\b/i.test(String(req?.headers['accept-encoding'] || '')) && !head['content-encoding']) {
+    const out = gzipSync(text, { level: 5 });
+    head['content-encoding'] = 'gzip';
+    head.vary = head.vary ? `${head.vary}, Accept-Encoding` : 'Accept-Encoding';
+    head['content-length'] = String(out.length);
+    res.writeHead(code, head);
+    res.end(out);
+    return;
+  }
+  res.writeHead(code, head);
+  res.end(req?.method === 'HEAD' ? undefined : text);
 }
 export async function readBody(req: IncomingMessage, limit = 256 * 1024): Promise<any> {
   const raw = await readLimitedOrThrow(req, limit);

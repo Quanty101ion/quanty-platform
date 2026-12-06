@@ -24,7 +24,7 @@ await import('../src/publish.ts');
 const orders = await import('../src/orders.ts');
 const { db } = await import('../src/db.ts');
 const { resetLimits } = await import('../src/ratelimit.ts');
-const { buildReplies } = await import('../src/telegram.ts');
+const { buildReplies, UNKNOWN_PUBLIC } = await import('../src/telegram.ts');
 
 const OWNER = 6346641244;
 const DESC = 'Кванти на крыше ночного города, неоновый дождь';
@@ -142,7 +142,7 @@ test('/orders is owner-only; buttons accept, reject and done, and the customer i
   assert.strictEqual(created.ok, true);
   if (!created.ok) return;
   const id = created.order.id;
-  const unknown = '🤔 Не знаю такую команду. Есть: /start, /vote, /site, /idea, /subscribe, /unsubscribe, /profile, /top, /link, /xp';
+  const unknown = `🤔 ${UNKNOWN_PUBLIC}`;
   const stranger = buildReplies({ message: { text: '/orders', chat: { id: 51 }, from: { id: 51 } } }, 'https://ex.test').filter(c => !c.optional);
   assert.strictEqual(stranger[0].text, unknown);
   const list = buildReplies({ message: { text: '/orders', chat: { id: OWNER }, from: { id: OWNER } } }, 'https://ex.test').filter(c => !c.optional);
