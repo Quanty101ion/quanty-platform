@@ -141,7 +141,7 @@
 
 - Внешний бэкап обязателен: если `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` не заданы или неверны, вотчер раз в `BACKUP_CONFIG_ALERT_HOURS` (24) шлёт алерт владельцу и в админ-чат (только имена переменных).
 - Проверка восстановления: раз в `RESTORE_DRILL_DAYS` (7) новейший снимок открывается только для чтения, `integrity_check` + наличие основных таблиц. Итог в `/api/admin/metrics` (`backup.restoreDrill`), ошибка — алерт владельцу и в админ-чат.
-- Время ответов: по маршрутам (id скрыты) p50/p95/max и медленные за `PERF_WINDOW_MIN` (15) мин в `/api/admin/metrics` (`perf`). Алерт, если p95 за 5 мин выше `MONITOR_SLOW_MS` (1500) при 20+ запросах.
+- Время ответов: по маршрутам (id скрыты) p50/p95/max и медленные за `PERF_WINDOW_MIN` (15) мин в `/api/admin/metrics` (`perf`). Алерт, если p95 за 5 мин выше `MONITOR_SLOW_MS` (1500) при 20+ запросах; `POST /api/publish-art` в этот общий p95 не входит (в метриках остаётся) и имеет свой порог `MONITOR_PUBLISH_SLOW_MS` (15000).
 - Кэш анонимных `GET /api/gallery`, `/api/gallery/tags`, `/api/gallery/week-top` на `PUBLIC_CACHE_SECONDS` (15 с, 0 = выкл.); любая запись в `/api/gallery*`, `/api/admin*`, `/api/publish*` его сбрасывает.
 - Mini App, вкладка владельца: карточка «Сервер: скорость и бэкапы».
 
