@@ -145,3 +145,62 @@ test('ordinary messages pass through', async () => {
   assert.strictEqual(mod.parseDuration('3д'), 3 * 86_400_000);
   assert.strictEqual(mod.parseDuration('soon'), null);
 });
+
+test('/kick: anonymous owner / on behalf of the linked channel, Russian «кик», thread roots and channel senders', async () => {
+  db.prepare("INSERT INTO kv (k, v) VALUES ('ch.id', ?), ('ch.disc', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(String(CH), String(GRP));
+  const anon = { id: 1087968824, is_bot: true, first_name: 'Group' };
+  const autoPost = { message_id: 50, is_automatic_forward: true, sender_chat: { id: CH, type: 'channel' }, from: { id: 777000 } };
+  const kicked = () => calls.filter(c => c.method === 'banChatMember').map(c => c.body.user_id);
+
+  // anonymous admin of the group (sender_chat = the group)
+  calls = [];
+  let r = await mod.moderationGate(msg(anon, '/kick', { sender_chat: { id: GRP, type: 'supergroup' }, reply_to_message: { message_id: 5, from: bob } }), api, T);
+  assert.deepStrictEqual(kicked(), [bob.id]);
+  assert.match(String(r![0].text), /Выкинул|Пинок/);
+  // owner writing on behalf of the linked channel
+  calls = [];
+  await mod.moderationGate(msg(anon, '/kick', { sender_chat: { id: CH, type: 'channel' }, reply_to_message: { message_id: 5, from: bob } }), api, T);
+  assert.deepStrictEqual(kicked(), [bob.id]);
+  // a stranger's channel is not the owner
+  calls = [];
+  r = await mod.moderationGate(msg(anon, '/kick', { sender_chat: { id: -1007777, type: 'channel' }, reply_to_message: { message_id: 5, from: bob } }), api, T);
+  assert.strictEqual(r, null);
+  assert.strictEqual(calls.length, 0);
+
+  // Russian aliases, with and without the slash (without slash only as a reply)
+  for (const text of ['/кик', '/кик@Quanty101bot', 'кик']) {
+    calls = [];
+    await mod.moderationGate(msg(ownerU, text, { reply_to_message: { message_id: 5, from: bob } }), api, T);
+    assert.deepStrictEqual(kicked(), [bob.id], text);
+  }
+  assert.strictEqual(await mod.moderationGate(msg(ownerU, 'кик'), api, T), null, 'plain «кик» without reply is not a command');
+  assert.strictEqual(mod.modCommandOf('кикнул его', true), '');
+
+  // reply inside a comment thread: reply_to_message is the auto-forwarded post, the real target is in external_reply
+  calls = [];
+  await mod.moderationGate(msg(ownerU, '/kick', { message_thread_id: 50, reply_to_message: autoPost, external_reply: { origin: { type: 'user', sender_user: alice }, message_id: 61 } }), api, T);
+  assert.deepStrictEqual(kicked(), [alice.id]);
+  // thread root without external_reply: clear hint, nobody kicked
+  calls = [];
+  r = await mod.moderationGate(msg(ownerU, '/kick', { message_thread_id: 50, reply_to_message: autoPost }), api, T);
+  assert.strictEqual(calls.length, 0);
+  assert.match(String(r![0].text), /начало ветки/);
+
+  // target wrote on behalf of a channel -> banChatSenderChat
+  calls = [];
+  r = await mod.moderationGate(msg(ownerU, '/kick', { reply_to_message: { message_id: 5, sender_chat: { id: -1005555, type: 'channel', title: 'SpamChan' }, from: { id: 136817688 } } }), api, T);
+  assert.ok(calls.some(c => c.method === 'banChatSenderChat' && c.body.sender_chat_id === -1005555));
+  assert.ok(!calls.some(c => c.method === 'banChatMember'));
+  assert.match(String(r![0].text), /SpamChan/);
+});
+
+test('/kick: failures are reported honestly (no rights, target is an admin)', async () => {
+  const failing = (desc: string) => async (method: string, body: any = {}) => { calls.push({ method, body }); return method === 'banChatMember' ? { ok: false, description: desc } : { ok: true, result: true }; };
+  calls = [];
+  let r = await mod.moderationGate(msg(ownerU, '/kick', { reply_to_message: { message_id: 5, from: bob } }), failing('Bad Request: not enough rights to restrict/unrestrict chat member'), T);
+  assert.match(String(r![0].text), /Не получилось выгнать/);
+  assert.match(String(r![0].text), /Блокировка пользователей/);
+  assert.doesNotMatch(String(r![0].text), /Выкинул|Пинок/);
+  r = await mod.moderationGate(msg(ownerU, '/kick', { reply_to_message: { message_id: 5, from: bob } }), failing('Bad Request: user is an administrator of the chat'), T);
+  assert.match(String(r![0].text), /админ или владелец/);
+});

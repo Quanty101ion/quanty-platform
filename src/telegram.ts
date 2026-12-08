@@ -395,7 +395,10 @@ function botSubject(u: any): { userId: string; chatId: string; fingerprint: stri
     const head = text.split(/\s+/)[0];
     const cmd = head.split('@')[0].toLowerCase();
     const rest = text.slice(head.length).trim().slice(0, 160);
-    return { userId, chatId, fingerprint: rest ? `${cmd} ${rest}` : cmd };
+    // the same command as a reply to different messages is not a double tap (e.g. /kick reply A, then /kick reply B)
+    const rt = m.external_reply?.message_id ?? m.reply_to_message?.message_id;
+    const replyKey = rt ? ` reply#${rt}` : '';
+    return { userId, chatId, fingerprint: (rest ? `${cmd} ${rest}` : cmd) + replyKey };
   }
   if (m.chat?.type === 'private' && (text || m.photo)) {
     if (m.photo) return { userId, chatId, fingerprint: `photo:${m.message_id}` };
