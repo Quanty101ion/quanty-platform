@@ -64,6 +64,28 @@ function limits() {
   };
 }
 
+const INTAKE_KEY = 'orders.accepting';
+/** Shown to customers while intake is closed (RU first, then EN). */
+export const ORDERS_CLOSED_TEXT = '⛔ Заказы временно не принимаются\n🇬🇧 Orders are temporarily closed';
+
+/**
+ * Whether new art orders are accepted. Stored in kv so it survives restarts.
+ * Default (no row yet, e.g. right after the deploy): CLOSED.
+ */
+export function ordersAccepting(): boolean {
+  try {
+    const r = db.prepare('SELECT v FROM kv WHERE k = ?').get(INTAKE_KEY) as { v: string } | undefined;
+    return r?.v === '1';
+  } catch { return false; }
+}
+export function setOrdersAccepting(open: boolean): boolean {
+  db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(INTAKE_KEY, open ? '1' : '0');
+  return ordersAccepting();
+}
+export function ordersIntakeStatus() {
+  return { accepting: ordersAccepting() };
+}
+
 export function orderLimits() {
   return limits();
 }
@@ -150,6 +172,8 @@ export function createOrder(input: {
   refUrl?: unknown;
   now?: number;
 }): OrderResult {
+  // Server-side intake switch: closed intake never creates an order, whatever the client sends.
+  if (!ordersAccepting()) return { ok: false, status: 403, error: ORDERS_CLOSED_TEXT };
   const userId = input.userId;
   if (!Number.isSafeInteger(userId) || userId <= 0) return { ok: false, status: 400, error: 'Некорректный пользователь' };
   if (!KIND_IDS.has(input.kind)) return { ok: false, status: 400, error: 'Выбери тип арта' };

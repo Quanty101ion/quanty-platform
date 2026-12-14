@@ -90,6 +90,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   <section class="tab" id="tab-order" aria-label="Заказать арт" data-i18n-aria="order.title">
     <div class="card idea">
       <h2><i data-px="spark"></i> <span data-i18n="order.title">Заказать арт</span></h2>
+      <div class="order-closed hidden" id="orderClosed" role="status" aria-live="polite"><b>&#9940; Заказы временно не принимаются</b><span>EN: Orders are temporarily closed</span></div>
       <p class="lead" data-i18n="order.lead">Опиши, какой арт нужен. Оплаты нет — владелец решит, брать ли заказ. Не больше трёх открытых заказов.</p>
       <label class="lead" for="orderKind" data-i18n="order.kind">Тип арта</label>
       <select id="orderKind">
@@ -181,7 +182,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
       <div style="margin-top:12px"><button class="danger small" id="resetVotes" data-i18n="admin.reset">Сбросить все голоса</button></div>
     </div>
     <div class="card"><h2><i data-px="idea"></i> <span data-i18n="admin.ideas">Идеи</span> <span class="pill" id="subCount"></span></h2><div id="ideas"></div></div>
-    <div class="card"><h2><i data-px="spark"></i> <span data-i18n="admin.orders">Заказы арта</span></h2><div id="adminOrders"></div></div>
+    <div class="card"><h2><i data-px="spark"></i> <span data-i18n="admin.orders">Заказы арта</span></h2><div id="ordersIntake"></div><script src="/static/orders-admin.js" defer></script><div id="adminOrders" style="margin-top:10px"></div></div>
     <div class="card"><h2><i data-px="gallery"></i> <span>Сайт-портфолио / Portfolio site</span></h2><div id="portfolioAdmin"></div><script src="/static/portfolio-admin.js" defer></script></div>
     <div id="adminCommunity"></div>
     <div class="card"><h2><i data-px="megaphone"></i> <span data-i18n="admin.channel">Канал</span></h2>
@@ -359,7 +360,7 @@ function show(tab) {
   window.scrollTo({ top: 0, behavior: motionOk ? 'smooth' : 'auto' });
   if (tab === 'gallery' && gallery) gallery.show();
   if (tab === 'profile') loadLikes(true);
-  if (tab === 'order') loadMyOrders();
+  if (tab === 'order') { loadOrdersStatus(); loadMyOrders(); }
 }
 try { if (ver('6.1')) tw.BackButton.onClick(() => { hap('sel'); if (gallery && gallery.isOpen()) gallery.close(); else show('vote'); }); } catch {}
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { hap('sel'); show(b.dataset.tab); });
@@ -467,10 +468,26 @@ async function loadStats() { try { renderStats(document.getElementById('stats'),
 const orderTa = document.getElementById('orderText');
 const orderRef = document.getElementById('orderRef');
 let myOrders = [];
+let ordersClosed = false;
+function paintOrderClosed() {
+  const n = document.getElementById('orderClosed'); if (n) n.classList.toggle('hidden', !ordersClosed);
+  const b = document.getElementById('orderSend'); if (b && ordersClosed) b.disabled = true;
+  ['orderKind', 'orderText', 'orderRef'].forEach(id => { const el = document.getElementById(id); if (el && ordersClosed) el.disabled = true; });
+}
+async function loadOrdersStatus() {
+  try {
+    const r = await fetch('/api/orders/status', { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    ordersClosed = j.accepting === false;
+  } catch { return; }
+  paintOrderGuest();
+}
 function paintOrderGuest() {
-  const off = !initData;
+  const off = !initData || ordersClosed;
   ['orderKind', 'orderText', 'orderRef', 'orderSend'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = off; });
-  if (off && orderTa) orderTa.placeholder = t('order.placeholderGuest');
+  if (!initData && orderTa) orderTa.placeholder = t('order.placeholderGuest');
+  paintOrderClosed();
 }
 function paintMyOrders() {
   const el = document.getElementById('orderList');
@@ -478,6 +495,7 @@ function paintMyOrders() {
   renderOrders(el, myOrders);
 }
 async function loadMyOrders() {
+  await loadOrdersStatus();
   paintOrderGuest();
   if (!initData) { myOrders = []; paintMyOrders(); return; }
   try {
@@ -485,21 +503,24 @@ async function loadMyOrders() {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || '');
     myOrders = j.orders || [];
+    if (typeof j.accepting === 'boolean') { ordersClosed = !j.accepting; paintOrderGuest(); }
     document.getElementById('orderErr').textContent = '';
     paintMyOrders();
   } catch { document.getElementById('orderErr').textContent = t('error'); }
 }
 orderTa.addEventListener('input', () => document.getElementById('orderCnt').textContent = orderTa.value.length);
 paintOrderGuest();
+loadOrdersStatus();
 document.getElementById('orderSend').onclick = async () => {
   if (!initData) return toast(t('order.need'));
+  if (ordersClosed) { hap('error'); return toast('\u26D4 Заказы временно не принимаются / Orders are temporarily closed'); }
   const description = orderTa.value.trim();
   if (description.length < 5) return toast(t('order.short'));
   if (/[<>]/.test(description) || /&(?:#\d+|#x[\da-f]+|lt|gt|amp);/i.test(description)) return toast(t('order.noHtml'));
   const r = await fetch('/api/orders', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ kind: document.getElementById('orderKind').value, description, refUrl: orderRef.value.trim() }) });
   const j = await r.json().catch(() => ({}));
   if (r.ok) { orderTa.value = ''; orderRef.value = ''; document.getElementById('orderCnt').textContent = '0'; toast(t('order.ok')); hap('success'); loadMyOrders(); }
-  else { toast('⚠️ ' + (j.error || t('error'))); hap('error'); }
+  else { toast('⚠️ ' + (j.error || t('error'))); hap('error'); if (r.status === 403 && j.accepting === false) { ordersClosed = true; paintOrderGuest(); } }
 };
 const ideaTa = document.getElementById('ideaText');
 ideaTa.addEventListener('input', () => document.getElementById('ideaCnt').textContent = ideaTa.value.length);

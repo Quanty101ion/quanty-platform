@@ -437,3 +437,12 @@ html[data-season] .top{border-bottom-color:var(--season-glow)}
 .net-banner{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:9999;max-width:min(92vw,420px);padding:8px 14px;font-weight:600;font-size:13px;line-height:1.3;border:2px solid var(--accent,#a855f7);border-radius:6px;background:var(--bg2,#140b26);color:var(--text,#f1ebff);box-shadow:0 0 14px rgba(167,139,250,.45);text-align:center;pointer-events:none}
 .net-banner.off{border-color:#f87171}.net-banner.slow{border-color:#fbbf24}
 @media (prefers-reduced-motion:no-preference){.net-banner{animation:netIn .2s ease-out}@keyframes netIn{from{opacity:0;transform:translate(-50%,8px)}}}
+
+/* art-order intake closed notice (Mini App order tab) */
+.order-closed{margin:10px 0 12px;padding:12px 14px;border:2px solid #f87171;border-radius:8px;background:rgba(248,113,113,.10);text-align:center;box-shadow:0 0 14px rgba(248,113,113,.25)}
+.order-closed b{display:block;font-size:16px;line-height:1.3;color:#fca5a5}
+.order-closed span{display:block;margin-top:4px;font-size:13px;opacity:.85}
+.intake-pill.closed{color:#fca5a5;border-color:rgba(248,113,113,.5)}
+.intake-pill.open{color:#86efac;border-color:rgba(134,239,172,.5)}
+#tab-order select:disabled,#tab-order textarea:disabled,#tab-order input:disabled,#orderSend:disabled{opacity:.55;cursor:not-allowed;filter:grayscale(.4)}
+#orderSend:disabled{box-shadow:none}
