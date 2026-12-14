@@ -11,7 +11,7 @@ import { generalChatId, adminChatId } from './community-chats.ts';
 import { weekTopPreviewHtml } from './weektop.ts';
 import { profileText, weeklyTop, allTimeTop, createLinkCode, setXpOptOut, isXpOptedOut } from './community.ts';
 import { statsHtml, subscribe, unsubscribe, isSubscribed, addIdea, decideIdea, getIdea, ideaOwnerHtml, IDEA } from './features.ts';
-import { orderOwnerHtml, ordersListHtml, orderUserHtml, setOrderStatus, type ArtOrder, type OrderAction } from './orders.ts';
+import { orderOwnerHtml, ordersListHtml, orderUserHtml, setOrderStatus, ordersAccepting, setOrdersAccepting, ORDERS_CLOSED_TEXT, type ArtOrder, type OrderAction } from './orders.ts';
 import { applyTelegramPoll, type CloseEffect } from './votes.ts';
 import { BOT_NAME, BOT_USERNAME, DESCRIPTION_RU, DESCRIPTION_DEFAULT, SHORT_RU, SHORT_DEFAULT, EFFECT_CONFETTI } from './brand.ts';
 import { reportError, metrics } from './monitor.ts';
@@ -181,6 +181,18 @@ function pingInfo() {
 }
 
 const IDEA_PROMPT = '💡 Напиши идею арта';
+/** Owner: intake switch under the /orders list. */
+const ordersIntakeKeyboard = () => {
+  const open = ordersAccepting();
+  return { inline_keyboard: [[{ text: open ? 'Приём заказов: открыт ✅ — закрыть' : 'Приём заказов: закрыт ⛔ — открыть', callback_data: open ? 'ordersintake:close' : 'ordersintake:open', style: open ? 'success' : 'danger' }]] };
+};
+const ordersIntakeLine = () => ordersAccepting()
+  ? '✅ <b>Приём заказов: открыт</b>\n<i>Orders intake: open</i>'
+  : '⛔ <b>Приём заказов: закрыт</b> — новые заказы не принимаются\n<i>Orders intake: closed</i>';
+const ordersAdminHtml = () => ordersIntakeLine() + '\n\n' + ordersListHtml();
+/** Customer asks to order art in the bot chat. */
+const ORDER_WORDS = /^(?:(?:я\s+)?(?:хочу\s+|можно\s+|хотел(?:а)?\s+бы\s+)?(?:сделать\s+|оформить\s+)?заказ(?:ать)?(?:\s+(?:арт|арта|рисунок|комиссию))?|order(?:\s+(?:an\s+)?art)?|commission)\s*[!.?]*$/i;
+
 const ideaOwnerKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ В голосование', callback_data: `idea:${id}:ok`, style: 'success' }, { text: '🗑 Отклонить', callback_data: `idea:${id}:no`, style: 'danger' }]] });
 /** Message to the owner about a new idea (also used by the Mini App and Discord paths). */
 export function ideaOwnerCall(idea: any): Call | null {
@@ -293,7 +305,11 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
     if (cmd === '/vote') return voteReply();
     if (cmd === '/status') return owner ? [typing(), html(statusHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:status' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
     if (cmd === '/tasks') return owner ? [typing(), html(tasksHtml(), { inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'refresh:tasks' }]] })] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
-    if (cmd === '/orders') return owner ? [typing(), html(ordersListHtml())] : [html(`🤔 ${UNKNOWN_PUBLIC}`)];
+    if (cmd === '/orders') return owner ? [typing(), html(ordersAdminHtml(), ordersIntakeKeyboard())] : [html('🤔 ' + UNKNOWN_PUBLIC)];
+    if (cmd === '/order' || cmd === '/zakaz') {
+      if (!ordersAccepting()) return [html(ORDERS_CLOSED_TEXT)];
+      return [html('🎨 Заказать арт можно в Mini App.\n<i>You can order art in the Mini App.</i>', { inline_keyboard: [miniAppButton(publicUrl, '🎨 Заказать арт')] })];
+    }
     if (cmd === '/profile' || cmd === '/rank' || cmd === '/me') {
       const who = h([u.message.from?.first_name, u.message.from?.last_name].filter(Boolean).join(' '));
       return [html(`🏆 <b>Твой профиль</b>${who ? `\n${who}` : ''}\n\n${h(profileText(`tg:${fromId}`))}${isXpOptedOut(`tg:${fromId}`) ? '\n\n🚫 XP выключен: /xp on' : ''}`)];
@@ -327,12 +343,22 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
       return [html(owner ? `${unknownCommandIntro(true)}\n${UNKNOWN_OWNER.replace(/^Не знаю такую команду\. /, '')}${hint}` : `🤔 ${UNKNOWN_PUBLIC}${hint}`), react(pick(['🤔', '🤨', '👀']))];
     }
     // free text in a private chat: a short live answer in Кванти's voice
+    if (isPrivate && !ordersAccepting() && ORDER_WORDS.test(u.message.text.trim())) return [html(ORDERS_CLOSED_TEXT)];
     if (isPrivate) return [typing(), html(smallTalk(u.message.text, u.message.from?.first_name, owner))];
   } else if (u.callback_query) {
     const q = u.callback_query;
     const chat_id = q.message?.chat?.id; const message_id = q.message?.message_id;
     const owner = isTelegramOwner(q.from?.id);
     const edit = (text: string, reply_markup: unknown): Call => ({ method: 'editMessageText', chat_id, message_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup });
+    const ik = /^ordersintake:(open|close)$/.exec(q.data || '');
+    if (ik) {
+      if (!owner) return [{ method: 'answerCallbackQuery', callback_query_id: q.id }];
+      const open = ik[1] === 'open';
+      setOrdersAccepting(open);
+      const calls: Call[] = [{ method: 'answerCallbackQuery', callback_query_id: q.id, text: open ? 'Приём заказов открыт ✅' : 'Приём заказов закрыт ⛔' }];
+      if (chat_id && message_id) calls.push(edit(ordersAdminHtml(), ordersIntakeKeyboard()));
+      return calls;
+    }
     const om = /^order:(\d+):(accept|reject|done)$/.exec(q.data || '');
     if (om) {
       if (!owner) return [{ method: 'answerCallbackQuery', callback_query_id: q.id }];

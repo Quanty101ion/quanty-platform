@@ -32,6 +32,7 @@ const DESC = 'Кванти на крыше ночного города, неон
 function wipe() {
   db.exec('DELETE FROM art_orders');
   resetLimits();
+  orders.setOrdersAccepting(true); // intake is CLOSED by default; these tests exercise open intake
 }
 function make(userId: number, extra: Partial<{ kind: string; description: string; refUrl: string; now: number }> = {}) {
   return orders.createOrder({
@@ -271,4 +272,99 @@ test('HTTP: only a verified Mini App user can create and see their own orders', 
   assert.strictEqual(afterReject.body.orders[0].status, 'rejected');
   const again = await api('/api/admin/orders/' + created.body.order.id + '/done', { method: 'POST', headers: hdr(owner) });
   assert.strictEqual(again.status, 404);
+});
+
+test('intake switch: closed by default, persisted in kv, blocks creation on the server', () => {
+  wipe();
+  db.prepare('DELETE FROM kv WHERE k = ?').run('orders.accepting');
+  assert.strictEqual(orders.ordersAccepting(), false, 'default after deploy is closed');
+  const closed = make(71, { description: DESC + ' при закрытом приёме' });
+  assert.strictEqual(closed.ok, false);
+  if (!closed.ok) {
+    assert.strictEqual(closed.status, 403);
+    assert.match(closed.error, /Заказы временно не принимаются/);
+    assert.match(closed.error, /Orders are temporarily closed/);
+  }
+  assert.strictEqual((db.prepare('SELECT COUNT(*) c FROM art_orders').get() as { c: number }).c, 0);
+  assert.strictEqual(orders.setOrdersAccepting(true), true);
+  assert.strictEqual((db.prepare('SELECT v FROM kv WHERE k = ?').get('orders.accepting') as { v: string }).v, '1');
+  assert.strictEqual(make(71, { description: DESC + ' при открытом приёме' }).ok, true);
+  assert.strictEqual(orders.setOrdersAccepting(false), false);
+  assert.strictEqual(make(72, { description: DESC + ' снова закрыто' }).ok, false);
+});
+
+test('bot: owner /orders shows the intake switch; only the owner can flip it; customers get the closed notice', () => {
+  wipe();
+  orders.setOrdersAccepting(false);
+  const msg = (id: number, text: string) => ({ message: { text, chat: { id, type: 'private' }, from: { id } } });
+  const list = buildReplies(msg(OWNER, '/orders'), 'https://ex.test').filter(c => !c.optional);
+  assert.match(String(list[0].text), /Приём заказов: закрыт/);
+  const kb = (list[0] as any).reply_markup.inline_keyboard.flat();
+  assert.strictEqual(kb[0].callback_data, 'ordersintake:open');
+  assert.match(kb[0].text, /закрыт/);
+  const cb = (uid: number, data: string) => ({ callback_query: { id: 'q' + data, data, from: { id: uid }, message: { chat: { id: OWNER }, message_id: 9 } } });
+  buildReplies(cb(71, 'ordersintake:open'), 'https://ex.test');
+  assert.strictEqual(orders.ordersAccepting(), false, 'stranger cannot open intake');
+  const opened = buildReplies(cb(OWNER, 'ordersintake:open'), 'https://ex.test');
+  assert.strictEqual(orders.ordersAccepting(), true);
+  assert.match(String((opened.find(c => c.method === 'editMessageText') as any).text), /Приём заказов: открыт/);
+  assert.strictEqual(((opened.find(c => c.method === 'editMessageText') as any).reply_markup.inline_keyboard.flat()[0]).callback_data, 'ordersintake:close');
+  buildReplies(cb(OWNER, 'ordersintake:close'), 'https://ex.test');
+  assert.strictEqual(orders.ordersAccepting(), false);
+  for (const text of ['/order', '/zakaz', 'хочу заказать арт', 'Заказ', 'order art']) {
+    const r = buildReplies(msg(71, text), 'https://ex.test').filter(c => !c.optional);
+    assert.match(String(r[0].text), /Заказы временно не принимаются/, text);
+    assert.match(String(r[0].text), /Orders are temporarily closed/, text);
+  }
+  assert.strictEqual((db.prepare('SELECT COUNT(*) c FROM art_orders').get() as { c: number }).c, 0);
+  orders.setOrdersAccepting(true);
+  const openReply = buildReplies(msg(71, '/order'), 'https://ex.test').filter(c => !c.optional);
+  assert.match(String(openReply[0].text), /Mini App/);
+});
+
+test('Mini App order tab has the closed notice; admin cards have the intake switch', () => {
+  const html = readFileSync(new URL('../public/app.html', import.meta.url), 'utf8');
+  assert.match(html, /id="orderClosed"/);
+  assert.match(html, /Заказы временно не принимаются/);
+  assert.match(html, /Orders are temporarily closed/);
+  assert.match(html, /\/api\/orders\/status/);
+  assert.match(html, /id="ordersIntake"/);
+  const dash = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(dash, /id="ordersIntake"/);
+  assert.match(readFileSync(new URL('../public/orders-admin.js', import.meta.url), 'utf8'), /\/api\/admin\/orders\/intake/);
+});
+
+test('HTTP: intake status is public, closed intake refuses POST /api/orders, admin switch is owner-only', async () => {
+  wipe();
+  orders.setOrdersAccepting(false);
+  const stranger = sign(81, 'Ann');
+  const owner = sign(OWNER, 'Quanty');
+  const st = await api('/api/orders/status');
+  assert.strictEqual(st.status, 200);
+  assert.strictEqual(st.body.accepting, false);
+  const refused = await api('/api/orders', { method: 'POST', headers: hdr(stranger), body: JSON.stringify({ kind: 'scene', description: DESC + ' закрыто' }) });
+  assert.strictEqual(refused.status, 403);
+  assert.match(refused.body.error, /Заказы временно не принимаются/);
+  assert.strictEqual((db.prepare('SELECT COUNT(*) c FROM art_orders').get() as { c: number }).c, 0);
+  const mine = await api('/api/orders', { headers: hdr(stranger) });
+  assert.strictEqual(mine.body.accepting, false);
+  assert.strictEqual((await api('/api/admin/orders/intake')).status, 403);
+  assert.strictEqual((await api('/api/admin/orders/intake', { headers: hdr(stranger) })).status, 403);
+  assert.strictEqual((await api('/api/admin/orders/intake', { method: 'POST', headers: hdr(stranger), body: JSON.stringify({ accepting: true }) })).status, 403);
+  assert.strictEqual(orders.ordersAccepting(), false);
+  const bad = await api('/api/admin/orders/intake', { method: 'POST', headers: hdr(owner), body: JSON.stringify({ accepting: 'yes' }) });
+  assert.strictEqual(bad.status, 400);
+  const opened = await api('/api/admin/orders/intake', { method: 'POST', headers: hdr(owner), body: JSON.stringify({ accepting: true }) });
+  assert.strictEqual(opened.status, 200);
+  assert.strictEqual(opened.body.accepting, true);
+  assert.strictEqual((await api('/api/orders/status')).body.accepting, true);
+  const ok = await api('/api/orders', { method: 'POST', headers: hdr(stranger), body: JSON.stringify({ kind: 'scene', description: DESC + ' открыто' }) });
+  assert.strictEqual(ok.status, 200);
+  const closedByDash = await api('/api/admin/orders/intake', { method: 'POST', headers: { authorization: 'Bearer admin-token-test', 'content-type': 'application/json' }, body: JSON.stringify({ accepting: false }) });
+  assert.strictEqual(closedByDash.status, 200);
+  assert.strictEqual(closedByDash.body.accepting, false);
+  const refused2 = await api('/api/orders', { method: 'POST', headers: hdr(stranger), body: JSON.stringify({ kind: 'scene', description: DESC + ' снова закрыто' }) });
+  assert.strictEqual(refused2.status, 403);
+  const adminGet = await api('/api/admin/orders/intake', { headers: { authorization: 'Bearer admin-token-test' } });
+  assert.strictEqual(adminGet.body.accepting, false);
 });

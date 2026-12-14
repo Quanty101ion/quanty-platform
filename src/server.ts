@@ -46,7 +46,7 @@ import { latestNews, adminNews, setNewsHidden } from './site-news.ts';
 import { handleCrops } from './crops.ts';
 import { adminSeason, publicSeason, setMode } from './season-theme.ts';
 import { applySecurityHeaders, parseRequestUrl, logEnvAudit } from './ops.ts';
-import { createOrder, listMyOrders, listOrders, toAdmin, toPublic, type OrderAction } from './orders.ts';
+import { createOrder, listMyOrders, listOrders, ordersAccepting, ordersIntakeStatus, setOrdersAccepting, ORDERS_CLOSED_TEXT, toAdmin, toPublic, type OrderAction } from './orders.ts';
 
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
@@ -552,11 +552,14 @@ export const server = createServer(async (req, res) => {
         return json(res, 200, { subscribed: true });
       }
     }
+    // Public: whether new art orders are accepted (Mini App shows the closed notice from this).
+    if (m === 'GET' && p === '/api/orders/status') { res.setHeader('cache-control', 'no-store'); return json(res, 200, ordersIntakeStatus()); }
     if (p === '/api/orders') {
       const user = telegramUser(req);
       if (!user) return json(res, 401, { error: 'Заказ можно оформить только из Telegram Mini App' });
-      if (m === 'GET') return json(res, 200, { orders: listMyOrders(user.id).map(toPublic) });
+      if (m === 'GET') return json(res, 200, { orders: listMyOrders(user.id).map(toPublic), accepting: ordersAccepting() });
       if (m === 'POST') {
+        if (!ordersAccepting()) return json(res, 403, { error: ORDERS_CLOSED_TEXT, accepting: false });
         const body = await readBody(req);
         const kind = typeof body.kind === 'string' ? body.kind : typeof body.type === 'string' ? body.type : '';
         const refUrl = body.refUrl ?? body.ref_url ?? body.reference ?? '';
@@ -736,6 +739,19 @@ export const server = createServer(async (req, res) => {
         return json(res, 200, { ok: true, hidden: hid[2] === 'hide' });
       }
       if (m === 'GET' && p === '/api/admin/orders') return json(res, 200, { orders: listOrders().map(toAdmin) });
+      // Intake switch (owner via Mini App initData, or dashboard ADMIN_TOKEN; guarded by canAccessOwnerData above).
+      if (p === '/api/admin/orders/intake') {
+        if (m === 'GET') return json(res, 200, ordersIntakeStatus());
+        if (m === 'POST') {
+          const body = await readBody(req, 4 * 1024).catch(() => ({}));
+          const v = body?.accepting;
+          if (typeof v !== 'boolean') return json(res, 400, { error: 'accepting: true | false' });
+          setOrdersAccepting(v);
+          console.log('[orders] intake ' + (v ? 'opened' : 'closed'));
+          return json(res, 200, ordersIntakeStatus());
+        }
+        return json(res, 405, { error: 'method not allowed' });
+      }
       let ord = /^\/api\/admin\/orders\/(\d+)\/(accept|reject|done)$/.exec(p);
       if (m === 'POST' && ord) {
         const r = resolveOrder(Number(ord[1]), ord[2] as OrderAction);
