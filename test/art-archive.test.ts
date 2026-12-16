@@ -106,7 +106,7 @@ test('archive: original + watermarked + 4:5 crop on the volume under DATA_DIR, r
   assert.strictEqual(ar.archiveRow(6)!.attempts, 1);
 });
 
-test('archiveMissing fills older gallery arts from Telegram, skips archived ones, retries failures a few times, ART_ARCHIVE=0 is off', { skip: SKIP }, async () => {
+test('archiveMissing does not fill older gallery arts from Telegram; ART_ARCHIVE=0 is off', { skip: SKIP }, async () => {
   db.exec('DELETE FROM art_archive');
   const add = (id: number, f: string) => db.prepare('INSERT INTO gallery_arts (id, published_id, file_id, url, sha, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, 2000 + id, f, `https://t.me/c/1/${id}`, 'sa' + id, Date.UTC(2026, 10, id));
   add(11, 'f11'); add(12, 'f12'); add(13, 'broken');
@@ -114,16 +114,11 @@ test('archiveMissing fills older gallery arts from Telegram, skips archived ones
   const asked: string[] = [];
   ar._setArchiveLoader(async f => { asked.push(f); return f === 'broken' ? { ok: false, status: 502, error: 'telegram down' } : { ok: true, bytes: pic }; });
   const r1 = await ar.archiveMissing();
-  assert.deepStrictEqual(r1, { done: 2, failed: 1, left: 0 });
-  assert.strictEqual(ar.archiveRow(11)!.source, 'telegram'); assert.match(ar.archiveRow(11)!.watermarked, /watermarked\.jpg$/);
-  asked.length = 0;
-  await ar.archiveMissing();
-  assert.deepStrictEqual(asked, ['broken'], 'archived arts are not downloaded again');
-  for (let i = 0; i < 6; i++) await ar.archiveMissing();
-  asked.length = 0; await ar.archiveMissing();
-  assert.deepStrictEqual(asked, [], 'gives up after ARCHIVE_MAX_ATTEMPTS');
-  const st = ar.archiveStatus();
-  assert.strictEqual(st.archived, 2); assert.strictEqual(st.failing, 1); assert.ok(st.bytes > 0);
+  assert.deepStrictEqual(r1, { done: 0, failed: 0, left: 0 });
+  assert.deepStrictEqual(asked, [], 'older arts are not downloaded from Telegram');
+  assert.strictEqual(ar.archiveRow(11), undefined);
+  assert.strictEqual(ar.archiveRow(12), undefined);
+  assert.strictEqual(ar.archiveRow(13), undefined);
   process.env.ART_ARCHIVE = '0';
   db.exec('DELETE FROM art_archive WHERE art_id = 12');
   assert.deepStrictEqual(await ar.archiveMissing(), { done: 0, failed: 0, left: 0 });

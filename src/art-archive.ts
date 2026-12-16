@@ -1,7 +1,7 @@
 /**
  * Art archive on the volume: for every published art, three files under $DATA_DIR/arts-archive/<gallery id>/:
- *  - original.<ext>      the file as uploaded for publishing (or, for arts published before the archive existed,
- *                        the largest photo Telegram keeps for the post, see source = 'telegram');
+ *  - original.<ext>      the file as uploaded for publishing. Only arts published after the archive exists are
+ *                        archived; older arts are not filled in from Telegram, because that copy is re-encoded;
  *  - watermarked.<ext>   the same picture with the Кванти watermark bottom-right (head + caption Quanty_101_ion),
  *                        same size and format family (JPEG stays JPEG, PNG stays PNG, WebP stays WebP);
  *  - crop-4x5.jpg        Instagram 4:5 (1080×1350) crop of the original (owner focus box if set, else sharp's
@@ -12,8 +12,8 @@
  * the binary). Defaults as the script: 12% of the short side, opacity 45%, margin 2.5%, shadow on, caption
  * Quanty_101_ion, bottom-right. Without python the archive records an error and publishing goes on as usual.
  *
- * ART_ARCHIVE=0 turns it off (default on). Archiving never blocks or breaks a publish. Older arts are filled in by
- * archiveMissing() (run before the daily art backup), at most ARCHIVE_BATCH per run. src/art-backup.ts copies the
+ * ART_ARCHIVE=0 turns it off (default on). Archiving never blocks or breaks a publish. archiveMissing() no longer
+ * downloads older arts (owner: archive only new arts). src/art-backup.ts copies the
  * three files to the bucket as kinds archive-original / archive-watermarked / archive-4x5.
  */
 import { createHash } from 'node:crypto';
@@ -152,23 +152,9 @@ export async function refreshArchiveCrop(artId: number): Promise<string> {
   try { return await archiveArt(artId, new Uint8Array(await readFile(r.original)), r.source === 'upload' ? 'upload' : 'telegram'); } catch (e) { return errText(e); }
 }
 
-/** Gallery arts without a complete archive: download the Telegram copy and archive it. At most the given limit per run. */
-export async function archiveMissing(limit = ARCHIVE_BATCH): Promise<{ done: number; failed: number; left: number }> {
-  if (!archiveEnabled() || !(await loadSharp()) || await watermarkReady()) return { done: 0, failed: 0, left: 0 };
-  const hasGallery = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gallery_arts'").get();
-  if (!hasGallery) return { done: 0, failed: 0, left: 0 };
-  const todo = db.prepare(`SELECT g.id, g.file_id FROM gallery_arts g LEFT JOIN art_archive a ON a.art_id = g.id
-    WHERE g.file_id != '' AND (a.art_id IS NULL OR (a.crop45 = '' AND a.attempts < ?)) ORDER BY g.id DESC`).all(ARCHIVE_MAX_ATTEMPTS) as { id: number; file_id: string }[];
-  let done = 0, failed = 0;
-  for (const t of todo.slice(0, limit)) {
-    let err = '';
-    try {
-      const got = await loader(String(t.file_id));
-      err = got.ok ? await archiveArt(Number(t.id), got.bytes, 'telegram') : noteFail(Number(t.id), got.error);
-    } catch (e) { err = noteFail(Number(t.id), errText(e)); }
-    if (err) failed++; else done++;
-  }
-  return { done, failed, left: Math.max(0, todo.length - limit) };
+/** Older gallery arts are not backfilled: the archive keeps only arts published from the uploaded file. */
+export async function archiveMissing(_limit = ARCHIVE_BATCH): Promise<{ done: number; failed: number; left: number }> {
+  return { done: 0, failed: 0, left: 0 };
 }
 function noteFail(artId: number, error: string): string {
   const now = Date.now();
