@@ -107,3 +107,22 @@ test('/digest command: confirms on success, reports the error otherwise', async 
   d._setDigestDeps(null);
   assert.match(await d.ownerDigestCommand(SLOT), /TELEGRAM_BOT_TOKEN/); // real deps, no token: nothing is sent
 });
+
+
+test('digest shows both community chats on their own: members with growth and the week activity', async () => {
+  process.env.GENERAL_CHAT_ID = '-1001';
+  const EN = -1005967983499;
+  db.exec(`CREATE TABLE IF NOT EXISTS act_daily (chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (chat_id, user_id, day))`);
+  db.exec('DELETE FROM act_daily');
+  const dd = (ms: number) => Math.floor((ms + 5 * 3_600_000) / DAY);
+  const ins = db.prepare('INSERT INTO act_daily (chat_id, user_id, day, n) VALUES (?, ?, ?, ?)');
+  ins.run(-1001, 1, dd(SLOT - DAY), 6); ins.run(-1001, 2, dd(SLOT - 3 * DAY), 2); ins.run(EN, 9, dd(SLOT - 2 * DAY), 3);
+  ins.run(EN, 9, dd(SLOT - 10 * DAY), 40); // last week: not in this digest
+  base({ 'telegram.subscribers': { now: 120, d7: 5, d30: null }, 'chat_ru.members': { now: 230, d7: 12, d30: null }, 'chat_en.members': { now: 14, d7: 3, d30: null } });
+  const html = await d.buildDigest(SLOT - 7 * DAY, SLOT);
+  assert.match(html, /Русский чат \/ Russian chat: 230 \(\+12 за 7 дн\./);
+  assert.match(html, /Английский чат \/ English chat: 14 \(\+3 за 7 дн\./);
+  assert.match(html, /Активность чатов \/ Chat activity/);
+  assert.match(html, /Русский чат \/ Russian chat: 8 сообщ\. от 2 чел\. \/ 8 messages from 2 people/);
+  assert.match(html, /Английский чат \/ English chat: 3 сообщ\. от 1 чел\. \/ 3 messages from 1 person/);
+});

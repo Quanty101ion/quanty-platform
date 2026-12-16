@@ -107,3 +107,30 @@ test('owner card is in the Mini App admin tab and on the dashboard', () => {
   assert.match(js, /нет данных/);
   assert.match(js, /no data/);
 });
+
+
+test('both community chats are shown separately: members from Telegram, messages and active people from CHAT_ACTIVITY, growth by snapshot', async () => {
+  process.env.GENERAL_CHAT_ID = '-1001';
+  const EN = -1005967983499;
+  db.exec(`CREATE TABLE IF NOT EXISTS act_daily (chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (chat_id, user_id, day))`);
+  db.exec('DELETE FROM act_daily');
+  const d = (ms: number) => Math.floor((ms + 5 * 3_600_000) / DAY);
+  const ins = db.prepare('INSERT INTO act_daily (chat_id, user_id, day, n) VALUES (?, ?, ?, ?)');
+  ins.run(-1001, 1, d(NOW - DAY), 5); ins.run(-1001, 2, d(NOW - 2 * DAY), 3); ins.run(EN, 7, d(NOW - DAY), 4); ins.run(EN, 7, d(NOW - 40 * DAY), 50);
+  db.prepare(`INSERT INTO stats_snapshots (day, metric, value, ts) VALUES (?, 'chat_en.members', 10, ?) ON CONFLICT(day, metric) DO UPDATE SET value = 10`).run(st.dayKey(NOW - 8 * DAY), NOW - 8 * DAY);
+  const asked: number[] = [];
+  st._setStatsDeps({ now: () => NOW, tg: async (m: string, b: any) => { if (m === 'getChatMemberCount') { asked.push(b.chat_id); return { ok: true, result: b.chat_id === EN ? 14 : 230 }; } return { ok: false }; }, fetch: async () => { throw new Error('offline'); } });
+  const o = await st.statsOverview({ refresh: true, days: 30 });
+  const ru = byKey(o, 'chat_ru'), en = byKey(o, 'chat_en');
+  assert.ok(asked.includes(-1001) && asked.includes(EN));
+  assert.strictEqual(ru.metrics.members.value, 230); assert.strictEqual(en.metrics.members.value, 14);
+  assert.strictEqual(ru.metrics.messages.value, 8); assert.strictEqual(ru.metrics.active.value, 2);
+  assert.strictEqual(en.metrics.messages.value, 4, 'older than the period is not counted'); assert.strictEqual(en.metrics.active.value, 1);
+  assert.match(ru.title, /Русский чат/); assert.match(en.title, /English chat/);
+  assert.strictEqual(o.growth['chat_en.members'].d7, 4);
+  assert.deepStrictEqual(st.chatActivity(EN, NOW - 7 * DAY, NOW), { messages: 4, active: 1 });
+  // the owner card knows the new metric names
+  const js = readFileSync(new URL('../public/stats.js', import.meta.url), 'utf8');
+  assert.match(js, /messages: 'сообщения'/); assert.match(js, /active: 'active people'/);
+  st._setStatsDeps(null);
+});

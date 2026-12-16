@@ -5,6 +5,10 @@
  *   Telegram re-encodes photos, so this is the copy the channel shows, not the original upload.
  * - Arts waiting in the approval inbox / calendar (art_inbox with bytes): the uploaded file as is.
  *
+ * - The on-volume archive (src/art-archive.ts): original, watermarked version and 4:5 crop of each art, as
+ *   <prefix>arts/archive-original/<id>.<ext>, arts/archive-watermarked/<id>.<ext>, arts/archive-4x5/<id>.jpg.
+ *   A file rewritten on the volume (new focus -> new crop) has a new sha256 and is uploaded again under the same key.
+ *
  * Objects: <prefix>arts/gallery/<id>.<ext>, <prefix>arts/inbox/<id>.<ext>, plus <prefix>arts/manifest.json.
  * Every upload is read back and compared by sha256 before it counts as backed up. A verify pass lists the
  * bucket and re-queues any object that is missing or has a different size. Backup rotation never touches
@@ -16,6 +20,8 @@ import { errText } from './net.ts';
 import { s3BackupConfig, putS3Object, getS3Object, listS3Objects, type S3Config } from './s3.ts';
 import { downloadTelegramFile } from './gallery.ts';
 import { sniffImage } from './publish.ts';
+import { readFile } from 'node:fs/promises';
+import { archiveFiles, archiveStatus } from './art-archive.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS art_backups (
@@ -33,8 +39,10 @@ CREATE TABLE IF NOT EXISTS art_backups (
 CREATE UNIQUE INDEX IF NOT EXISTS art_backups_ref ON art_backups (kind, ref_id);
 `);
 
-export type ArtKind = 'gallery' | 'inbox';
-export type ArtCandidate = { kind: ArtKind; refId: number; createdAt: number; fileId?: string; hidden?: boolean; tags?: string; postUrl?: string };
+export type ArtKind = 'gallery' | 'inbox' | 'archive-original' | 'archive-watermarked' | 'archive-4x5';
+export const ARCHIVE_KINDS: ArtKind[] = ['archive-original', 'archive-watermarked', 'archive-4x5'];
+/** path + sha256: archive files on the volume (the sha tells when a file was rewritten and needs a new upload). */
+export type ArtCandidate = { kind: ArtKind; refId: number; createdAt: number; fileId?: string; hidden?: boolean; tags?: string; postUrl?: string; path?: string; sha?: string };
 export type Loaded = { ok: true; bytes: Uint8Array; mime: string } | { ok: false; status: number; error: string };
 
 /** Per run: at most this many uploads, so one tick never hammers getFile. The rest goes next run. */
@@ -86,11 +94,18 @@ export function listArtCandidates(): ArtCandidate[] {
       out.push({ kind: 'inbox', refId: Number(r.id), createdAt: Number(r.created_at) });
     }
   }
+  if (tableExists('art_archive')) {
+    for (const f of archiveFiles()) out.push({ kind: f.kind, refId: f.artId, createdAt: f.createdAt, path: f.path, sha: f.sha });
+  }
   return out;
 }
 
 async function loadArt(c: ArtCandidate): Promise<Loaded> {
   if (c.kind === 'gallery') return deps.loadTelegram(c.fileId || '');
+  if (ARCHIVE_KINDS.includes(c.kind)) {
+    try { return { ok: true, bytes: new Uint8Array(await readFile(c.path || '')), mime: '' }; }
+    catch (e) { return { ok: false, status: 404, error: `файла архива нет: ${errText(e).slice(0, 120)}` }; }
+  }
   const row = db.prepare('SELECT bytes, mime FROM art_inbox WHERE id = ?').get(c.refId) as any;
   if (!row?.bytes) return { ok: false, status: 404, error: 'картинки уже нет' };
   return { ok: true, bytes: new Uint8Array(row.bytes), mime: String(row.mime || '') };
@@ -154,7 +169,7 @@ function manifest(cfg: S3Config, candidates: ArtCandidate[]) {
   const byRef = new Map((db.prepare('SELECT * FROM art_backups WHERE verified_at IS NOT NULL').all() as Row[]).map(r => [`${r.kind}:${r.ref_id}`, r]));
   return {
     generatedAt: new Date(deps.now()).toISOString(),
-    note: 'gallery = largest photo Telegram keeps for the channel post (re-encoded by Telegram); inbox = file as uploaded',
+    note: 'gallery = largest photo Telegram keeps for the channel post (re-encoded by Telegram); inbox = file as uploaded; archive-original / archive-watermarked / archive-4x5 = the on-volume archive (original, watermarked copy, watermarked 4:5 crop)',
     arts: candidates.map(c => {
       const r = byRef.get(`${c.kind}:${c.refId}`);
       return {
@@ -198,7 +213,7 @@ export async function runArtBackup(opts: { verify?: boolean } = {}): Promise<Art
     const errors: { kind: ArtKind; id: number; error: string }[] = [];
     for (const c of candidates) {
       const r = rowOf(c.kind, c.refId);
-      if (r?.verified_at) continue;
+      if (r?.verified_at && (!c.sha || r.sha256 === c.sha)) continue; // an archive file rewritten on the volume goes up again
       if (r && r.attempts >= ART_BACKUP_MAX_ATTEMPTS && !opts.verify) { skipped++; continue; }
       if (uploaded + failed >= ART_BACKUP_BATCH) { skipped++; continue; }
       let error = '';
@@ -231,7 +246,7 @@ export function artBackupStatus() {
   const problems: { kind: ArtKind; id: number; error: string; attempts: number }[] = [];
   for (const c of candidates) {
     const r = rows.get(`${c.kind}:${c.refId}`);
-    if (r?.verified_at) { verified++; bytes += Number(r.bytes) || 0; continue; }
+    if (r?.verified_at && (!c.sha || r.sha256 === c.sha)) { verified++; bytes += Number(r.bytes) || 0; continue; }
     if (r?.error) { failing++; if (problems.length < 20) problems.push({ kind: c.kind, id: c.refId, error: r.error, attempts: Number(r.attempts) }); }
     else pending++;
   }
@@ -245,6 +260,7 @@ export function artBackupStatus() {
     lastVerifiedAt: lastVerified ? new Date(Number(lastVerified)).toISOString() : null,
     last,
     problems,
+    archive: (() => { try { return archiveStatus(); } catch { return null; } })(),
   };
 }
 

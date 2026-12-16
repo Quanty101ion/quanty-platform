@@ -137,6 +137,19 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
         <p class="lead" id="linkOut" style="margin:6px 0 0"></p>
       </div>
     </div>
+    <div class="card" id="profOrdersCard">
+      <h2><i data-px="tasks"></i> <span data-i18n="order.mine">Мои заказы</span></h2>
+      <div id="profOrders"></div>
+      <div class="form" style="margin-top:10px"><button type="button" class="ghost small" id="profOrderNew" data-i18n="prof.orderNew">Заказать арт</button></div>
+    </div>
+    <div class="card" id="chatsCard">
+      <h2><i data-px="send"></i> <span data-i18n="chats.title">Чаты сообщества</span></h2>
+      <p class="lead" data-i18n="chats.lead">Говоришь по-русски — заходи в русский чат. Если ты иностранец — в английский.</p>
+      <div class="form" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" id="chatRuBtn" data-chat="https://t.me/+VgRFvekFE_JmNjRi" data-i18n="chats.ru">🇷🇺 Русский чат</button>
+        <button type="button" class="ghost" id="chatEnBtn" data-chat="https://t.me/+Na3d0QBU4ZUxODky" data-i18n="chats.en">🇬🇧 English chat</button>
+      </div>
+    </div>
     <div class="card" id="achCard">
       <h2><i data-px="spark"></i> <span data-i18n="prof.achTitle">Достижения</span></h2>
       <p class="lead" id="achLead"></p>
@@ -359,7 +372,7 @@ function show(tab) {
   const motionOk = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   window.scrollTo({ top: 0, behavior: motionOk ? 'smooth' : 'auto' });
   if (tab === 'gallery' && gallery) gallery.show();
-  if (tab === 'profile') loadLikes(true);
+  if (tab === 'profile') { loadLikes(true); loadMyOrders(); }
   if (tab === 'order') { loadOrdersStatus(); loadMyOrders(); }
 }
 try { if (ver('6.1')) tw.BackButton.onClick(() => { hap('sel'); if (gallery && gallery.isOpen()) gallery.close(); else show('vote'); }); } catch {}
@@ -490,10 +503,16 @@ function paintOrderGuest() {
   paintOrderClosed();
 }
 function paintMyOrders() {
-  const el = document.getElementById('orderList');
-  if (!initData) { el.innerHTML = '<p class="lead">' + t('order.need') + '</p>'; return; }
-  renderOrders(el, myOrders);
+  // the same list in the order tab and in the profile
+  for (const id of ['orderList', 'profOrders']) {
+    const el = document.getElementById(id); if (!el) continue;
+    if (!initData) { el.innerHTML = '<p class="lead">' + t('order.need') + '</p>'; continue; }
+    renderOrders(el, myOrders);
+  }
 }
+// community chats: Russian-speaking and English-speaking (inside Telegram they open as a Telegram link)
+document.querySelectorAll('#chatsCard [data-chat]').forEach(b => { b.onclick = () => { hap('sel'); const u = b.dataset.chat; if (!/^https:\/\/t\.me\//.test(u)) return; tw?.openTelegramLink ? tw.openTelegramLink(u) : window.open(u, '_blank', 'noopener'); }; });
+document.getElementById('profOrderNew').onclick = () => { hap('sel'); show('order'); };
 async function loadMyOrders() {
   await loadOrdersStatus();
   paintOrderGuest();
@@ -709,7 +728,7 @@ if (window.QI) QI.onChange(function () {
   loadStats(); loadSub(); loadProfile(); loadTop();
   if (initData && likeArts.length) paintLikes();
   paintOrderGuest();
-  if (myOrders.length || cur === 'order') paintMyOrders();
+  if (myOrders.length || cur === 'order' || cur === 'profile') paintMyOrders();
   if (isOwner) { loadChannel(); loadIdeas(); loadAdminOrders(); if (window.__sc) window.__sc.reload(); }
   try { if (tw?.MainButton?.isVisible) tw.MainButton.setText(t('share.btn')); } catch (e) {}
   if (gallery && gallery.relabel) gallery.relabel();

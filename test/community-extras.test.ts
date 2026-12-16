@@ -11,7 +11,7 @@ process.env.ART_ANNOUNCE_DEBOUNCE_SECONDS = '0';
 
 const x = await import('../src/community-extras.ts');
 const { db } = await import('../src/db.ts');
-const GEN = -1001, OWNER = 6346641244;
+const GEN = -1001, EN = -1005967983499, OWNER = 6346641244;
 let calls: { method: string; body: any }[] = [];
 let replies: Record<string, (b: any) => any> = {};
 x._setExtrasApi(async (method, body) => { calls.push({ method, body: body || {} }); return (replies[method] ? replies[method](body) : { ok: true, result: { message_id: 500 + calls.length } }); });
@@ -154,9 +154,10 @@ test('daily question: seasonal first (New Year in December), no repeats, poll li
   reset();
   const r = await x.ownerExtrasCommand('/question', null, dec);
   assert.match(r!, /опубликован/);
-  assert.ok(used('sendPoll').length + used('sendMessage').length === 1);
-  const body = (used('sendPoll')[0] || used('sendMessage')[0]).body;
-  assert.strictEqual(body.chat_id, GEN);
+  // the same question goes to both chats: the Russian chat first, then the English chat
+  const qs = calls.filter(c => ['sendPoll', 'sendMessage'].includes(c.method));
+  assert.strictEqual(qs.length, 2);
+  assert.deepStrictEqual(qs.map(c => c.body.chat_id), [GEN, EN]);
   // a failed send gives the question back
   reset(); replies.sendMessage = () => ({ ok: false, description: 'boom' }); replies.sendPoll = () => ({ ok: false, description: 'boom' });
   assert.match(await x.ownerExtrasCommand('/question', null, dec) as string, /Не отправилось/);
@@ -171,8 +172,8 @@ test('daily question schedule: 18:00 Ekb, once a day, not after 6 h, config', as
   const at1759 = Date.UTC(2026, 11, 3, 12, 59), at1800 = Date.UTC(2026, 11, 3, 13, 0), late = Date.UTC(2026, 11, 3, 20, 0);
   await x.extrasTick(at1759); assert.strictEqual(calls.filter(c => ['sendPoll', 'sendMessage'].includes(c.method)).length, 0);
   await x.extrasTick(late); assert.strictEqual(calls.filter(c => ['sendPoll', 'sendMessage'].includes(c.method)).length, 0);
-  await x.extrasTick(at1800); assert.strictEqual(calls.filter(c => ['sendPoll', 'sendMessage'].includes(c.method)).length, 1);
-  await x.extrasTick(at1800 + 60_000); assert.strictEqual(calls.filter(c => ['sendPoll', 'sendMessage'].includes(c.method)).length, 1);
+  await x.extrasTick(at1800); assert.strictEqual(calls.filter(c => ['sendPoll', 'sendMessage'].includes(c.method)).length, 2); // RU + EN chat
+  await x.extrasTick(at1800 + 60_000); assert.strictEqual(calls.filter(c => ['sendPoll', 'sendMessage'].includes(c.method)).length, 2);
 });
 
 test('activity: counts people not bots, week vs all time, opt-out skipped, minimal data, weekly post Sunday', async () => {
@@ -287,4 +288,116 @@ test('flags off: nothing counted, nothing answered', async () => {
   assert.strictEqual(calls.length, 0);
   assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM act_total').get()!.c, 0);
   assert.match(await x.ownerExtrasCommand('/rules', null) as string, /выключен/);
+});
+
+
+// ================= English chat: daily question, activity, /chattop, weekly top =================
+const flagsOn = () => { for (const k of ['CHAT_CAPTCHA', 'CHAT_RULES', 'DAILY_QUESTION', 'CHAT_ACTIVITY', 'ART_ANNOUNCE', 'CHAT_FAQ']) process.env[k] = '1'; };
+const enMsg = (uid: number, text: string, extra: any = {}) => ({ chat: { id: EN, type: 'supergroup' }, message_id: 20, from: { id: uid, first_name: 'E' + uid }, text, ...extra });
+
+test('daily question in the English chat: English first there, Russian first in the general chat; one failed chat does not lose the question', async () => {
+  reset(); flagsOn();
+  const dec = Date.UTC(2026, 11, 3, 13, 0);
+  const r = await x.postQuestion(dec);
+  assert.ok(r.ok, r.text);
+  assert.match(r.text, /RU \+ EN/);
+  const qs = calls.filter(c => ['sendPoll', 'sendMessage'].includes(c.method));
+  const ru = qs.find(c => c.body.chat_id === GEN)!.body, en = qs.find(c => c.body.chat_id === EN)!.body;
+  if (ru.text) {
+    assert.ok(ru.text.indexOf('Вопрос дня') < ru.text.indexOf('Question of the day'));
+    assert.ok(en.text.indexOf('Question of the day') < en.text.indexOf('Вопрос дня'));
+  } else {
+    const [ruA, ruB] = ru.question.replace(/^💬 /, '').split(' / ');
+    assert.strictEqual(en.question, `💬 ${ruB} / ${ruA}`.slice(0, 300));
+    const [o1, o2] = ru.options[0].text.split(' / ');
+    assert.strictEqual(en.options[0].text, `${o2} / ${o1}`.slice(0, 100));
+  }
+  // English chat fails, the Russian one works: still posted, the failure is reported
+  reset();
+  replies.sendMessage = b => b.chat_id === EN ? { ok: false, description: 'chat not found' } : { ok: true, result: { message_id: 1 } };
+  replies.sendPoll = replies.sendMessage;
+  const r2 = await x.postQuestion(dec);
+  assert.ok(r2.ok); assert.match(r2.text, /EN: chat not found/);
+  assert.strictEqual(kvUsed().length, 1);
+  // the English question text alone
+  const q = { id: 't', theme: 'any', ru: 'Привет?', en: 'Hello?' } as any;
+  assert.ok(x.questionHtml(q, true).indexOf('Hello?') < x.questionHtml(q, true).indexOf('Привет?'));
+  assert.ok(x.questionHtml(q).indexOf('Привет?') < x.questionHtml(q).indexOf('Hello?'));
+});
+
+test('English chat: activity counted under its own chat, /chattop answers there with its own top (English first), same XP reason as the Russian chat', async () => {
+  reset(); flagsOn();
+  const sun = Date.UTC(2026, 11, 6, 14, 0), day = 86_400_000;
+  const prevXp = process.env.CHAT_XP; process.env.CHAT_XP = '1';
+  for (let i = 0; i < 4; i++) await x.extrasMessage(enMsg(31, 'hi all'), null, sun - day);
+  await x.extrasMessage(enMsg(32, 'hey'), null, sun - day);
+  await x.extrasMessage({ ...enMsg(33, 'bot'), from: { id: 33, is_bot: true } }, null, sun - day);
+  await x.extrasMessage(msg(1, 'привет'), null, sun - day);
+  assert.deepStrictEqual(x.topRows(EN, 'week', sun).map((r: any) => [r.user_id, r.n]), [[31, 4], [32, 1]]);
+  assert.deepStrictEqual(x.topRows(GEN, 'week', sun).map((r: any) => [r.user_id, r.n]), [[1, 1]]);
+  const { getProfile } = await import('../src/community.ts');
+  assert.strictEqual(getProfile('tg:31').xp, 2, 'the English chat gives tg_chat_message XP: 2 per message, 1 min cooldown (4 messages in the same minute = one award)');
+  assert.strictEqual(getProfile('tg:32').xp, 2);
+  process.env.CHAT_XP = prevXp ?? '';
+  calls = [];
+  const cmd = (uid: number, t: number) => x.extrasMessage(enMsg(uid, '/chattop', { entities: [{ type: 'bot_command', offset: 0, length: 8 }] }), null, t);
+  assert.ok(await cmd(31, sun)); assert.ok(await cmd(31, sun + 5000));
+  assert.strictEqual(used('sendMessage').length, 1, 'rate limited once a minute');
+  const b = used('sendMessage')[0].body;
+  assert.strictEqual(b.chat_id, EN);
+  assert.ok(b.text.indexOf('Most active this week') < b.text.indexOf('Самые активные'));
+  assert.match(b.text, /E31/); assert.doesNotMatch(b.text, /U1\b/);
+  // the /chattop command itself is not counted as activity
+  assert.strictEqual(x.topRows(EN, 'week', sun)[0].n, 4);
+  // owner /chattop in DM shows both chats, the Russian one first
+  const dm = await x.ownerExtrasCommand('/chattop', null, sun) as string;
+  assert.ok(dm.indexOf('Русский чат') < dm.indexOf('English chat'));
+  assert.match(dm, /U1/); assert.match(dm, /E31/);
+});
+
+test('weekly activity top goes to both chats, each with its own counts and language order, once a week', async () => {
+  reset(); flagsOn();
+  const sun = Date.UTC(2026, 11, 6, 14, 0), day = 86_400_000;
+  await x.extrasMessage(msg(1, 'привет'), null, sun - day);
+  await x.extrasMessage(enMsg(31, 'hi'), null, sun - day);
+  process.env.DAILY_QUESTION = '0'; calls = [];
+  await x.extrasTick(sun + 60_000); await x.extrasTick(sun + 120_000);
+  process.env.DAILY_QUESTION = '1';
+  const sent = used('sendMessage');
+  assert.strictEqual(sent.length, 2);
+  const ru = sent.find(c => c.body.chat_id === GEN)!.body.text, en = sent.find(c => c.body.chat_id === EN)!.body.text;
+  assert.ok(ru.indexOf('Самые активные') < ru.indexOf('Most active')); assert.match(ru, /U1/); assert.doesNotMatch(ru, /E31/);
+  assert.ok(en.indexOf('Most active') < en.indexOf('Самые активные')); assert.match(en, /E31/); assert.doesNotMatch(en, /U1/);
+  // only the English chat had activity: only it gets a post
+  reset();
+  await x.extrasMessage(enMsg(31, 'hi'), null, sun + 6 * day);
+  process.env.DAILY_QUESTION = '0'; calls = [];
+  await x.extrasTick(sun + 7 * day + 60_000);
+  process.env.DAILY_QUESTION = '1';
+  assert.deepStrictEqual(used('sendMessage').map(c => c.body.chat_id), [EN]);
+});
+
+test('XP from both chats: one reason tg_chat_message, one cooldown and one daily cap per person (no second allowance)', async () => {
+  reset(); flagsOn();
+  const prevXp = process.env.CHAT_XP; process.env.CHAT_XP = '1';
+  const { getProfile } = await import('../src/community.ts');
+  const t0 = Date.UTC(2026, 11, 10, 6, 0), MIN = 60_000;
+  // Russian chat, then the English chat 10 s later: the shared 1-minute cooldown blocks the second award
+  await x.extrasMessage(msg(61, 'привет'), null, t0);
+  await x.extrasMessage(enMsg(61, 'hi'), null, t0 + 10_000);
+  assert.strictEqual(getProfile('tg:61').xp, 2);
+  // after the cooldown the English chat gives the same 2 XP
+  await x.extrasMessage(enMsg(61, 'hi again'), null, t0 + MIN + 1);
+  assert.strictEqual(getProfile('tg:61').xp, 4);
+  const { db: d2 } = await import('../src/db.ts');
+  const reasons = (d2.prepare("SELECT reason, amount FROM xp_log WHERE user_key = 'tg:61'").all() as any[]).map(r => r.reason + ':' + r.amount);
+  assert.deepStrictEqual(reasons, ['tg_chat_message:2', 'tg_chat_message:2']);
+  // daily cap of the reason (30 awards a day) is shared: alternate chats every minute, 40 tries -> 30 awards
+  for (let i = 0; i < 40; i++) await x.extrasMessage(i % 2 ? enMsg(62, 'm') : msg(62, 'м'), null, t0 + i * (MIN + 1));
+  assert.strictEqual(getProfile('tg:62').xp, 60, '30 awards x 2 XP, not 30 per chat');
+  // CHAT_XP off: no XP from either chat
+  process.env.CHAT_XP = '';
+  await x.extrasMessage(enMsg(63, 'hi'), null, t0); await x.extrasMessage(msg(63, 'hi'), null, t0 + 2 * MIN);
+  assert.strictEqual(getProfile('tg:63').xp, 0);
+  process.env.CHAT_XP = prevXp ?? '';
 });
