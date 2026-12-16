@@ -325,7 +325,7 @@ test('daily question in the English chat: English first there, Russian first in 
   assert.ok(x.questionHtml(q).indexOf('Привет?') < x.questionHtml(q).indexOf('Hello?'));
 });
 
-test('English chat: activity counted under its own chat, /chattop answers there with its own top (English first), no XP from it', async () => {
+test('English chat: activity counted under its own chat, /chattop answers there with its own top (English first), same XP reason as the Russian chat', async () => {
   reset(); flagsOn();
   const sun = Date.UTC(2026, 11, 6, 14, 0), day = 86_400_000;
   const prevXp = process.env.CHAT_XP; process.env.CHAT_XP = '1';
@@ -336,7 +336,8 @@ test('English chat: activity counted under its own chat, /chattop answers there 
   assert.deepStrictEqual(x.topRows(EN, 'week', sun).map((r: any) => [r.user_id, r.n]), [[31, 4], [32, 1]]);
   assert.deepStrictEqual(x.topRows(GEN, 'week', sun).map((r: any) => [r.user_id, r.n]), [[1, 1]]);
   const { getProfile } = await import('../src/community.ts');
-  assert.strictEqual(getProfile('tg:31').xp, 0, 'XP rules unchanged: the English chat gives no XP');
+  assert.strictEqual(getProfile('tg:31').xp, 2, 'the English chat gives tg_chat_message XP: 2 per message, 1 min cooldown (4 messages in the same minute = one award)');
+  assert.strictEqual(getProfile('tg:32').xp, 2);
   process.env.CHAT_XP = prevXp ?? '';
   calls = [];
   const cmd = (uid: number, t: number) => x.extrasMessage(enMsg(uid, '/chattop', { entities: [{ type: 'bot_command', offset: 0, length: 8 }] }), null, t);
@@ -374,4 +375,29 @@ test('weekly activity top goes to both chats, each with its own counts and langu
   await x.extrasTick(sun + 7 * day + 60_000);
   process.env.DAILY_QUESTION = '1';
   assert.deepStrictEqual(used('sendMessage').map(c => c.body.chat_id), [EN]);
+});
+
+test('XP from both chats: one reason tg_chat_message, one cooldown and one daily cap per person (no second allowance)', async () => {
+  reset(); flagsOn();
+  const prevXp = process.env.CHAT_XP; process.env.CHAT_XP = '1';
+  const { getProfile } = await import('../src/community.ts');
+  const t0 = Date.UTC(2026, 11, 10, 6, 0), MIN = 60_000;
+  // Russian chat, then the English chat 10 s later: the shared 1-minute cooldown blocks the second award
+  await x.extrasMessage(msg(61, 'привет'), null, t0);
+  await x.extrasMessage(enMsg(61, 'hi'), null, t0 + 10_000);
+  assert.strictEqual(getProfile('tg:61').xp, 2);
+  // after the cooldown the English chat gives the same 2 XP
+  await x.extrasMessage(enMsg(61, 'hi again'), null, t0 + MIN + 1);
+  assert.strictEqual(getProfile('tg:61').xp, 4);
+  const { db: d2 } = await import('../src/db.ts');
+  const reasons = (d2.prepare("SELECT reason, amount FROM xp_log WHERE user_key = 'tg:61'").all() as any[]).map(r => r.reason + ':' + r.amount);
+  assert.deepStrictEqual(reasons, ['tg_chat_message:2', 'tg_chat_message:2']);
+  // daily cap of the reason (30 awards a day) is shared: alternate chats every minute, 40 tries -> 30 awards
+  for (let i = 0; i < 40; i++) await x.extrasMessage(i % 2 ? enMsg(62, 'm') : msg(62, 'м'), null, t0 + i * (MIN + 1));
+  assert.strictEqual(getProfile('tg:62').xp, 60, '30 awards x 2 XP, not 30 per chat');
+  // CHAT_XP off: no XP from either chat
+  process.env.CHAT_XP = '';
+  await x.extrasMessage(enMsg(63, 'hi'), null, t0); await x.extrasMessage(msg(63, 'hi'), null, t0 + 2 * MIN);
+  assert.strictEqual(getProfile('tg:63').xp, 0);
+  process.env.CHAT_XP = prevXp ?? '';
 });

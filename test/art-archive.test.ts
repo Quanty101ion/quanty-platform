@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+// The watermark needs python3 + Pillow (the Docker image has both). Without them these tests are skipped, not faked.
+const HAS_PY = spawnSync(process.env.WATERMARK_PYTHON || 'python3', ['-c', 'import PIL'], { stdio: 'ignore' }).status === 0;
+const SKIP: string | false = HAS_PY ? false : 'python3 with Pillow is not installed here';
+const SCRIPT = fileURLToPath(new URL('../assets/watermark/watermark.py', import.meta.url));
 
 process.env.DATA_DIR = '/tmp/quanty-test-artarchive-' + process.pid;
 process.env.TELEGRAM_BOT_TOKEN = '';
@@ -29,23 +38,57 @@ function regionDiff(a: { data: Buffer; info: any }, b: { data: Buffer; info: any
   return d / ((x1 - x0) * (y1 - y0) * 3);
 }
 
-test('watermark: bottom-right corner only, same size, format kept (PNG stays PNG, JPEG stays JPEG)', async () => {
-  const src = await picture(800, 1000);
-  const out = await ar.applyWatermark(src, 'png');
-  const A = await pixels(src), B = await pixels(out);
-  assert.strictEqual(B.info.width, 800); assert.strictEqual(B.info.height, 1000);
-  assert.strictEqual(out[0], 0x89, 'PNG');
-  // the mark: 12% of the short side wide (96 px), 2.5% margin (20 px) from the right and bottom edges
+test('watermark is made by the real watermark.py: the server output equals running the script on the same file', { skip: SKIP }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wm-test-'));
+  for (const [name, bytes] of [['a.png', await picture(800, 1000)], ['b.jpg', await picture(600, 400, 'jpeg')]] as const) {
+    const out = await ar.applyWatermark(bytes);
+    writeFileSync(join(dir, name), bytes);
+    execFileSync('python3', [SCRIPT, join(dir, name), '-o', join(dir, 'out')]); // the script with its own defaults
+    const direct = readFileSync(join(dir, 'out', name.replace('.', '_wm.')));
+    assert.ok(Buffer.from(out).equals(direct), name + ': byte for byte the same as watermark.py');
+    const A = await pixels(bytes), B = await pixels(out);
+    assert.deepStrictEqual([B.info.width, B.info.height], [A.info.width, A.info.height]);
+    assert.strictEqual(out[0], name.endsWith('.png') ? 0x89 : 0xff, 'format kept');
+  }
+  // the mark sits bottom-right: 12% of the short side wide, 2.5% margin
+  const src = await picture(800, 1000), A = await pixels(src), B = await pixels(await ar.applyWatermark(src));
   assert.ok(regionDiff(A, B, 800 - 20 - 96, 1000 - 20 - 116, 800 - 20, 1000 - 20) > 3, 'corner changed');
   assert.ok(regionDiff(A, B, 0, 0, 400, 500) < 0.01, 'top-left untouched');
   assert.ok(regionDiff(A, B, 0, 880, 600, 1000) < 0.01, 'bottom-left untouched');
-  const jpg = await ar.applyWatermark(await picture(600, 400, 'jpeg'), 'jpeg');
-  assert.strictEqual(jpg[0], 0xff); assert.strictEqual(jpg[1], 0xd8);
-  assert.deepStrictEqual(ar.WATERMARK, { size: 12, opacity: 45, margin: 2.5, shadowOpacity: 35, text: 'Quanty_101_ion' });
-  assert.ok(existsSync(new URL('../assets/watermark/kvanti_watermark.png', import.meta.url)), 'the watermark asset ships with the app');
+  rmSync(dir, { recursive: true, force: true });
 });
 
-test('archive: original + watermarked + 4:5 crop on the volume under DATA_DIR, recorded with sha256', async () => {
+test('watermark assets and image: script + png ship with the app, Docker image installs python3 + Pillow', () => {
+  assert.ok(existsSync(new URL('../assets/watermark/kvanti_watermark.png', import.meta.url)));
+  const py = readFileSync(SCRIPT, 'utf8');
+  for (const s of ['DEFAULT_TEXT = "Quanty_101_ion"', 'default=12.0', 'default=45.0', 'default=2.5', 'def apply_watermark']) assert.ok(py.includes(s), s);
+  const docker = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
+  assert.match(docker, /apt-get install[^\n]*python3/); assert.match(docker, /python3-pil/);
+  assert.match(docker, /import PIL/, 'the build fails if Pillow is missing');
+  assert.deepStrictEqual(ar.WATERMARK, { size: 12, opacity: 45, margin: 2.5, shadowOpacity: 35, text: 'Quanty_101_ion' });
+});
+
+test('no python: archiving reports an error, never throws, does not burn retries; publishing is not touched', async () => {
+  const prev = process.env.WATERMARK_PYTHON;
+  process.env.WATERMARK_PYTHON = '/nonexistent/python3'; ar._resetWatermarkCheck();
+  assert.match(await ar.watermarkReady(), /python3/);
+  await assert.rejects(ar.applyWatermark(await picture(100, 100)));
+  const err = await ar.archiveArt(901, await picture(300, 300), 'upload');
+  assert.match(err, /python3/);
+  assert.strictEqual(ar.archiveRow(901)!.crop45, '');
+  db.prepare('INSERT INTO gallery_arts (id, published_id, file_id, url, sha, created_at) VALUES (902, 9902, ?, ?, ?, ?)').run('f902', 'https://t.me/c/1/902', 's902', 1);
+  let asked = 0; ar._setArchiveLoader(async () => { asked++; return { ok: false, status: 500, error: 'x' }; });
+  assert.deepStrictEqual(await ar.archiveMissing(), { done: 0, failed: 0, left: 0 });
+  assert.strictEqual(asked, 0, 'nothing downloaded, no attempt counted while the tool is missing');
+  ar.archiveAfterPublish(903, await picture(100, 100)); // fire and forget, must not throw
+  await new Promise(r => setTimeout(r, 100));
+  ar._setArchiveLoader(null);
+  db.exec('DELETE FROM gallery_arts WHERE id = 902; DELETE FROM art_archive WHERE art_id IN (901, 903)');
+  if (prev === undefined) delete process.env.WATERMARK_PYTHON; else process.env.WATERMARK_PYTHON = prev;
+  ar._resetWatermarkCheck();
+});
+
+test('archive: original + watermarked + 4:5 crop on the volume under DATA_DIR, recorded with sha256', { skip: SKIP }, async () => {
   const src = await picture(1200, 1200);
   assert.strictEqual(await ar.archiveArt(5, src, 'upload'), '');
   const r = ar.archiveRow(5)!;
@@ -63,7 +106,7 @@ test('archive: original + watermarked + 4:5 crop on the volume under DATA_DIR, r
   assert.strictEqual(ar.archiveRow(6)!.attempts, 1);
 });
 
-test('archiveMissing fills older gallery arts from Telegram, skips archived ones, retries failures a few times, ART_ARCHIVE=0 is off', async () => {
+test('archiveMissing fills older gallery arts from Telegram, skips archived ones, retries failures a few times, ART_ARCHIVE=0 is off', { skip: SKIP }, async () => {
   db.exec('DELETE FROM art_archive');
   const add = (id: number, f: string) => db.prepare('INSERT INTO gallery_arts (id, published_id, file_id, url, sha, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, 2000 + id, f, `https://t.me/c/1/${id}`, 'sa' + id, Date.UTC(2026, 10, id));
   add(11, 'f11'); add(12, 'f12'); add(13, 'broken');
@@ -92,7 +135,7 @@ test('archiveMissing fills older gallery arts from Telegram, skips archived ones
   assert.match(readFileSync(new URL('../src/publish.ts', import.meta.url), 'utf8'), /archiveAfterPublish\(galleryId, bytes\)/);
 });
 
-test('bucket backup includes the archive variants; a rewritten crop goes up again; nothing in the bucket is deleted', async () => {
+test('bucket backup includes the archive variants; a rewritten crop goes up again; nothing in the bucket is deleted', { skip: SKIP }, async () => {
   db.exec('DELETE FROM art_archive; DELETE FROM art_backups; DELETE FROM gallery_arts');
   const cfg = s3BackupConfig({ BACKUP_S3_ENDPOINT: 'https://storage.example', BACKUP_S3_BUCKET: 'quanty-backups', BACKUP_S3_ACCESS_KEY_ID: 'AKIAtest', BACKUP_S3_SECRET_ACCESS_KEY: 'secret', BACKUP_S3_PREFIX: 'quanty' })!;
   const store = new Map<string, Uint8Array>();

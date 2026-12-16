@@ -12,7 +12,7 @@
  *  4. CHAT_ACTIVITY=1           counts messages per person in the general chat and, separately, in the English chat (id, name, daily
  *                               counts only; opted-out people are skipped), /chattop (week) and /chattop all in each chat shows that
  *                               chat's own top (the plain /top is the existing XP board); weekly post in each chat ACTIVITY_WEEKLY_AT
- *                               (default `sun 19:00`). XP (CHAT_XP) still comes only from the Russian general chat.
+ *                               (default `sun 19:00`). XP (CHAT_XP, reason tg_chat_message) comes from both chats, one shared allowance.
  *  5. ART_ANNOUNCE=1            announces new arts of the channel in the general chat (link to the post), debounce ART_ANNOUNCE_DEBOUNCE_SECONDS (90).
  *  6. CHAT_FAQ=1                keyword autoreplies, owner edits with /faq add k1, k2 | answer, /faq remove N, /faq list;
  *                               rate limited per chat (30 s) and per entry (10 min).
@@ -384,9 +384,10 @@ export function countMessage(m: any, now = Date.now()): boolean {
     db.prepare('INSERT INTO act_names (user_id, name, updated) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, updated = excluded.updated').run(uid, nameOf(from).slice(0, 40) || String(uid), now);
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* ignore */ } logError('activity', e); return false; }
-  // CHAT_XP=1: the general chat feeds the same XP/levels as Discord messages (linked accounts share one profile).
-  // XP rules are unchanged: only the Russian general chat gives XP; the English chat only counts activity.
-  if (flag('CHAT_XP') && general && chat === general) awardXp(`tg:${uid}`, 'tg_chat_message', { name: nameOf(from) });
+  // CHAT_XP=1: both community chats (Russian general + English) feed the same XP/levels as Discord messages, with the
+  // same reason tg_chat_message. Its cooldown and daily cap are per person (user_key + reason), so writing in both
+  // chats shares one allowance, not two.
+  if (flag('CHAT_XP')) awardXp(`tg:${uid}`, 'tg_chat_message', { name: nameOf(from), now });
   return true;
 }
 export function topRows(chat: number, scope: 'week' | 'all', now = Date.now(), limit = 10): { user_id: number; name: string; n: number }[] {

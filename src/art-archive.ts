@@ -7,16 +7,21 @@
  *  - crop-4x5.jpg        Instagram 4:5 (1080×1350) crop of the original (owner focus box if set, else sharp's
  *                        attention strategy, as src/crops.ts), then watermarked.
  *
- * The watermark reproduces /workspace/watermark/watermark.py with sharp (the server image has no Python):
- * width 12% of the short side, opacity 45%, margin 2.5%, a soft dark shadow (35%) and a light glow, using the same
- * assets/watermark/kvanti_watermark.png. Blur radii are approximated (PIL GaussianBlur radius ≈ sharp sigma).
+ * The watermark is made by the real script: assets/watermark/watermark.py + kvanti_watermark.png (copies of
+ * /workspace/watermark/), run with python3 + Pillow (installed in the Docker image; WATERMARK_PYTHON overrides
+ * the binary). Defaults as the script: 12% of the short side, opacity 45%, margin 2.5%, shadow on, caption
+ * Quanty_101_ion, bottom-right. Without python the archive records an error and publishing goes on as usual.
  *
  * ART_ARCHIVE=0 turns it off (default on). Archiving never blocks or breaks a publish. Older arts are filled in by
  * archiveMissing() (run before the daily art backup), at most ARCHIVE_BATCH per run. src/art-backup.ts copies the
  * three files to the bucket as kinds archive-original / archive-watermarked / archive-4x5.
  */
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { db } from './db.ts';
@@ -53,56 +58,52 @@ async function loadSharp(): Promise<Sharp | null> {
   try { sharpMod = ((await import('sharp')) as any).default as Sharp; } catch { sharpMod = null; }
   return sharpMod;
 }
-let markCache: Buffer | null = null;
-const markPath = () => new URL('../assets/watermark/kvanti_watermark.png', import.meta.url);
-async function markPng(): Promise<Buffer> { if (!markCache) markCache = await readFile(markPath()); return markCache; }
-
 type Loader = (fileId: string) => Promise<{ ok: true; bytes: Uint8Array } | { ok: false; status: number; error: string }>;
 let loader: Loader = fileId => downloadTelegramFile(fileId);
 /** Tests: replace the Telegram download. null restores it. */
 export const _setArchiveLoader = (f: Loader | null) => { loader = f || (fileId => downloadTelegramFile(fileId)); };
 
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
-const scaleAlpha = (a: Buffer, k: number) => { const o = Buffer.alloc(a.length); for (let i = 0; i < a.length; i++) o[i] = Math.floor(a[i] * k); return o; };
-/** RGBA raw of one colour with the given alpha channel. */
-const solid = (alpha: Buffer, r: number, g: number, b: number) => { const o = Buffer.alloc(alpha.length * 4); for (let i = 0; i < alpha.length; i++) { o[i * 4] = r; o[i * 4 + 1] = g; o[i * 4 + 2] = b; o[i * 4 + 3] = alpha[i]; } return o; };
+const execFileP = promisify(execFile);
+const scriptPath = () => fileURLToPath(new URL('../assets/watermark/watermark.py', import.meta.url));
+const pythonBin = () => String(process.env.WATERMARK_PYTHON || 'python3');
+const WM_TIMEOUT_MS = 90_000;
+let pyReady: Promise<string> | null = null;
+/** '' when python3 + Pillow and the script are usable, otherwise the reason. Checked once per process. */
+export function watermarkReady(): Promise<string> {
+  if (!pyReady) {
+    pyReady = execFileP(pythonBin(), ['-c', 'import PIL'], { timeout: 20_000 })
+      .then(() => readFile(scriptPath()).then(() => ''), e => 'нет python3 с Pillow / python3 with Pillow is missing: ' + errText(e).slice(0, 160))
+      .catch(e => 'нет watermark.py: ' + errText(e).slice(0, 160));
+    pyReady.then(r => { if (r) console.warn('[art-archive] watermark off: ' + r); });
+  }
+  return pyReady;
+}
+/** Tests: forget the cached check (e.g. after changing WATERMARK_PYTHON). */
+export const _resetWatermarkCheck = () => { pyReady = null; };
 
-export type OutFormat = 'jpeg' | 'png' | 'webp';
 /**
- * The watermark bottom-right, as watermark.py does it. Returns the picture encoded in the given format
- * (JPEG quality 95 with 4:4:4 chroma, like the script's subsampling=0).
+ * The watermark bottom-right, made by the real script assets/watermark/watermark.py (a copy of
+ * /workspace/watermark/watermark.py) with its own kvanti_watermark.png and defaults: size 12% of the short side,
+ * opacity 45%, margin 2.5%, shadow on, caption Quanty_101_ion. The script writes the file itself and keeps the
+ * format of the input (JPEG quality 95 4:4:4, PNG, WebP 95); its output bytes are returned as they are.
  */
-export async function applyWatermark(bytes: Uint8Array, format: OutFormat = 'png'): Promise<Buffer> {
-  const sharp = await loadSharp();
-  if (!sharp) throw new Error('sharp не установлен / sharp is not installed');
-  const base = await sharp(bytes).rotate().ensureAlpha().png().toBuffer({ resolveWithObject: true });
-  const W = base.info.width, H = base.info.height, short = Math.min(W, H);
-  const wm = await sharp(await markPng()).metadata();
-  const tw = Math.max(8, Math.round(short * WATERMARK.size / 100));
-  const th = Math.max(1, Math.round((wm.height || 1) * tw / (wm.width || 1)));
-  const mark = await sharp(await markPng()).ensureAlpha().resize(tw, th, { fit: 'fill', kernel: 'lanczos3' }).raw().toBuffer();
-  const alpha = Buffer.alloc(tw * th); for (let i = 0; i < alpha.length; i++) alpha[i] = mark[i * 4 + 3];
-  const m = Math.round(short * WATERMARK.margin / 100);
-  const x = W - m - tw, y = H - m - th;
-  const blur = Math.max(1, short * 0.004), off = Math.max(1, Math.round(short * 0.002));
-  const raw1 = { width: tw, height: th, channels: 1 as const };
-  const layers: { input: Buffer; raw: { width: number; height: number; channels: 4 }; left: number; top: number }[] = [];
-  // light glow: alpha dilated (3×3) and blurred, at 35% × 0.55
-  const glowA = await sharp(alpha, { raw: raw1 }).dilate(1).blur(Math.max(0.3, blur * 1.6)).extractChannel(0).raw().toBuffer();
-  layers.push({ input: solid(scaleAlpha(glowA, WATERMARK.shadowOpacity / 100 * 0.55), 255, 255, 255), raw: { width: tw, height: th, channels: 4 }, left: Math.max(0, x), top: Math.max(0, y) });
-  // soft dark shadow, shifted down-right, at 35%
-  const shA = await sharp(alpha, { raw: raw1 }).blur(Math.max(0.3, blur)).extractChannel(0).raw().toBuffer();
-  layers.push({ input: solid(scaleAlpha(shA, WATERMARK.shadowOpacity / 100), 0, 0, 0), raw: { width: tw, height: th, channels: 4 }, left: Math.min(W - tw, x + off), top: Math.min(H - th, y + off) });
-  // the mark itself at 45%
-  const mk = Buffer.from(mark); for (let i = 0; i < alpha.length; i++) mk[i * 4 + 3] = Math.floor(alpha[i] * WATERMARK.opacity / 100);
-  layers.push({ input: mk, raw: { width: tw, height: th, channels: 4 }, left: x, top: y });
-  const out = sharp(base.data).composite(layers);
-  if (format === 'jpeg') return out.flatten({ background: '#ffffff' }).jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer();
-  if (format === 'webp') return out.webp({ quality: 95 }).toBuffer();
-  return out.png().toBuffer();
+export async function applyWatermark(bytes: Uint8Array): Promise<Buffer> {
+  const img = sniffImage(bytes);
+  if (!img) throw new Error('не картинка / not an image');
+  const why = await watermarkReady();
+  if (why) throw new Error(why);
+  const dir = await mkdtemp(join(tmpdir(), 'quanty-wm-'));
+  try {
+    const input = join(dir, 'art.' + img.ext), out = join(dir, 'out');
+    await writeFile(input, bytes);
+    await execFileP(pythonBin(), [scriptPath(), input, '-o', out, '--size', String(WATERMARK.size), '--opacity', String(WATERMARK.opacity), '--margin', String(WATERMARK.margin)], { timeout: WM_TIMEOUT_MS, maxBuffer: 1 << 20 });
+    return await readFile(join(out, 'art_wm.' + img.ext));
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
-const formatOf = (mime: string): { fmt: OutFormat; ext: string } => mime === 'image/jpeg' ? { fmt: 'jpeg', ext: 'jpg' } : mime === 'image/webp' ? { fmt: 'webp', ext: 'webp' } : { fmt: 'png', ext: 'png' };
 async function writeAtomic(path: string, data: Uint8Array) { const tmp = path + '.tmp'; await writeFile(tmp, data); await rename(tmp, path); }
 
 export type ArchiveRow = { art_id: number; source: string; original: string; original_sha: string; watermarked: string; watermarked_sha: string; crop45: string; crop45_sha: string; created_at: number; updated_at: number; error: string; attempts: number };
@@ -116,11 +117,11 @@ export async function archiveArt(artId: number, bytes: Uint8Array, source: 'uplo
     if (!img) throw new Error('не картинка / not an image');
     const dir = join(archiveRoot(), String(artId));
     await mkdir(dir, { recursive: true });
-    const { fmt, ext } = formatOf(img.mime);
+    const ext = img.ext;
     const original = join(dir, `original.${img.ext}`);
-    const wmBytes = await applyWatermark(bytes, fmt);
+    const wmBytes = await applyWatermark(bytes);
     const crop = await renderCrop(bytes, '4x5', 'smart', getFocus(artId));
-    const cropWm = await applyWatermark(crop, 'jpeg');
+    const cropWm = await applyWatermark(crop);
     const watermarked = join(dir, `watermarked.${ext}`), crop45 = join(dir, 'crop-4x5.jpg');
     await writeAtomic(original, bytes); await writeAtomic(watermarked, wmBytes); await writeAtomic(crop45, cropWm);
     db.prepare(`INSERT INTO art_archive (art_id, source, original, original_sha, watermarked, watermarked_sha, crop45, crop45_sha, created_at, updated_at, error, attempts)
@@ -153,7 +154,7 @@ export async function refreshArchiveCrop(artId: number): Promise<string> {
 
 /** Gallery arts without a complete archive: download the Telegram copy and archive it. At most the given limit per run. */
 export async function archiveMissing(limit = ARCHIVE_BATCH): Promise<{ done: number; failed: number; left: number }> {
-  if (!archiveEnabled() || !(await loadSharp())) return { done: 0, failed: 0, left: 0 };
+  if (!archiveEnabled() || !(await loadSharp()) || await watermarkReady()) return { done: 0, failed: 0, left: 0 };
   const hasGallery = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gallery_arts'").get();
   if (!hasGallery) return { done: 0, failed: 0, left: 0 };
   const todo = db.prepare(`SELECT g.id, g.file_id FROM gallery_arts g LEFT JOIN art_archive a ON a.art_id = g.id
