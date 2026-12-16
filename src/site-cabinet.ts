@@ -7,6 +7,12 @@ import { getProfile, ACHIEVEMENTS } from './community.ts';
 import { setFavorite, favoriteCount, tagLabel } from './gallery-tags.ts';
 import { db } from './db.ts';
 import { publicArts, isPublicArt, type PortfolioArt } from './portfolio.ts';
+import { listMyOrders, toPublic, type OrderPublic } from './orders.ts';
+
+/** The user's own art orders (newest first), the same list the Mini App shows. Empty when orders are not set up. */
+export function myOrders(userId: number, limit = 20): OrderPublic[] {
+  try { return listMyOrders(userId, limit).map(toPublic); } catch { return []; }
+}
 
 /** English titles for the achievements (community.ts keeps the Russian ones). */
 const ACH_EN: Record<string, { title: string; desc: string }> = {
@@ -42,6 +48,7 @@ export function siteCabinet(user: { id: number; name: string }, env = process.en
     favoriteIds: favs,
     favorites: favs.slice(0, FAVORITES_MAX).map(id => { const a = pub.get(id)!; return { ...a, labels: a.tags.map(t => tagLabel(t.toLowerCase())) }; }),
     favoriteCount: favs.length,
+    orders: myOrders(user.id),
   };
 }
 

@@ -18,11 +18,11 @@ import { h } from './format.ts';
 import { errText, logError } from './net.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { parseWeekTopAt, slotOnOrBefore, weekKeyFrom, fmtYekt, WEEK_MS } from './weektop.ts';
-import { statsOverview, type Overview } from './owner-stats.ts';
+import { statsOverview, chatActivity, type Overview } from './owner-stats.ts';
 import { refreshDiscordReactions } from './artmeta.ts';
 import { weekStats } from './features.ts';
 import { kvGet, kvSet } from './discord-logic.ts';
-import { mirrorToAdminChat } from './community-chats.ts';
+import { mirrorToAdminChat, generalChatId, ENGLISH_CHAT_ID } from './community-chats.ts';
 
 export type DigestConfig = { enabled: boolean; weekday: number; hour: number; minute: number };
 export function digestConfig(env: NodeJS.ProcessEnv = process.env): DigestConfig {
@@ -93,8 +93,18 @@ export async function buildDigest(from: number, to: number): Promise<string> {
     };
     row('Telegram', 'telegram.subscribers');
     row('Discord', 'discord.members');
+    row('Русский чат / Russian chat', 'chat_ru.members');
+    row('Английский чат / English chat', 'chat_en.members');
   } catch (e) {
     lines.push(`• нет данных / no data (${h(errText(e).slice(0, 80))})`);
+  }
+
+  // 1b. activity of both community chats (CHAT_ACTIVITY counts), each on its own
+  lines.push('', '💬 <b>Активность чатов / Chat activity</b>');
+  const chats: [string, number | null][] = [['Русский чат / Russian chat', generalChatId()], ['Английский чат / English chat', ENGLISH_CHAT_ID]];
+  for (const [label, id] of chats) {
+    const a = id ? chatActivity(id, from, to) : null;
+    lines.push(a ? `• ${label}: ${a.messages} сообщ. от ${a.active} чел. / ${a.messages} messages from ${a.active} ${a.active === 1 ? 'person' : 'people'}` : `• ${label}: нет данных / no data`);
   }
 
   // 2. top arts

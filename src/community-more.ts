@@ -19,7 +19,7 @@ import { h } from './format.ts';
 import { isTelegramOwner, ownerTelegramId } from './auth.ts';
 import { logError } from './net.ts';
 import { isSubscribed } from './features.ts';
-import { generalChatId, adminChatId } from './community-chats.ts';
+import { generalChatId, adminChatId, ENGLISH_CHAT_ID } from './community-chats.ts';
 import { badwordCommand, unbanKeyboard } from './badwords.ts';
 import { logMod, modSetting, modCommand, modlogCommand } from './modlog.ts';
 
@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS art_suggestions (
 );
 CREATE TABLE IF NOT EXISTS suggest_wait (user_id INTEGER PRIMARY KEY, until INTEGER NOT NULL);
 `);
+// Which community chat a suggestion came from: 'ru' | 'en' | 'both', '' = unknown (old rows and people in neither chat).
+if (!(db.prepare("SELECT 1 FROM pragma_table_info('art_suggestions') WHERE name = 'source_chat'").get())) {
+  db.exec("ALTER TABLE art_suggestions ADD COLUMN source_chat TEXT NOT NULL DEFAULT ''");
+}
 
 type Api = (method: string, body?: Record<string, unknown>) => Promise<any>;
 let api: Api = tg;
@@ -273,6 +277,36 @@ function suggestAllowed(uid: number, now: number): boolean {
   return true;
 }
 const noteSuggest = (uid: number, now: number) => { const arr = (suggestLast.get(uid) || []).filter(t => now - t < DAY); arr.push(now); suggestLast.set(uid, arr); };
+export type SuggestSource = 'ru' | 'en' | 'both' | null;
+const MEMBER = ['member', 'administrator', 'creator'];
+async function isMemberOf(chat: number, uid: number): Promise<boolean> {
+  try {
+    const r = await api('getChatMember', { chat_id: chat, user_id: uid });
+    const st = r?.ok ? String(r.result?.status || '') : '';
+    return MEMBER.includes(st) || (st === 'restricted' && r.result?.is_member === true);
+  } catch { return false; }
+}
+/**
+ * Where a suggestion came from, when it is known: activity counted in the Russian general chat or in the English chat
+ * (act_total), otherwise membership (getChatMember). null = unknown, the admins message stays as before.
+ */
+export async function suggestSource(uid: number): Promise<SuggestSource> {
+  const g = generalChatId();
+  const ruN = g ? totalOf(g, uid) : 0, enN = ENGLISH_CHAT_ID && ENGLISH_CHAT_ID !== g ? totalOf(ENGLISH_CHAT_ID, uid) : 0;
+  let ru = ruN > 0, en = enN > 0;
+  if (!ru && !en) {
+    ru = g ? await isMemberOf(g, uid) : false;
+    en = ENGLISH_CHAT_ID && ENGLISH_CHAT_ID !== g ? await isMemberOf(ENGLISH_CHAT_ID, uid) : false;
+  }
+  return ru && en ? 'both' : ru ? 'ru' : en ? 'en' : null;
+}
+/** Label for the admins chat (RU first, as everywhere in the admins chat). Empty when the source is unknown. */
+export function suggestSourceLabel(s: string | null | undefined): string {
+  if (s === 'ru') return '🇷🇺 Из русского чата / From the Russian chat';
+  if (s === 'en') return '🇬🇧 Из английского чата / From the English chat';
+  if (s === 'both') return '🇷🇺🇬🇧 Есть в обоих чатах / In both chats';
+  return '';
+}
 const sgKeyboard = (id: number) => ({ inline_keyboard: [[{ text: '✅ Одобрить | Approve', callback_data: `sg:ok:${id}` }, { text: '🗑 Отклонить | Reject', callback_data: `sg:no:${id}` }]] });
 
 /** Private message of someone who suggests art. Returns true when consumed. */
@@ -296,10 +330,13 @@ async function suggestFlow(m: any, now: number): Promise<boolean> {
   const caption = text.replace(/^\/suggest(@\w+)?\s*/i, '').slice(0, 300);
   const fileId = String(m.photo[m.photo.length - 1].file_id);
   const name = nameOf(m.from).slice(0, 40) || String(uid);
-  const id = Number(db.prepare('INSERT INTO art_suggestions (user_id, name, file_id, caption, status, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid, name, fileId, caption, 'new', now).lastInsertRowid);
+  let source: SuggestSource = null;
+  try { source = await suggestSource(uid); } catch { source = null; }
+  const id = Number(db.prepare('INSERT INTO art_suggestions (user_id, name, file_id, caption, status, created_at, source_chat) VALUES (?, ?, ?, ?, ?, ?, ?)').run(uid, name, fileId, caption, 'new', now, source || '').lastInsertRowid);
+  const srcLine = suggestSourceLabel(source);
   const target = adminChatId() || ownerTelegramId();
   if (!target) { await send(m.chat.id, '⚠️ Сейчас некому передать, попробуй позже.\n🇬🇧 Nobody to pass it to right now, try later.'); return true; }
-  const cap = `💡 <b>Предложка #${id}</b> от ${h(name)} (<code>${uid}</code>)${caption ? `\n«${h(caption)}»` : ''}\n\n🇬🇧 Art suggestion #${id}`;
+  const cap = `💡 <b>Предложка #${id}</b> от ${h(name)} (<code>${uid}</code>)${srcLine ? `\n${srcLine}` : ''}${caption ? `\n«${h(caption)}»` : ''}\n\n🇬🇧 Art suggestion #${id}`;
   const r = await api('sendPhoto', { chat_id: target, photo: fileId, caption: cap, parse_mode: 'HTML', reply_markup: sgKeyboard(id) });
   if (!r?.ok) { await send(m.chat.id, '⚠️ Не получилось передать, попробуй позже.\n🇬🇧 Could not pass it on, try later.'); db.prepare('DELETE FROM art_suggestions WHERE id = ?').run(id); return true; }
   noteSuggest(uid, now);
@@ -325,7 +362,7 @@ export async function suggestCallback(q: any): Promise<boolean> {
   const by = h(nameOf(q.from) || 'admin');
   await api('editMessageCaption', { chat_id: chat, message_id: q.message.message_id, caption: `${ok ? '✅ Одобрено / Approved' : '🗑 Отклонено / Rejected'} · #${id} · ${by}\n${row.name}`, reply_markup: { inline_keyboard: [] } }).catch(() => {});
   if (ok && owner) { // never auto-published: the owner gets the picture and posts it by hand
-    await api('sendPhoto', { chat_id: owner, photo: row.file_id, caption: `✅ <b>Одобрена предложка #${id}</b> от ${h(row.name)}${row.caption ? `\n«${h(row.caption)}»` : ''}\nОпубликуй вручную, если подходит.\n\n🇬🇧 Approved suggestion #${id}. Post it manually if it fits.`, parse_mode: 'HTML' });
+    await api('sendPhoto', { chat_id: owner, photo: row.file_id, caption: `✅ <b>Одобрена предложка #${id}</b> от ${h(row.name)}${suggestSourceLabel(row.source_chat) ? `\n${suggestSourceLabel(row.source_chat)}` : ''}${row.caption ? `\n«${h(row.caption)}»` : ''}\nОпубликуй вручную, если подходит.\n\n🇬🇧 Approved suggestion #${id}. Post it manually if it fits.`, parse_mode: 'HTML' });
   }
   await send(Number(row.user_id), ok ? `🎉 Твой арт #${id} одобрен! Спасибо, что делишься.\n🇬🇧 Your art #${id} was approved! Thanks for sharing.` : `Спасибо за арт #${id}! В этот раз он не подошёл, но присылай ещё 💜\n🇬🇧 Thanks for art #${id}! It did not fit this time, but please send more 💜`);
   await ans(ok ? 'Одобрено / Approved' : 'Отклонено / Rejected');

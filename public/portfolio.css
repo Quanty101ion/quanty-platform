@@ -260,3 +260,9 @@ html[data-season="winter"] .pf-aurora .a1,html[data-season="newyear"] .pf-aurora
 html[data-season="newyear"] .pf-aurora .a2{background:#ef4444}
 html[data-season="winter"] .pf-hero,html[data-season="newyear"] .pf-hero{border-color:color-mix(in srgb,var(--season-glow) 55%,var(--line2))}
 html[data-season="newyear"] .pf-title{background-image:linear-gradient(90deg,var(--text),#fda4af 45%,#7dd3fc)}
+/* community chat entry buttons and the cabinet's own orders */
+.pf-chats{margin-top:8px}.pf-hero .pf-chats{min-height:42px}
+.pf-orders{display:grid;gap:8px}
+.pf-order{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card2)}
+.pf-order-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pf-order p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}

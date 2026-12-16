@@ -4,11 +4,11 @@
     ru: { lead: 'Только реальные данные из API и базы Hub. «нет данных» — источник не подключён или API это не отдаёт.', refresh: 'Обновить',
       nodata: 'нет данных', period: 'Посты и реакции за {d} дн.', updated: 'Обновлено', d7: 'за 7 дн.', d30: 'за 30 дн.', err: 'Не удалось загрузить статистику',
       m: { subscribers: 'подписчики', posts: 'посты', views: 'просмотры', reactions: 'реакции', notifySubscribers: 'подписаны на уведомления', miniAppProfiles: 'профили Mini App',
-        likes: 'лайки в галерее', comments: 'комментарии', members: 'участники', followers: 'читатели', likesGiven: 'лайков поставлено', value: 'значение' } },
+        likes: 'лайки в галерее', comments: 'комментарии', members: 'участники', followers: 'читатели', likesGiven: 'лайков поставлено', value: 'значение', messages: 'сообщения', active: 'активные участники' } },
     en: { lead: 'Real numbers only, from APIs and the Hub database. "no data" means the source is not connected or the API does not provide it.', refresh: 'Refresh',
       nodata: 'no data', period: 'Posts and reactions, last {d} days', updated: 'Updated', d7: '7 days', d30: '30 days', err: 'Could not load stats',
       m: { subscribers: 'subscribers', posts: 'posts', views: 'views', reactions: 'reactions', notifySubscribers: 'notification subscribers', miniAppProfiles: 'Mini App profiles',
-        likes: 'gallery likes', comments: 'comments', members: 'members', followers: 'followers', likesGiven: 'likes given', value: 'value' } }
+        likes: 'gallery likes', comments: 'comments', members: 'members', followers: 'followers', likesGiven: 'likes given', value: 'value', messages: 'messages', active: 'active people' } }
   };
   function D() { return L[(window.QI && QI.lang === 'en') ? 'en' : 'ru']; }
   function tr(k, v) { var s = D()[k] || k; if (v) for (var n in v) s = s.replace('{' + n + '}', v[n]); return s; }

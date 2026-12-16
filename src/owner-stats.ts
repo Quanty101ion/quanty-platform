@@ -21,6 +21,7 @@ import { subscriberCount } from './features.ts';
 import { oauth1Header, xConfig } from './weektop.ts';
 import { errText, redact } from './net.ts';
 import { onShutdown } from './shutdown.ts';
+import { generalChatId, ENGLISH_CHAT_ID } from './community-chats.ts';
 
 db.exec(`CREATE TABLE IF NOT EXISTS stats_snapshots (
   day TEXT NOT NULL,
@@ -116,6 +117,34 @@ async function discord(since: number): Promise<Channel> {
   return { key: 'discord', title: 'Discord', connected, metrics };
 }
 
+const EKB_DAY = (ms: number) => Math.floor((ms + TZ_OFFSET_MS) / 86_400_000);
+/** Messages and active people of one community chat from CHAT_ACTIVITY counts (act_daily, kept 30 days), days in (from, to]. */
+export function chatActivity(chatId: number, from: number, to: number): { messages: number; active: number } | null {
+  if (!hasTable('act_daily')) return null;
+  const r = db.prepare('SELECT COALESCE(SUM(n), 0) m, COUNT(DISTINCT user_id) a FROM act_daily WHERE chat_id = ? AND day > ? AND day <= ?').get(chatId, EKB_DAY(from), EKB_DAY(to)) as any;
+  return { messages: Number(r?.m || 0), active: Number(r?.a || 0) };
+}
+/** The Russian general chat and the English chat, separately: members (getChatMemberCount) and activity. */
+async function communityChat(which: 'ru' | 'en', since: number): Promise<Channel> {
+  const key = which === 'ru' ? 'chat_ru' : 'chat_en';
+  const title = which === 'ru' ? 'Русский чат / Russian chat' : 'Английский чат / English chat';
+  const id = which === 'ru' ? generalChatId() : ENGLISH_CHAT_ID;
+  const metrics: Record<string, Metric> = {};
+  if (!id) return { key, title, connected: false, metrics: { members: NO_DATA('чат не определён') } };
+  if (!process.env.TELEGRAM_BOT_TOKEN) metrics.members = NO_DATA('нужен TELEGRAM_BOT_TOKEN');
+  else {
+    try {
+      const r = await tgApi('getChatMemberCount', { chat_id: id });
+      metrics.members = r?.ok ? val(Number(r.result)) : NO_DATA(`Telegram: ${String(r?.description || 'ошибка').slice(0, 80)}`);
+    } catch (e) { metrics.members = NO_DATA(redact(errText(e)).slice(0, 80)); }
+  }
+  const act = chatActivity(id, since, nowFn());
+  const off = !/^(1|true|yes|on)$/i.test(String(process.env.CHAT_ACTIVITY ?? '').trim());
+  metrics.messages = act ? { value: act.messages, ...(off ? { note: 'CHAT_ACTIVITY выключен: новые сообщения не считаются' } : { note: 'счётчик CHAT_ACTIVITY, хранится 30 дней' }) } : NO_DATA('счётчик активности ещё не создан');
+  metrics.active = act ? { value: act.active } : NO_DATA('нет данных');
+  return { key, title, connected: metrics.members.value != null, metrics };
+}
+
 async function x(): Promise<Channel> {
   const creds = xConfig();
   if (!creds) return { key: 'x', title: 'X @Quanty_101_ion', connected: false, metrics: { followers: NO_DATA('нет ключей X API (X_API_*)') } };
@@ -165,7 +194,7 @@ async function instagram(): Promise<Channel> {
 }
 
 /** Metrics worth a daily snapshot (audience size). */
-const SNAP: [string, string][] = [['telegram', 'subscribers'], ['bot', 'notifySubscribers'], ['bot', 'miniAppProfiles'], ['discord', 'members'], ['x', 'followers'], ['vk', 'members'], ['instagram', 'followers']];
+const SNAP: [string, string][] = [['telegram', 'subscribers'], ['bot', 'notifySubscribers'], ['bot', 'miniAppProfiles'], ['discord', 'members'], ['x', 'followers'], ['vk', 'members'], ['instagram', 'followers'], ['chat_ru', 'members'], ['chat_en', 'members']];
 
 function snapshot(channels: Channel[], now: number) {
   const day = dayKey(now);
@@ -211,6 +240,8 @@ export async function statsOverview(opts: { days?: number; refresh?: boolean } =
     settle(() => x(), 'x', 'X'),
     settle(() => vk(), 'vk', 'VK'),
     settle(() => instagram(), 'instagram', 'Instagram'),
+    settle(() => communityChat('ru', since), 'chat_ru', 'Русский чат / Russian chat'),
+    settle(() => communityChat('en', since), 'chat_en', 'Английский чат / English chat'),
   ]);
   try { snapshot(channels, now); } catch (e) { console.error('[stats] snapshot', errText(e)); }
   const data: Overview = {

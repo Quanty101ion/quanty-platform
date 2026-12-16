@@ -130,6 +130,10 @@
     var links = site.links; if (!links) return;
     var cta = [[links.bot, px('telegram'), t('bot'), 'main'], [links.miniApp, '🚀', t('miniApp'), ''], [links.discord, px('discord'), t('discord'), '']];
     $('cta').innerHTML = cta.filter(function (i) { return safe(i[0]); }).map(linkHtml).join('');
+    // two entry buttons: the Russian-speaking and the English-speaking chat (the visitor's language first)
+    var ru = [links.chatRu, '🇷🇺', t('chatRu'), 'pf-chat'], en = [links.chatEn, '🇬🇧', t('chatEn'), 'pf-chat'];
+    var chats = (lang === 'en' ? [en, ru] : [ru, en]).filter(function (i) { return safe(i[0]); });
+    var cb = $('chats'); if (cb) { cb.innerHTML = chats.map(linkHtml).join(''); cb.hidden = !chats.length; cb.setAttribute('aria-label', t('chats')); }
     var html = socials().map(socialHtml).join('');
     $('links').innerHTML = html; $('footLinks').innerHTML = html; $('socialsAbout').innerHTML = html;
   }
@@ -237,6 +241,22 @@
       return '<div class="pf-ach' + (a.unlocked ? '' : ' off') + '"><span class="i">' + esc(a.icon) + '</span><span><b>' + esc(l.title) + '</b><small>' + esc(l.desc) + '</small></span></div>';
     }).join('');
     var mini = site.links && safe(site.links.miniApp); var cm = $('cabMini'); cm.hidden = !mini; if (mini) cm.href = mini;
+    paintOrders(mini);
+  }
+  // ---------- the visitor's own art orders (read-only; ordering itself stays in the Mini App) ----------
+  var ORDER_STATUS = { new: 1, accepted: 1, rejected: 1, done: 1 };
+  var ORDER_KINDS = { portrait: 1, full: 1, scene: 1, chibi: 1, sticker: 1, other: 1 };
+  function paintOrders(mini) {
+    var orders = (cab && cab.orders) || [];
+    $('ordCount').textContent = orders.length ? String(orders.length) : '';
+    $('ordList').innerHTML = orders.map(function (o) {
+      var st = ORDER_STATUS[o.status] ? t('ost_' + o.status) : String(o.status || '');
+      var kind = ORDER_KINDS[o.kind] ? t('okind_' + o.kind) : String(o.kind || '');
+      var when = o.createdAt ? new Date(Number(o.createdAt)).toLocaleDateString(lang === 'en' ? 'en-GB' : 'ru-RU', { timeZone: 'Asia/Yekaterinburg' }) : '';
+      return '<div class="pf-order"><div class="pf-order-head"><b>#' + Number(o.id) + '</b> ' + esc(kind) + ' <span class="pill pf-ost-' + esc(String(o.status || '')) + '">' + esc(st) + '</span>' + (when ? ' <small class="muted">' + esc(when) + '</small>' : '') + '</div><p>' + esc(o.description || '') + '</p></div>';
+    }).join('');
+    $('ordEmpty').hidden = orders.length > 0;
+    var om = $('ordMini'); om.hidden = !mini; if (mini) om.href = mini;
   }
   function heartHtml(a) {
     if (!site.me) return '';

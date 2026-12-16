@@ -6,10 +6,13 @@
  *                               CHAT_CAPTCHA_SECONDS (default 120, 30..600), then ban+unban (a kick, they can come back).
  *  2. CHAT_RULES=1              owner /rules posts and pins the rules with URL buttons (channel, general chat, extra links
  *                               from RULES_LINKS="Title|https://...;Title|https://..." and kv rules.extra via /rules add|del|list).
- *  3. DAILY_QUESTION=1          question or poll of the day, DAILY_QUESTION_AT=HH:MM (Asia/Yekaterinburg, default 18:00),
+ *  3. DAILY_QUESTION=1          question or poll of the day in both chats (Russian general chat RU first, English chat EN first),
+ *                               DAILY_QUESTION_AT=HH:MM (Asia/Yekaterinburg, default 18:00),
  *                               seasonal pool first (New Year in winter), no repeats until the pool is used up. Owner /question posts now.
- *  4. CHAT_ACTIVITY=1           counts messages per person in the general chat (id, name, daily counts only; opted-out people are skipped),
- *                               /chattop (week) and /chattop all (the plain /top is the existing XP board); weekly post ACTIVITY_WEEKLY_AT (default `sun 19:00`).
+ *  4. CHAT_ACTIVITY=1           counts messages per person in the general chat and, separately, in the English chat (id, name, daily
+ *                               counts only; opted-out people are skipped), /chattop (week) and /chattop all in each chat shows that
+ *                               chat's own top (the plain /top is the existing XP board); weekly post in each chat ACTIVITY_WEEKLY_AT
+ *                               (default `sun 19:00`). XP (CHAT_XP) still comes only from the Russian general chat.
  *  5. ART_ANNOUNCE=1            announces new arts of the channel in the general chat (link to the post), debounce ART_ANNOUNCE_DEBOUNCE_SECONDS (90).
  *  6. CHAT_FAQ=1                keyword autoreplies, owner edits with /faq add k1, k2 | answer, /faq remove N, /faq list;
  *                               rate limited per chat (30 s) and per entry (10 min).
@@ -305,24 +308,46 @@ let rnd = Math.random;
 export const _setRandom = (f: (() => number) | null) => { rnd = f || Math.random; };
 
 const bi = (ru: string, en: string) => `${ru} / ${en}`;
-export function questionHtml(q: Q): string {
+/** Russian chat: Russian first. English chat (en = true): English first. */
+export function questionHtml(q: Q, en = false): string {
+  if (en) return `💬 <b>Question of the day</b>\n${h(q.en)}\n\n🇷🇺 <b>Вопрос дня</b>\n${h(q.ru)}`;
   return `💬 <b>Вопрос дня</b>\n${h(q.ru)}\n\n🇬🇧 <b>Question of the day</b>\n${h(q.en)}`;
 }
-export async function postQuestion(now = Date.now()): Promise<{ ok: boolean; text: string }> {
-  const chat = generalChatId();
-  if (!chat) return { ok: false, text: 'Общий чат не определён / General chat is not known yet' };
-  const q = pickQuestion(now);
-  let r: any;
+/** Community chats for the daily question and the weekly activity top: the Russian general chat, then the English chat. */
+export function questionChats(): { id: number; en: boolean }[] {
+  const out: { id: number; en: boolean }[] = [];
+  const g = generalChatId();
+  if (g) out.push({ id: g, en: isEnglishChat(g) });
+  if (ENGLISH_CHAT_ID && ENGLISH_CHAT_ID !== g) out.push({ id: ENGLISH_CHAT_ID, en: true });
+  return out;
+}
+async function sendQuestion(chat: number, q: Q, en: boolean): Promise<any> {
   if (q.options) {
-    r = await api('sendPoll', { chat_id: chat, question: bi('💬 ' + q.ru, q.en).slice(0, 300), options: q.options.map(x => ({ text: bi(x.ru, x.en).slice(0, 100) })), is_anonymous: true, allows_multiple_answers: false });
-  } else r = await send(chat, questionHtml(q));
-  if (!r?.ok) {
-    // not sent: give the question back so it can be used later
+    const question = en ? bi('💬 ' + q.en, q.ru) : bi('💬 ' + q.ru, q.en);
+    return api('sendPoll', { chat_id: chat, question: question.slice(0, 300), options: q.options.map(x => ({ text: (en ? bi(x.en, x.ru) : bi(x.ru, x.en)).slice(0, 100) })), is_anonymous: true, allows_multiple_answers: false });
+  }
+  return send(chat, questionHtml(q, en));
+}
+/** The same question goes to both chats: the Russian chat Russian first, the English chat English first. */
+export async function postQuestion(now = Date.now()): Promise<{ ok: boolean; text: string }> {
+  const chats = questionChats();
+  if (!chats.length) return { ok: false, text: 'Общий чат не определён / General chat is not known yet' };
+  const q = pickQuestion(now);
+  const sent: string[] = [], failed: string[] = [];
+  for (const c of chats) {
+    const label = c.en ? 'EN' : 'RU';
+    let r: any;
+    try { r = await sendQuestion(c.id, q, c.en); } catch (e) { r = { ok: false, description: String((e as any)?.message || e) }; }
+    if (r?.ok) sent.push(label);
+    else { failed.push(`${label}: ${String(r?.description || 'error').slice(0, 120)}`); logError('daily-question', `${label} ${String(r?.description || 'send failed')}`); }
+  }
+  if (!sent.length) {
+    // not sent anywhere: give the question back so it can be used later
     try { kvSet('dq.used', JSON.stringify((JSON.parse(kvGet('dq.used') || '[]') as string[]).filter(id => id !== q.id))); } catch { /* ignore */ }
-    return { ok: false, text: `Не отправилось / Not sent: ${String(r?.description || 'error').slice(0, 120)}` };
+    return { ok: false, text: `Не отправилось / Not sent: ${failed.join('; ')}` };
   }
   kvSet('dq.last', dayKey(now));
-  return { ok: true, text: `✅ Вопрос дня опубликован / Question posted (${q.id}${q.options ? ', опрос / poll' : ''})` };
+  return { ok: true, text: `✅ Вопрос дня опубликован / Question posted (${q.id}${q.options ? ', опрос / poll' : ''}; ${sent.join(' + ')})${failed.length ? `\n⚠️ ${h(failed.join('; '))}` : ''}` };
 }
 export function dailyConfig(env: NodeJS.ProcessEnv = process.env) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(env.DAILY_QUESTION_AT ?? '').trim());
@@ -331,7 +356,7 @@ export function dailyConfig(env: NodeJS.ProcessEnv = process.env) {
 }
 async function dailyTick(now: number) {
   const c = dailyConfig();
-  if (!c.enabled || !generalChatId() || !TOKEN && api === tg) return;
+  if (!c.enabled || !questionChats().length || !TOKEN && api === tg) return;
   const slot = ekbDay(now) * DAY - EKB + c.hour * 3_600_000 + c.minute * 60_000;
   if (now < slot || now - slot > 6 * 3_600_000 || kvGet('dq.last') === dayKey(now)) return;
   kvSet('dq.last', dayKey(now)); // claim first: a failed send is not retried in a loop
@@ -343,9 +368,12 @@ async function dailyTick(now: number) {
 const COUNTED = ['text', 'caption', 'photo', 'video', 'sticker', 'animation', 'voice', 'video_note', 'document', 'audio', 'poll'];
 export function countMessage(m: any, now = Date.now()): boolean {
   if (!activityOn()) return false;
-  const chat = generalChatId();
+  const general = generalChatId();
+  const chat = Number(m?.chat?.id);
+  // the Russian general chat and the English chat are counted separately (per chat_id)
+  if (!chat || !((general && chat === general) || isEnglishChat(chat))) return false;
   const from = m?.from;
-  if (!chat || m?.chat?.id !== chat || !from?.id || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
+  if (!from?.id || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
   if (!COUNTED.some(k => m[k] != null)) return false;
   if (isXpOptedOut(`tg:${from.id}`)) return false;
   const uid = Number(from.id);
@@ -356,8 +384,9 @@ export function countMessage(m: any, now = Date.now()): boolean {
     db.prepare('INSERT INTO act_names (user_id, name, updated) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, updated = excluded.updated').run(uid, nameOf(from).slice(0, 40) || String(uid), now);
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* ignore */ } logError('activity', e); return false; }
-  // CHAT_XP=1: the general chat feeds the same XP/levels as Discord messages (linked accounts share one profile)
-  if (flag('CHAT_XP')) awardXp(`tg:${uid}`, 'tg_chat_message', { name: nameOf(from) });
+  // CHAT_XP=1: the general chat feeds the same XP/levels as Discord messages (linked accounts share one profile).
+  // XP rules are unchanged: only the Russian general chat gives XP; the English chat only counts activity.
+  if (flag('CHAT_XP') && general && chat === general) awardXp(`tg:${uid}`, 'tg_chat_message', { name: nameOf(from) });
   return true;
 }
 export function topRows(chat: number, scope: 'week' | 'all', now = Date.now(), limit = 10): { user_id: number; name: string; n: number }[] {
@@ -370,24 +399,33 @@ export function topRows(chat: number, scope: 'week' | 'all', now = Date.now(), l
 export function topHtml(chat: number, scope: 'week' | 'all', now = Date.now()): string {
   const rows = topRows(chat, scope, now);
   const medal = ['🥇', '🥈', '🥉'];
-  const title = scope === 'week' ? '🏆 <b>Самые активные за неделю / Most active this week</b>' : '🏆 <b>Самые активные за всё время / Most active of all time</b>';
-  if (!rows.length) return `${title}\nПока нет данных / No data yet`;
-  const lines = rows.map((r, i) => `${medal[i] || `${i + 1}.`} ${h(r.name || 'аноним')}${rankTag(chat, r.user_id)} — ${r.n}`).join('\n');
-  return `${title}\nсообщений / messages\n${lines}` + (scope === 'week' ? '\n\n/chattop all — за всё время / all-time' : '');
+  const en = isEnglishChat(chat); // English chat: English first
+  const title = scope === 'week'
+    ? (en ? '🏆 <b>Most active this week / Самые активные за неделю</b>' : '🏆 <b>Самые активные за неделю / Most active this week</b>')
+    : (en ? '🏆 <b>Most active of all time / Самые активные за всё время</b>' : '🏆 <b>Самые активные за всё время / Most active of all time</b>');
+  if (!rows.length) return `${title}\n${en ? 'No data yet / Пока нет данных' : 'Пока нет данных / No data yet'}`;
+  const lines = rows.map((r, i) => `${medal[i] || `${i + 1}.`} ${h(r.name || (en ? 'anonymous' : 'аноним'))}${rankTag(chat, r.user_id)} — ${r.n}`).join('\n');
+  return `${title}\n${en ? 'messages / сообщений' : 'сообщений / messages'}\n${lines}` + (scope === 'week' ? (en ? '\n\n/chattop all — all-time / за всё время' : '\n\n/chattop all — за всё время / all-time') : '');
 }
 export const weeklyConfig = (env: NodeJS.ProcessEnv = process.env) => ({ enabled: /^(1|true|yes|on)$/i.test(String(env.CHAT_ACTIVITY ?? '').trim()), ...parseWeekTopAt(env.ACTIVITY_WEEKLY_AT || 'sun 19:00') });
 async function weeklyTick(now: number) {
   const c = weeklyConfig();
-  const chat = generalChatId();
-  if (!c.enabled || !chat || !TOKEN && api === tg) return;
+  const chats = questionChats();
+  if (!c.enabled || !chats.length || !TOKEN && api === tg) return;
   const slot = slotOnOrBefore(now, c.weekday, c.hour, c.minute);
   const key = weekKeyFrom(slot);
-  if (kvGet('act.last') === key || now - slot > 12 * 3_600_000) return;
-  kvSet('act.last', key);
-  if (!topRows(chat, 'week', slot).length) return; // nothing happened: no empty post
-  const r = await send(chat, topHtml(chat, 'week', slot));
-  if (!r?.ok) logError('activity-weekly', String(r?.description || 'send failed'));
-  db.prepare('DELETE FROM act_daily WHERE day < ?').run(ekbDay(now) - 30);
+  if (now - slot > 12 * 3_600_000) return;
+  let ran = false;
+  // each chat gets its own top (its own counts) once a week; kv act.last = the Russian chat, act.last.en = the English one
+  for (const ch of chats) {
+    const k = ch.en ? 'act.last.en' : 'act.last';
+    if (kvGet(k) === key) continue;
+    kvSet(k, key); ran = true;
+    if (!topRows(ch.id, 'week', slot).length) continue; // nothing happened: no empty post
+    const r = await send(ch.id, topHtml(ch.id, 'week', slot));
+    if (!r?.ok) logError('activity-weekly', `${ch.en ? 'EN' : 'RU'} ${String(r?.description || 'send failed')}`);
+  }
+  if (ran) db.prepare('DELETE FROM act_daily WHERE day < ?').run(ekbDay(now) - 30);
 }
 
 // ================= 5. art announcements =================
@@ -502,7 +540,12 @@ export async function ownerExtrasCommand(text: string, channel: { id: number; us
   if (c.cmd === '/rules') return rulesOn() ? await rulesCommand(c.args, channel) : 'CHAT_RULES выключен / is off';
   if (c.cmd === '/question') { if (!dailyOn()) return 'DAILY_QUESTION выключен / is off'; return (await postQuestion(now)).text; }
   if (c.cmd === '/faq') return faqCommand(c.args);
-  if (c.cmd === '/chattop') { const g = generalChatId(); return !activityOn() ? 'CHAT_ACTIVITY выключен / is off' : g ? topHtml(g, /^all/i.test(c.args.trim()) ? 'all' : 'week', now) : 'Общий чат не определён / General chat is not known yet'; }
+  if (c.cmd === '/chattop') {
+    if (!activityOn()) return 'CHAT_ACTIVITY выключен / is off';
+    const scope = /^all/i.test(c.args.trim()) ? 'all' : 'week';
+    const parts = questionChats().map(ch => `${ch.en ? '🇬🇧 <b>Английский чат / English chat</b>' : '🇷🇺 <b>Русский чат / Russian chat</b>'}\n${topHtml(ch.id, scope, now)}`);
+    return parts.length ? parts.join('\n\n') : 'Общий чат не определён / General chat is not known yet';
+  }
   return null;
 }
 
@@ -535,8 +578,20 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
     try {
       if (Array.isArray(m.new_chat_members)) {
         for (const u of m.new_chat_members) { if (!u?.is_bot && u?.id) { recordEvent('join', now, Number(u.id)); await raidJoin(String(u.id), now); } if (await antispamJoin(chatId, u, now)) continue; await captchaOnJoin(chatId, u, now); }
+        return false;
       }
-      if (m.left_chat_member?.id) captchaForget(chatId, Number(m.left_chat_member.id));
+      if (m.left_chat_member?.id) { captchaForget(chatId, Number(m.left_chat_member.id)); return false; }
+      // /chattop here shows this chat's own top, English first
+      const c = commandOf(m);
+      if (c && !m.is_automatic_forward && c.cmd === '/chattop' && activityOn()) {
+        if (!canRunOwnerExtras(m, chatId, channel?.id ?? null) && now - (topLast.get(chatId) || 0) < 60_000) return true;
+        topLast.set(chatId, now);
+        await send(chatId, topHtml(chatId, /^all/i.test(c.args.trim()) ? 'all' : 'week', now), { reply_to_message_id: m.message_id, allow_sending_without_reply: true });
+        return true;
+      }
+      const from = m.from;
+      if (!from || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
+      countMessage(m, now); // activity of the English chat, counted under its own chat_id
     } catch (e) { logError('community-extras', e); }
     return false;
   }

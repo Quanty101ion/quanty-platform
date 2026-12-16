@@ -54,6 +54,7 @@
         <h1 class="pf-title pf-rise" style="--d:1"><span data-t="title">Кванти</span></h1>
         <p class="pf-lead pf-rise" style="--d:2" data-t="lead">Арты Кванти. Новые работы выходят в Telegram-канале, Discord и X.</p>
         <div class="pf-cta pf-rise" style="--d:3" id="cta"></div>
+        <nav class="pf-cta pf-chats pf-rise" style="--d:3" id="chats" aria-label="Чаты сообщества" hidden></nav>
         <div class="pf-stats pf-rise" style="--d:4" id="stats"></div>
         <nav class="pf-socials pf-socials-sm pf-rise" style="--d:5" id="links" aria-label="Соцсети"></nav>
         <div class="pf-login pf-rise" style="--d:6" id="login"></div>
@@ -143,6 +144,12 @@
         <h2><i data-px="heart"></i> <span data-t="favs">Избранные арты</span> <span class="pill" id="favCount"></span></h2>
         <div class="pf-grid" id="favGrid"></div>
         <p class="pf-empty" id="favEmpty" hidden data-t="favEmpty">Пока пусто. Нажми ♡ на арте в галерее.</p>
+      </div>
+      <div class="card" id="ordCard">
+        <h2><i data-px="spark"></i> <span data-t="orders">Мои заказы</span> <span class="pill" id="ordCount"></span></h2>
+        <div class="pf-orders" id="ordList"></div>
+        <p class="pf-empty" id="ordEmpty" hidden data-t="ordersEmpty">Заказов пока нет.</p>
+        <p class="pf-more"><a class="pf-link" id="ordMini" target="_blank" rel="noopener">🎨 <span data-t="orderMini">Заказать арт в Mini App</span></a></p>
       </div>
       <div class="card">
         <h2><i data-px="crown"></i> <span data-t="achs">Достижения</span> <span class="pill" id="achCount"></span></h2>

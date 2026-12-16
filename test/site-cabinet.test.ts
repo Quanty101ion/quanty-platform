@@ -77,3 +77,44 @@ test('page: cabinet route, login widget, hearts and favorites in the lightbox', 
   for (const s of ['/api/site/me', '/api/site/favorite', 'telegram-widget.js', 'Кабинет', 'Cabinet', 'favoriteIds']) assert.ok(js.includes(s), s);
   assert.doesNotThrow(() => new Function(js));
 });
+
+
+test('cabinet shows only the logged-in user\'s own orders (read-only), newest first; XP is untouched', async () => {
+  const ins = db.prepare(`INSERT INTO art_orders (user_id, user_name, kind, description, ref_url, status, created_at, updated_at) VALUES (?, ?, ?, ?, '', ?, ?, ?)`);
+  ins.run(901, 'Fox', 'portrait', 'Лис в шарфе <b>', 'new', 1000, 1000);
+  ins.run(901, 'Fox', 'chibi', 'Чиби у ёлки', 'done', 2000, 2000);
+  ins.run(902, 'Other', 'scene', 'Чужой заказ', 'accepted', 3000, 3000);
+  const before = community.getProfile('tg:901').xp;
+  const j = await (await fetch(base + '/api/site/me', { headers: { cookie: cookieFor(901, 'Fox') } })).json();
+  assert.deepStrictEqual(j.orders.map((o: any) => [o.kind, o.status]), [['chibi', 'done'], ['portrait', 'new']]);
+  assert.ok(!JSON.stringify(j.orders).includes('Чужой'));
+  assert.ok(!('userId' in j.orders[0]) && !('userName' in j.orders[0]), 'public shape only');
+  assert.strictEqual(community.getProfile('tg:901').xp, before);
+  const none = await (await fetch(base + '/api/site/me', { headers: { cookie: cookieFor(903) } })).json();
+  assert.deepStrictEqual(none.orders, []);
+  // the page renders them escaped, with RU/EN labels
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8');
+  const i18n = readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8');
+  assert.match(js, /paintOrders/); assert.match(js, /esc\(o\.description/);
+  for (const id of ['ordList', 'ordEmpty', 'ordMini', 'ordCount']) assert.ok(html.includes('id="' + id + '"'), id);
+  for (const s of ["orders: 'Мои заказы'", "orders: 'My orders'", "ost_done: 'готов'", "ost_done: 'done'"]) assert.ok(i18n.includes(s), s);
+});
+
+test('site and Mini App: two entry buttons, the Russian chat and the English chat', async () => {
+  const j = await (await fetch(base + '/api/site')).json().catch(() => null) as any;
+  const links = j?.links || (await import('../src/portfolio.ts')).portfolioLinks();
+  assert.strictEqual(links.chatRu, 'https://t.me/+VgRFvekFE_JmNjRi');
+  assert.strictEqual(links.chatEn, 'https://t.me/+Na3d0QBU4ZUxODky');
+  const js = readFileSync(new URL('../public/portfolio.js', import.meta.url), 'utf8');
+  assert.match(js, /links\.chatRu/); assert.match(js, /links\.chatEn/);
+  assert.ok(readFileSync(new URL('../public/portfolio.html', import.meta.url), 'utf8').includes('id="chats"'));
+  const i18n = readFileSync(new URL('../public/site-i18n.js', import.meta.url), 'utf8');
+  assert.ok(i18n.includes("chatRu: 'Русский чат'") && i18n.includes("chatRu: 'Russian chat'"));
+  const app = readFileSync(new URL('../public/app.html', import.meta.url), 'utf8');
+  assert.ok(app.includes('data-chat="https://t.me/+VgRFvekFE_JmNjRi"') && app.includes('data-chat="https://t.me/+Na3d0QBU4ZUxODky"'));
+  assert.ok(app.includes('id="profOrders"'), 'orders in the Mini App profile');
+  assert.match(app, /if \(tab === 'profile'\) \{ loadLikes\(true\); loadMyOrders\(\); \}/);
+  const mi = readFileSync(new URL('../public/i18n.js', import.meta.url), 'utf8');
+  for (const k of ["'chats.title': 'Чаты сообщества'", "'chats.title': 'Community chats'", "'prof.orderNew': 'Order an art'"]) assert.ok(mi.includes(k), k);
+});

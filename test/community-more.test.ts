@@ -247,3 +247,48 @@ test('suggestions: subscribers only, rate limit, admin chat with buttons, approv
   assert.strictEqual(used('sendPhoto')[0].body.chat_id, OWNER);
   process.env.ADMIN_CHAT_ID = '-1009';
 });
+
+
+test('suggestions: the admins chat sees which community chat the person came from; unknown keeps the old caption', async () => {
+  reset();
+  const EN = -1005967983499;
+  const photo = (uid: number, cap = '/suggest') => dm(uid, '', { text: undefined, caption: cap, photo: [{ file_id: 'BIG' + uid }] });
+  const cap = () => used('sendPhoto').find(c => c.body.chat_id === ADM)!.body.caption as string;
+  // activity in the English chat
+  db.prepare('INSERT INTO act_total (chat_id, user_id, n) VALUES (?, ?, ?)').run(EN, 51, 5);
+  subscribe(51); calls = [];
+  assert.ok(await m.moreDm(photo(51), NOW));
+  assert.match(cap(), /Из английского чата \/ From the English chat/);
+  assert.strictEqual((db.prepare('SELECT source_chat s FROM art_suggestions WHERE user_id = 51').get() as any).s, 'en');
+  // activity in the Russian general chat
+  db.prepare('INSERT INTO act_total (chat_id, user_id, n) VALUES (?, ?, ?)').run(GEN, 52, 2);
+  subscribe(52); calls = [];
+  await m.moreDm(photo(52), NOW);
+  assert.match(cap(), /Из русского чата \/ From the Russian chat/);
+  // both chats
+  db.prepare('INSERT INTO act_total (chat_id, user_id, n) VALUES (?, ?, ?)').run(GEN, 53, 1);
+  db.prepare('INSERT INTO act_total (chat_id, user_id, n) VALUES (?, ?, ?)').run(EN, 53, 1);
+  subscribe(53); calls = [];
+  await m.moreDm(photo(53), NOW);
+  assert.match(cap(), /В обоих чатах|обоих чатах/);
+  // no activity: membership decides (getChatMember)
+  subscribe(54); calls = [];
+  replies.getChatMember = (b: any) => ({ ok: true, result: { status: b.chat_id === EN ? 'member' : 'left' } });
+  await m.moreDm(photo(54), NOW);
+  assert.match(cap(), /From the English chat/);
+  assert.deepStrictEqual(used('getChatMember').map(c => c.body.chat_id).sort(), [EN, GEN].sort());
+  // unknown: same caption as before, no label
+  subscribe(55); calls = []; replies = {};
+  replies.getChatMember = () => ({ ok: false, description: 'user not found' });
+  await m.moreDm(photo(55), NOW);
+  assert.doesNotMatch(cap(), /чата|chat/i);
+  assert.match(cap(), /^💡 <b>Предложка #\d+<\/b> от U55 \(<code>55<\/code>\)\n\n🇬🇧 Art suggestion #\d+$/);
+  // approve: the owner sees the label too, nothing is published
+  const id = Number((db.prepare('SELECT id FROM art_suggestions WHERE user_id = 51').get() as any).id);
+  calls = [];
+  await m.moreCallback({ id: 'c9', data: `sg:ok:${id}`, from: { id: OWNER }, message: { chat: { id: ADM }, message_id: 8 } });
+  const own = used('sendPhoto')[0].body;
+  assert.strictEqual(own.chat_id, OWNER);
+  assert.match(own.caption, /From the English chat/); assert.match(own.caption, /вручную/);
+  assert.strictEqual(used('sendPhoto').length, 1);
+});

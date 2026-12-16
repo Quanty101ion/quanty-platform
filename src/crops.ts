@@ -202,11 +202,17 @@ export async function handleCrops(method: string, path: string, query: URLSearch
   const art = approvedArt(id);
   if (!art) return { status: 404, body: { error: 'Арт не найден или не опубликован / Art not found or not published' } };
   if (what === 'focus') {
-    if (method === 'DELETE') return { status: 200, body: { ok: true, cleared: clearFocus(id) } };
+    if (method === 'DELETE') {
+      const cleared = clearFocus(id);
+      if (cleared) import('./art-archive.ts').then(a => a.refreshArchiveCrop(id)).catch(e => logError('art-archive', e));
+      return { status: 200, body: { ok: true, cleared } };
+    }
     if (method !== 'POST') return { status: 405, body: { error: 'method not allowed' } };
     const f = parseFocus(body);
     if (!f.ok) return { status: 400, body: { error: f.error } };
     setFocus(id, f.box);
+    // the archived 4:5 crop follows the new focus (fire and forget; nothing happens when the art is not archived yet)
+    import('./art-archive.ts').then(a => a.refreshArchiveCrop(id)).catch(e => logError('art-archive', e));
     return { status: 200, body: { ok: true, focus: f.box } };
   }
   if (!(await cropsAvailable())) return { status: 503, body: { error: 'Обработка картинок недоступна (sharp) / Image processing unavailable (sharp)' } };
