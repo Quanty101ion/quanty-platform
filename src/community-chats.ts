@@ -61,6 +61,23 @@ export const newcomerMs = () => { const hrs = Number(process.env.CHAT_NEWCOMER_H
 export function generalChatId(): number | null {
   return num(process.env.GENERAL_CHAT_ID) ?? num(kvGet('ch.disc'));
 }
+/** English-speaking community chat, created 2026-12-16. */
+export const ENGLISH_CHAT_ID = num(process.env.ENGLISH_CHAT_ID) ?? -1005967983499;
+export const RU_CHAT_INVITE = 'https://t.me/+VgRFvekFE_JmNjRi';
+export const EN_CHAT_INVITE = 'https://t.me/+Na3d0QBU4ZUxODky';
+export const isEnglishChat = (chatId: number | null | undefined) => !!chatId && Number(chatId) === ENGLISH_CHAT_ID;
+export function isCommunityChat(chatId: number | null | undefined): boolean {
+  const id = Number(chatId);
+  if (!id) return false;
+  const general = generalChatId();
+  return (!!general && id === general) || id === ENGLISH_CHAT_ID;
+}
+export function languageNote(chatId: number): string {
+  if (isEnglishChat(chatId)) {
+    return `🇬🇧 If you are a foreigner, stay here.\nIf you speak Russian, go to the Russian-speaking chat: ${RU_CHAT_INVITE}\n\n🇷🇺 Если ты иностранец, оставайся здесь.\nЕсли ты говоришь по-русски, переходи в русскоязычный чат: ${RU_CHAT_INVITE}`;
+  }
+  return `🇷🇺 Если ты говоришь по-русски, оставайся здесь.\nЕсли ты иностранец, переходи в англоязычный чат: ${EN_CHAT_INVITE}\n\n🇬🇧 If you speak Russian, stay here.\nIf you are a foreigner, go to the English-speaking chat: ${EN_CHAT_INVITE}`;
+}
 export function adminChatId(): number | null {
   return num(process.env.ADMIN_CHAT_ID) ?? num(kvGet('chat.admin'));
 }
@@ -129,9 +146,13 @@ export async function connectAdminChat(chat: any, fromId: number | string | unde
 }
 
 // ---------- joins, welcome, newcomer guard ----------
-export function welcomeHtml(users: { id: number; name: string }[]): string {
+export function welcomeHtml(users: { id: number; name: string }[], chatId = 0): string {
   const who = users.slice(0, 3).map(u => `<a href="tg://user?id=${u.id}">${h(u.name || 'друг')}</a>`).join(', ') + (users.length > 3 ? ` +${users.length - 3}` : '');
-  return `👋 <b>Добро пожаловать, ${who}!</b>\nЭто чат семьи Quanty: арты, опросы и болтовня.\n\n<b>Правила</b>\n${formatRuleList('ru')}\n\n🇬🇧 <b>Welcome, ${who}!</b>\nThis is the Quanty family chat: art, polls and chatter.\n\n<b>Rules</b>\n${formatRuleList('en')}`;
+  const note = languageNote(chatId);
+  if (isEnglishChat(chatId)) {
+    return `🇬🇧 <b>Welcome, ${who}!</b>\nThis is the Quanty family chat: art, polls and chatter.\n\n<b>Rules</b>\n${formatRuleList('en')}\n\n👋 <b>Добро пожаловать, ${who}!</b>\nЭто чат семьи Quanty: арты, опросы и болтовня.\n\n<b>Правила</b>\n${formatRuleList('ru')}\n\n${note}`;
+  }
+  return `👋 <b>Добро пожаловать, ${who}!</b>\nЭто чат семьи Quanty: арты, опросы и болтовня.\n\n<b>Правила</b>\n${formatRuleList('ru')}\n\n🇬🇧 <b>Welcome, ${who}!</b>\nThis is the Quanty family chat: art, polls and chatter.\n\n<b>Rules</b>\n${formatRuleList('en')}\n\n${note}`;
 }
 
 const lastWelcome = new Map<number, number>();
@@ -156,7 +177,7 @@ async function welcome(chatId: number, users: { id: number; name: string }[], no
   if (now - (lastWelcome.get(chatId) || 0) < 30_000) return; // a wave of joins is greeted by the next message, not one by one
   lastWelcome.set(chatId, now);
   const batch = pendingWelcome.get(chatId) || []; pendingWelcome.delete(chatId);
-  await api('sendMessage', { chat_id: chatId, text: welcomeHtml(batch), parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(() => {});
+  await api('sendMessage', { chat_id: chatId, text: welcomeHtml(batch, chatId), parse_mode: 'HTML', link_preview_options: { is_disabled: true } }).catch(() => {});
 }
 
 const nameOf = (u: any) => [u?.first_name, u?.last_name].filter(Boolean).join(' ') || u?.username || '';
@@ -181,22 +202,22 @@ export const _resetCommunity = () => { floodLog.clear(); lastWelcome.clear(); pe
 
 /** Group message in the general chat. Returns true when the message was removed. */
 export async function guardMessage(m: any, now = Date.now()): Promise<boolean> {
-  const general = generalChatId();
-  if (!guardEnabled() || !general || m?.chat?.id !== general) return false;
+  const chatId = Number(m?.chat?.id);
+  if (!guardEnabled() || !isCommunityChat(chatId)) return false;
   // join service message (when chat_member updates do not arrive)
   if (Array.isArray(m.new_chat_members)) {
-    const fresh = m.new_chat_members.filter((u: any) => !u.is_bot && noteJoin(general, Number(u.id), now)).map((u: any) => ({ id: Number(u.id), name: nameOf(u) }));
-    if (fresh.length) await welcome(general, fresh, now);
+    const fresh = m.new_chat_members.filter((u: any) => !u.is_bot && noteJoin(chatId, Number(u.id), now)).map((u: any) => ({ id: Number(u.id), name: nameOf(u) }));
+    if (fresh.length) await welcome(chatId, fresh, now);
     return false;
   }
   const from = m.from;
   if (!from || from.is_bot || m.sender_chat || m.is_automatic_forward) return false;
   if (isTelegramOwner(from.id) || Number(from.id) === botId()) return false;
-  if (!isNewcomer(general, Number(from.id), now)) return false;
-  const flood = isFlood(general, Number(from.id), now);
+  if (!isNewcomer(chatId, Number(from.id), now)) return false;
+  const flood = isFlood(chatId, Number(from.id), now);
   if (hasLinkLike(m) || flood) {
-    await api('deleteMessage', { chat_id: general, message_id: m.message_id }).catch(() => {});
-    if (flood) await api('restrictChatMember', { chat_id: general, user_id: Number(from.id), permissions: { can_send_messages: false }, use_independent_chat_permissions: true, until_date: Math.floor(now / 1000) + FLOOD_MUTE_S }).catch(() => {});
+    await api('deleteMessage', { chat_id: chatId, message_id: m.message_id }).catch(() => {});
+    if (flood) await api('restrictChatMember', { chat_id: chatId, user_id: Number(from.id), permissions: { can_send_messages: false }, use_independent_chat_permissions: true, until_date: Math.floor(now / 1000) + FLOOD_MUTE_S }).catch(() => {});
     console.log(`[community] removed ${flood ? 'flood' : 'link'} from newcomer ${mask(Number(from.id))}`);
     return true;
   }
@@ -254,12 +275,13 @@ export async function onChatMemberUpdate(cm: any, channelId: number | null, now 
   const general = generalChatId();
   const isChannel = !!channelId && chatId === channelId;
   const isGeneral = !!general && chatId === general;
-  if (!isChannel && !isGeneral) return;
+  const isEnglish = isEnglishChat(chatId);
+  if (!isChannel && !isGeneral && !isEnglish) return;
   const nm = cm.new_chat_member || {}; const om = cm.old_chat_member || {};
   const user = nm.user || om.user;
   if (!user?.id) return;
   const wasAdmin = ADMIN_STATUSES.includes(om.status); const isAdmin = ADMIN_STATUSES.includes(nm.status);
-  if (isGeneral && !user.is_bot) {
+  if ((isGeneral || isEnglish) && !user.is_bot) {
     const wasIn = IN_STATUSES.includes(om.status); const isIn = IN_STATUSES.includes(nm.status);
     if (!wasIn && isIn && !isAdmin && noteJoin(chatId, Number(user.id), now)) await welcome(chatId, [{ id: Number(user.id), name: nameOf(user) }], now);
     if (isAdmin) forgetNewcomer(chatId, Number(user.id));

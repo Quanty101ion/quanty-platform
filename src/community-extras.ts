@@ -22,7 +22,7 @@ import { isTelegramOwner } from './auth.ts';
 import { onShutdown, shutdownStarted } from './shutdown.ts';
 import { logError } from './net.ts';
 import { onArtPublished } from './features.ts';
-import { generalChatId, adminChatId, GENERAL_PERMISSIONS } from './community-chats.ts';
+import { generalChatId, adminChatId, GENERAL_PERMISSIONS, isEnglishChat, isCommunityChat, languageNote, EN_CHAT_INVITE, RU_CHAT_INVITE, ENGLISH_CHAT_ID } from './community-chats.ts';
 import { formatRuleList } from './chat-rules.ts';
 import { themeByCalendar, type ThemeKey } from './season-theme.ts';
 import { parseWeekTopAt, slotOnOrBefore, weekKeyFrom } from './weektop.ts';
@@ -81,14 +81,20 @@ const NO_PERMS = {
   can_send_video_notes: false, can_send_voice_notes: false, can_send_polls: false, can_send_other_messages: false,
   can_add_web_page_previews: false, can_invite_users: false, can_pin_messages: false, can_change_info: false,
 };
-export const captchaHtml = (u: { id: number; name: string }, secs: number) =>
-  `🤖 <a href="tg://user?id=${u.id}">${h(u.name || 'друг')}</a>, нажми кнопку в течение ${Math.round(secs / 60 * 10) / 10 || 1} мин., иначе тебя уберут из чата (потом можно зайти снова).\n\n🇬🇧 Press the button within ${Math.round(secs / 60 * 10) / 10 || 1} min or you will be removed from the chat (you can rejoin).`;
+export const captchaHtml = (u: { id: number; name: string }, secs: number, chatId = 0) => {
+  const mins = Math.round(secs / 60 * 10) / 10 || 1;
+  const who = `<a href="tg://user?id=${u.id}">${h(u.name || 'друг')}</a>`;
+  const note = languageNote(chatId);
+  if (isEnglishChat(chatId)) {
+    return `🤖 ${who}, press the button within ${mins} min or you will be removed from the chat (you can rejoin).\n\n🇷🇺 ${who}, нажми кнопку в течение ${mins} мин., иначе тебя уберут из чата (потом можно зайти снова).\n\n${note}`;
+  }
+  return `🤖 ${who}, нажми кнопку в течение ${mins} мин., иначе тебя уберут из чата (потом можно зайти снова).\n\n🇬🇧 Press the button within ${mins} min or you will be removed from the chat (you can rejoin).\n\n${note}`;
+};
 
 /** A real person joined the general chat: mute and ask. Returns true when a captcha was started. */
 export async function captchaOnJoin(chatId: number, user: any, now = Date.now()): Promise<boolean> {
   if (!(captchaOn() || raidActive('tg', now)) || !user?.id || user.is_bot) return false;
-  const general = generalChatId();
-  if (!general || chatId !== general) return false;
+  if (!isCommunityChat(chatId)) return false;
   const uid = Number(user.id);
   if (isTelegramOwner(uid) || uid === botId()) return false;
   const ins = db.prepare('INSERT OR IGNORE INTO chat_captcha (chat_id, user_id, msg_id, deadline) VALUES (?, ?, NULL, ?)').run(chatId, uid, now + captchaSeconds() * 1000);
@@ -99,7 +105,7 @@ export async function captchaOnJoin(chatId: number, user: any, now = Date.now())
     console.log('[captcha] cannot restrict a new member: ' + String(r?.description || 'failed').slice(0, 80));
     return false;
   }
-  const m = await send(chatId, captchaHtml({ id: uid, name: nameOf(user) }, captchaSeconds()), {
+  const m = await send(chatId, captchaHtml({ id: uid, name: nameOf(user) }, captchaSeconds(), chatId), {
     reply_markup: { inline_keyboard: [[{ text: "✅ Я не бот | I'm not a bot", callback_data: `cap:${uid}` }]] },
   });
   const mid = m?.ok ? Number(m.result?.message_id) : null;
@@ -163,7 +169,8 @@ export function parseLinks(raw: string | null | undefined): { title: string; url
 const extraLinks = () => [...parseLinks(process.env.RULES_LINKS), ...parseLinks(kvGet('rules.extra'))].slice(0, 6);
 
 export function rulesHtml(): string {
-  return `📌 <b>Правила чата Quanty family</b>\n${formatRuleList('ru')}\n\n👇 Наши места ниже.\n\n🇬🇧 <b>Quanty family chat rules</b>\n${formatRuleList('en')}\n\n👇 Our places are below.`;
+  const note = languageNote(generalChatId() || 0);
+  return `📌 <b>Правила чата Quanty family</b>\n${formatRuleList('ru')}\n\n${note}\n\n👇 Наши места ниже.\n\n🇬🇧 <b>Quanty family chat rules</b>\n${formatRuleList('en')}\n\n👇 Our places are below.`;
 }
 
 async function publicLink(chatId: number): Promise<string | null> {
@@ -181,6 +188,7 @@ export async function rulesKeyboard(channelId: number | null, channelUsername: s
   const gid = generalChatId();
   const g = gid ? await publicLink(gid) : null;
   if (g) rows.push({ text: '💬 Общий чат | General chat', url: g });
+  rows.push({ text: '🇬🇧 English chat', url: EN_CHAT_INVITE });
   rows.push(...extraLinks().map(l => ({ text: l.title, url: l.url })));
   const kb: { text: string; url: string }[][] = [];
   for (let i = 0; i < rows.length; i += 2) kb.push(rows.slice(i, i + 2));
@@ -522,7 +530,17 @@ export async function raidTick(now = Date.now()) {
 /** A message of the general chat that the guard did not remove. Returns true when it was a command we answered. */
 export async function extrasMessage(m: any, channel: { id: number; username?: string | null } | null, now = Date.now()): Promise<boolean> {
   const general = generalChatId();
-  if (!general || m?.chat?.id !== general) return false;
+  const chatId = Number(m?.chat?.id);
+  if (isEnglishChat(chatId)) {
+    try {
+      if (Array.isArray(m.new_chat_members)) {
+        for (const u of m.new_chat_members) { if (!u?.is_bot && u?.id) { recordEvent('join', now, Number(u.id)); await raidJoin(String(u.id), now); } if (await antispamJoin(chatId, u, now)) continue; await captchaOnJoin(chatId, u, now); }
+      }
+      if (m.left_chat_member?.id) captchaForget(chatId, Number(m.left_chat_member.id));
+    } catch (e) { logError('community-extras', e); }
+    return false;
+  }
+  if (!general || chatId !== general) return false;
   try {
     if (Array.isArray(m.new_chat_members)) {
       for (const u of m.new_chat_members) { if (!u?.is_bot && u?.id) { recordEvent('join', now, Number(u.id)); await raidJoin(String(u.id), now); } if (await antispamJoin(general, u, now)) continue; await captchaOnJoin(general, u, now); }
@@ -559,15 +577,15 @@ export async function extrasMessage(m: any, channel: { id: number; username?: st
 
 /** chat_member update: join -> captcha; leave -> forget. */
 export async function extrasChatMember(cm: any, now = Date.now()): Promise<void> {
-  const general = generalChatId();
-  if (!general || Number(cm?.chat?.id) !== general) return;
+  const chatId = Number(cm?.chat?.id);
+  if (!isCommunityChat(chatId)) return;
   const nm = cm.new_chat_member || {}, om = cm.old_chat_member || {};
   const user = nm.user || om.user;
   if (!user?.id) return;
   const IN = ['member', 'restricted', 'administrator', 'creator'];
   try {
-    if (!IN.includes(om.status) && nm.status === 'member') { if (!user.is_bot) { recordEvent('join', now, Number(user.id)); await raidJoin(String(user.id), now); } if (await antispamJoin(general, user, now)) return; await captchaOnJoin(general, user, now); }
-    if (['left', 'kicked'].includes(nm.status)) captchaForget(general, Number(user.id));
+    if (!IN.includes(om.status) && nm.status === 'member') { if (!user.is_bot) { recordEvent('join', now, Number(user.id)); await raidJoin(String(user.id), now); } if (await antispamJoin(chatId, user, now)) return; await captchaOnJoin(chatId, user, now); }
+    if (['left', 'kicked'].includes(nm.status)) captchaForget(chatId, Number(user.id));
   } catch (e) { logError('captcha', e); }
 }
 

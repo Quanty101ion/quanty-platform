@@ -79,7 +79,7 @@ test('rules: posted with URL buttons, pinned, old one removed, extra links from 
   const sent = used('sendMessage')[0].body;
   assert.ok(sent.text.indexOf('Правила') < sent.text.indexOf('rules'));
   const urls = sent.reply_markup.inline_keyboard.flat().map((b: any) => b.url);
-  assert.deepStrictEqual(urls, ['https://t.me/qchan', 'https://t.me/+abc', 'https://example.com', 'https://discord.gg/zzz']);
+  assert.deepStrictEqual(urls, ['https://t.me/qchan', 'https://t.me/+abc', 'https://t.me/+Na3d0QBU4ZUxODky', 'https://example.com', 'https://discord.gg/zzz']);
   assert.strictEqual(used('pinChatMessage').length, 1);
   calls = [];
   await x.ownerExtrasCommand('/rules', { id: -1002, username: 'qchan' });
