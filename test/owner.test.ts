@@ -30,7 +30,7 @@ test('non-owner /status and /tasks look like unknown commands', () => {
 
 test('owner /status and /tasks are answered', () => {
   const status = buildReplies({ message: { text: '/status', chat: { id: 6346641244 }, from: { id: 6346641244 } } }, 'https://ex.test').filter(c => !c.optional);
-  assert.match(String(status[0].text), /Ноутбук/);
+  assert.match(String(status[0].text), /ПК/);
   assert.strictEqual(status[0].parse_mode, 'HTML');
   const tasks = buildReplies({ message: { text: '/tasks', chat: { id: 6346641244 }, from: { id: 6346641244 } } }, 'https://ex.test').filter(c => !c.optional);
   assert.match(String(tasks[0].text), /Задач/);

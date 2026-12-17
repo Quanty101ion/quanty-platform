@@ -191,7 +191,7 @@ test('Discord: /vote buttons with percentages and dc:<id> keys; owner-only /stat
     assert.strictEqual(r.ephemeral, true); assert.match(r.content, /Не знаю такую команду/);
   }
   const st: any = await dl.handleCommand({ name: 'status', userId: '555', userName: 'owner' }, deps);
-  assert.match(st.content, /Ноутбук/);
+  assert.match(st.content, /ПК/);
   assert.strictEqual(dl.crosspostChannelId(), null);
   const sc1: any = await dl.handleCommand({ name: 'setchannel', userId: '555', userName: 'o', channelId: '9001', currentChannelId: '1' }, deps);
   assert.match(sc1.content, /9001/); assert.strictEqual(dl.crosspostChannelId(), '9001');

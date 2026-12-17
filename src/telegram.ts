@@ -127,7 +127,7 @@ export const PUBLIC_COMMANDS = [
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'chat_member', 'message_reaction', 'message_reaction_count', 'poll'];
 export const OWNER_COMMANDS = [
   ...PUBLIC_COMMANDS,
-  { command: 'status', description: 'Статус ноутбука' },
+  { command: 'status', description: 'Статус ПК' },
   { command: 'tasks', description: 'Список задач' },
   { command: 'orders', description: 'Заказы арта' },
   { command: 'stats', description: 'Статистика голосов за неделю' },
@@ -292,7 +292,7 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
         `${startIntro(u.message.from?.first_name, owner)}\n\n` +
         (isPrivate ? `${startSubscribeNote(payload)}\n${startIntroEn(u.message.from?.first_name, owner)}\n\n` : '') +
         (owner
-          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n🎨 /orders — заказы арта\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n🔨 /ban, /mute, /kick, /bans, /whois — порядок в чатах\n📱 Всё это есть и в Mini App</blockquote>`
+          ? `Здесь можно голосовать за арты, смотреть статус ПК и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n🖥️ /status — статус ПК\n📋 /tasks — задачи\n🎨 /orders — заказы арта\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n🔨 /ban, /mute, /kick, /bans, /whois — порядок в чатах\n📱 Всё это есть и в Mini App</blockquote>`
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🎨 Заказать арт — в Mini App\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
