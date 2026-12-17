@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
 <div class="splash" id="splash" aria-hidden="true"><div class="core">
-  <div class="head"><div class="ava"><img src="/static/quanty-bot.png" width="512" height="512" alt="" decoding="async"></div><div><div class="word">Кванти</div><div class="sptag">quantum art · v1</div></div></div>
+  <div class="head"><img class="spmascot" src="/static/mascot-still.webp?v=1" width="118" height="237" alt="" decoding="async"><div class="ava" style="display:none"><img src="/static/quanty-bot.png" width="512" height="512" alt="" decoding="async"></div><div><div class="word">Кванти</div><div class="sptag">quantum art · v1</div></div></div>
   <div class="pct"><span id="spPct">0</span><small>%</small></div>
   <div class="bar"><i id="spBar"></i></div>
   <div class="log" id="spLog"></div>
@@ -28,7 +28,9 @@
 </div></div>
 <script>(function(){
 if(/[?&]nosplash/.test(location.search)){document.getElementById('splash').remove();return;}
-var reduce=matchMedia('(prefers-reduced-motion:reduce)').matches, DUR=reduce?450:1900, HARD=3500;
+try{if(sessionStorage.getItem('quanty-launch')==='1'){document.getElementById('splash').remove();return;}sessionStorage.setItem('quanty-launch','1');}catch(e){}
+document.getElementById('splash').addEventListener('pointerdown',function(e){ if(e.target.closest&&e.target.closest('button'))return; var s=document.getElementById('splash'); if(s){s.classList.add('out');setTimeout(function(){s.remove();},300);} });
+var reduce=matchMedia('(prefers-reduced-motion:reduce)').matches, DUR=reduce?450:1200, HARD=3500;
 var steps=[[0,'init quanty.core'],[18,'verifying initData'],[38,'connecting laptop'],[58,'loading votes'],[78,'rendering art'],[96,'handshake']];
 var pctEl=document.getElementById('spPct'),bar=document.getElementById('spBar'),log=document.getElementById('spLog'),sp=document.getElementById('splash');
 var FZ=+(new URLSearchParams(location.search).get('sfreeze')||0),lastPct=-1,t0=performance.now(),dataReady=false,shown=0,done=false,cur=null;
@@ -735,4 +737,6 @@ if (window.QI) QI.onChange(function () {
 });
 load(); setInterval(load, 20000);
 </script>
+<script src="/static/fx.js" defer></script>
+<script src="/static/mascot.js" defer></script>
 </body></html>
