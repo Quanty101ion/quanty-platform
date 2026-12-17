@@ -1,5 +1,5 @@
 /* Animated chibi Кванти mascot for the Mini App and the website (Ludo.ai sprites, see scripts/mascot-atlas).
-   Bottom-right corner above the Mini App nav, idle with random blinks, happy bounce on the first open and on tap,
+   Placed in normal flow (Mini App: right side of the header title row; website: footer, above the social links), never over content. idle with random blinks, happy bounce on the first open and on tap,
    falls asleep after 60 s without interaction and wakes on any interaction. Hidden with the small × (localStorage
    quanty-mascot = off; can be turned back on in Профиль / the site header). prefers-reduced-motion: one static frame.
    Pauses in a hidden tab. No sounds, no bubbles. Any failure just leaves the page without the mascot. */
@@ -16,8 +16,8 @@
   function store(op, v) { try { if (op === 'get') return localStorage.getItem(KEY); localStorage.setItem(KEY, v); } catch (e) {} return null; }
   function lang() { return root.lang === 'en' || (window.QI && QI.lang === 'en') ? 'en' : 'ru'; }
   var T = {
-    ru: { pet: 'Кванти — нажми, чтобы порадовать', hide: 'Скрыть маскота', show: 'Показать маскота Кванти', label: 'Маскот Кванти', lead: 'Анимированный чиби в углу страницы' },
-    en: { pet: 'Kvanti — tap to make him happy', hide: 'Hide the mascot', show: 'Show the Kvanti mascot', label: 'Kvanti mascot', lead: 'Animated chibi in the corner of the page' }
+    ru: { pet: 'Кванти — нажми, чтобы порадовать', hide: 'Скрыть маскота', show: 'Показать маскота Кванти', label: 'Маскот Кванти', lead: 'Анимированный чиби в шапке Mini App' },
+    en: { pet: 'Kvanti — tap to make him happy', hide: 'Hide the mascot', show: 'Show the Kvanti mascot', label: 'Kvanti mascot', lead: 'Animated chibi in the Mini App header' }
   };
   function t(k) { return T[lang()][k]; }
   function reduced() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
@@ -31,15 +31,16 @@
     if (d.getElementById('qmStyle')) return;
     var s = d.createElement('style'); s.id = 'qmStyle';
     s.textContent =
-      '.qm{position:fixed;z-index:19;right:calc(6px + env(safe-area-inset-right,0px) + var(--tg-safe-right,0px));' +
-      'bottom:calc(var(--nav-h,68px) + 6px + env(safe-area-inset-bottom,0px) + var(--tg-safe-bottom,0px));width:var(--qm-w,84px);height:var(--qm-h,134px);' +
-      'pointer-events:none;opacity:0;transform:translateY(14px) scale(.96);transition:opacity .35s ease,transform .35s cubic-bezier(.2,.8,.2,1)}' +
-      '.qm.qm-site{bottom:calc(10px + env(safe-area-inset-bottom,0px));--qm-w:92px;--qm-h:146px}' +
+      // In normal page flow, never floating over content: Mini App header (right side of the title row),
+      // website footer (its own spot above the social links).
+      '.qm{position:relative;flex:none;align-self:center;width:var(--qm-w,46px);height:var(--qm-h,74px);margin:0 2px 0 6px;' +
+      'pointer-events:none;opacity:0;transform:translateY(6px) scale(.96);transition:opacity .35s ease,transform .35s cubic-bezier(.2,.8,.2,1)}' +
+      '.qm.qm-site{--qm-w:70px;--qm-h:112px;margin:4px auto 0}' +
       '.qm.in{opacity:1;transform:none}' +
       '.qm canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:auto;cursor:pointer;touch-action:manipulation;filter:drop-shadow(0 6px 10px rgba(8,3,20,.45))}' +
       ':root[data-scheme="light"] .qm canvas{filter:drop-shadow(0 5px 8px rgba(80,40,140,.28))}' +
       '.qm canvas:focus-visible{outline:2px solid var(--accent,#a855f7);outline-offset:2px;border-radius:14px}' +
-      '.qm-x{position:absolute;top:-2px;right:-2px;width:22px;height:22px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:14px;line-height:1;' +
+      '.qm-x{position:absolute;top:-4px;right:-12px;width:20px;height:20px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:14px;line-height:1;' +
       'color:var(--muted,#a99bd0);background:var(--card,rgba(28,17,46,.72));border:1px solid var(--line2,rgba(168,85,247,.42));box-shadow:none;pointer-events:auto;opacity:0;transition:opacity .2s}' +
       '.qm:hover .qm-x,.qm:focus-within .qm-x,.qm.touch .qm-x{opacity:.85}' +
       '@media (hover:none){.qm .qm-x{opacity:.7}}' +
@@ -50,8 +51,8 @@
       '.qm-toggle{flex:none;width:38px;height:38px;padding:3px;border-radius:12px;background:var(--card,rgba(28,17,46,.72));border:1px solid var(--line2,rgba(168,85,247,.42));box-shadow:none;display:grid;place-items:center;overflow:hidden}' +
       '.qm-toggle img{width:100%;height:100%;object-fit:contain;object-position:center top;transition:opacity .2s,filter .2s}' +
       '.qm-toggle[aria-pressed="false"] img{opacity:.4;filter:grayscale(1)}' +
-      '@media (max-width:380px){.qm{--qm-w:74px;--qm-h:118px}}' +
-      '@media (max-height:480px){.qm{--qm-w:64px;--qm-h:102px}}' +
+      '@media (max-width:380px){.qm{--qm-w:42px;--qm-h:67px}.qm.qm-site{--qm-w:62px;--qm-h:99px}}' +
+      '@media (max-height:480px){.qm:not(.qm-site){--qm-w:38px;--qm-h:60px}}' +
       '@media (prefers-reduced-motion:reduce){.qm{transition:none}}';
     d.head.appendChild(s);
   }
@@ -69,7 +70,9 @@
     box = d.createElement('div'); box.className = 'qm' + (site ? ' qm-site' : ''); box.id = 'qMascot';
     cv = d.createElement('canvas'); cv.setAttribute('role', 'button'); cv.tabIndex = 0; cv.setAttribute('aria-label', t('pet'));
     var x = d.createElement('button'); x.type = 'button'; x.className = 'qm-x'; x.setAttribute('aria-label', t('hide')); x.title = t('hide'); x.textContent = '\u00d7';
-    box.appendChild(cv); box.appendChild(x); d.body.appendChild(box);
+    box.appendChild(cv); box.appendChild(x);
+    var host = site ? d.querySelector('.pf-foot') : d.querySelector('#app > header.top .top-row');
+    if (site && host) host.insertBefore(box, host.firstChild); else if (host) host.appendChild(box); else d.body.appendChild(box);
     ctx = cv.getContext('2d');
     cv.addEventListener('click', function () { pet(); });
     cv.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pet(); } });
