@@ -21,7 +21,7 @@ const publicCommands = [
 ];
 const ownerCommands = [
   ...publicCommands,
-  { command: 'status', description: 'Статус ноутбука' },
+  { command: 'status', description: 'Статус ПК' },
   { command: 'tasks', description: 'Список задач' },
   { command: 'orders', description: 'Заказы арта' },
   { command: 'weektop', description: 'Топ артов недели: предпросмотр, /weektop now — опубликовать' },

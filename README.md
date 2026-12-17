@@ -7,7 +7,7 @@
 | Веб-дашборд (тёмная фиолетовая тема) | `/` |
 | Telegram Mini App | `/app` |
 | Telegram-бот @Quanty101bot (webhook) | `POST /tg/webhook` |
-| API ноутбука | `POST /api/heartbeat` (заголовок `X-Laptop-Key`) |
+| API ПК | `POST /api/heartbeat` (заголовок `X-Laptop-Key`) |
 | Discord-бот | `src/discord.ts`, включается только при `DISCORD_BOT_TOKEN` |
 
 Хранилище — SQLite (`node:sqlite`) на Railway volume `/data`.
@@ -271,7 +271,7 @@
 
 Характер: `src/persona.ts`, шаблоны без LLM. Хитрый лис Кванти, приветствие по времени суток (Екатеринбург), обращение по имени, «хозяин/создатель» для владельца, сезонные нотки (1.12–15.01 новогодние). В личке бот отвечает на обычный текст (привет, спасибо, как дела, спокойной ночи и т. п.).
 
-## Ноутбук
+## ПК
 
 См. [agent/README.md](agent/README.md) — скрипт `agent/laptop-heartbeat.ps1`.
 
@@ -296,7 +296,7 @@ node scripts/restore-sqlite.mjs ./data/backups/quanty-ГГГГММДД-ЧЧММ�
 
 ## Доступ
 
-Голосовать и смотреть итоги могут все. Статус ноутбука, задачи и управление голосованием — только владелец: в боте по `OWNER_TELEGRAM_ID`, в Mini App по проверенному `initData`, на веб-дашборде после ввода `ADMIN_TOKEN`.
+Голосовать и смотреть итоги могут все. Статус ПК, задачи и управление голосованием — только владелец: в боте по `OWNER_TELEGRAM_ID`, в Mini App по проверенному `initData`, на веб-дашборде после ввода `ADMIN_TOKEN`.
 
 ## Статистика каналов (владелец)
 

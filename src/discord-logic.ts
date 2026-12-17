@@ -18,7 +18,7 @@ export const COMMANDS = [
   { name: 'vote', ...T('Голосование за следующий арт Кванти', 'Vote for the next Quanty art') },
   { name: 'idea', ...T('Предложить идею арта', 'Suggest an art idea'), options: [{ type: 3, name: 'text', ...T(`Идея (до ${IDEA.max} символов)`, `Idea (up to ${IDEA.max} characters)`), required: true, max_length: IDEA.max }] },
   { name: 'stats', ...T('Статистика голосов за неделю', 'Votes this week') },
-  { name: 'status', ...T('Статус ноутбука (только владелец)', 'Laptop status (owner only)') },
+  { name: 'status', ...T('Статус ПК (только владелец)', 'PC status (owner only)') },
   { name: 'tasks', ...T('Список задач (только владелец)', 'Task list (owner only)') },
   { name: 'rank', ...T('Мой уровень, XP и достижения', 'My level, XP and achievements'), options: [{ type: 6, name: 'user', ...T('Чей профиль (по умолчанию твой)', 'Whose profile (yours by default)'), required: false }] },
   { name: 'top', ...T('Таблица лидеров', 'Leaderboard'), options: [{ type: 3, name: 'period', ...T('Неделя или всё время', 'Week or all time'), required: false, choices: [{ ...choiceName('неделя', 'week'), value: 'week' }, { ...choiceName('всё время', 'all time'), value: 'all' }] }] },
