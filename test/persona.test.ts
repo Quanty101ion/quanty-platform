@@ -44,8 +44,8 @@ test('bot: private free text gets a live answer, owner is recognised by id only'
   assert.match(String(r[0].text), /Кванти|Обращайся/);
   const fake = buildReplies({ message: { message_id: 2, text: 'спасибо', chat: { id: 9, type: 'private' }, from: { id: 9, first_name: 'Q', username: 'quanty' } } }, 'https://ex.test').filter(c => !c.optional);
   assert.doesNotMatch(String(fake[0].text), /хозя|создател/i);
-  const start = buildReplies({ message: { message_id: 3, text: '/start', chat: { id: OWNER, type: 'private' }, from: { id: OWNER, first_name: 'Q' } } }, 'https://ex.test').find(c => c.method === 'sendPhoto')!;
-  assert.match(String(start.caption), /\/ban/);
+  const start = buildReplies({ message: { message_id: 3, text: '/start', chat: { id: OWNER, type: 'private' }, from: { id: OWNER, first_name: 'Q' } } }, 'https://ex.test').find(c => c.method === 'sendMessage' && c.reply_markup)!;
+  assert.match(JSON.stringify(start.reply_markup), /mn:a:mod/, 'owner gets the admin menu');
   // group chatter is not answered
   assert.deepStrictEqual(buildReplies({ message: { message_id: 4, text: 'привет', chat: { id: -5, type: 'supergroup' }, from: { id: 9 } } }, 'https://ex.test'), []);
 });
