@@ -23,7 +23,7 @@ test('webhook replies: burst notice once, duplicates and cooldown stay quiet', a
   assert.strictEqual(first?.method, 'sendMessage');
   assert.strictEqual(await handleUpdate(msg(1, '/start'), 'https://ex.test'), null);
   const second = await handleUpdate(msg(2, '/start'), 'https://ex.test');
-  assert.strictEqual(second?.method, 'sendPhoto');
+  assert.strictEqual(second?.method, 'sendMessage'); // private /start is now the text main menu
   const dup = await handleUpdate(msg(3, '/vote'), 'https://ex.test');
   assert.strictEqual(dup, null);
   const notice = await handleUpdate(msg(4, '/idea'), 'https://ex.test');
