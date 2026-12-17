@@ -85,7 +85,8 @@ function Get-QuantyStatus {
   }
   if (-not $gpus) { Get-CimInstance Win32_VideoController | ForEach-Object { if ($_.Name) { $gpus += @{ name = $_.Name } } } }
   $disks = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
-    if ($_.Size) { @{ name = $_.DeviceID; freeGB = [math]::Round($_.FreeSpace / 1GB, 1); totalGB = [math]::Round($_.Size / 1GB, 1) } }
+    # Skip small fixed volumes such as the ~1 GB 'Windows RE tools' recovery partition (T:)
+    if ($_.Size -and $_.Size -ge 20GB) { @{ name = $_.DeviceID; freeGB = [math]::Round($_.FreeSpace / 1GB, 1); totalGB = [math]::Round($_.Size / 1GB, 1) } }
   }
   $totalGB = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
   $freeGB  = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
