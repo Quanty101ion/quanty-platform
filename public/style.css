@@ -446,3 +446,6 @@ html[data-season] .top{border-bottom-color:var(--season-glow)}
 .intake-pill.open{color:#86efac;border-color:rgba(134,239,172,.5)}
 #tab-order select:disabled,#tab-order textarea:disabled,#tab-order input:disabled,#orderSend:disabled{opacity:.55;cursor:not-allowed;filter:grayscale(.4)}
 #orderSend:disabled{box-shadow:none}
+
+/* launch splash: chibi Kvanti next to the name (mascot.js / fx.js add the rest) */
+.splash .spmascot{height:84px;width:auto;flex:none;filter:drop-shadow(0 0 18px rgba(168,85,247,.6))}
