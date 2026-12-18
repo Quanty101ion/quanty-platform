@@ -191,7 +191,7 @@ test('Discord: /vote buttons with percentages and dc:<id> keys; owner-only /stat
     assert.strictEqual(r.ephemeral, true); assert.match(r.content, /Не знаю такую команду/);
   }
   const st: any = await dl.handleCommand({ name: 'status', userId: '555', userName: 'owner' }, deps);
-  assert.match(st.content, /Ноутбук/);
+  assert.match(st.content, /ПК/);
   assert.strictEqual(dl.crosspostChannelId(), null);
   const sc1: any = await dl.handleCommand({ name: 'setchannel', userId: '555', userName: 'o', channelId: '9001', currentChannelId: '1' }, deps);
   assert.match(sc1.content, /9001/); assert.strictEqual(dl.crosspostChannelId(), '9001');
@@ -214,11 +214,9 @@ test('/start in a private chat stores a DM subscriber (id, username, name, start
   db.exec('DELETE FROM subscribers');
   const from = { id: 501, first_name: 'Тигр', last_name: 'Gold', username: 'TigersGold' };
   const r = start('/start channel', from);
-  const photo = r.find(c => c.method === 'sendPhoto')!;
-  assert.match(String(photo.caption), /Готово/);
-  assert.match(String(photo.caption), /You're subscribed/);
-  assert.match(String(photo.caption), /invite you back/);
-  assert.ok(String(photo.caption).length <= 1024);
+  const photo = r.find(c => c.method === 'sendMessage' && c.reply_markup)!;
+  assert.match(String(photo.text), /Готово/);
+  assert.ok(String(photo.text).length <= 1024);
   const row = f.getSubscriber(501)!;
   assert.strictEqual(row.user_id, 501);
   assert.strictEqual(row.username, 'TigersGold');
@@ -242,10 +240,9 @@ test('/start without payload and /start vote also subscribe in private chats; gr
   assert.strictEqual(plain.source, 'start');
   assert.strictEqual(plain.username, 'anya');
   assert.strictEqual(plain.name, 'Аня');
-  const cap = replies({ message: { message_id: 1, text: '/start', chat: { id: 502, type: 'private' }, from: { id: 502, first_name: 'Аня' } } }).find(c => c.method === 'sendPhoto')!;
-  assert.match(String(cap.caption), /Подписка на личку включена/);
-  assert.match(String(cap.caption), /You're subscribed to DMs/);
-  assert.ok(String(cap.caption).length <= 1024);
+  const cap = replies({ message: { message_id: 1, text: '/start', chat: { id: 502, type: 'private' }, from: { id: 502, first_name: 'Аня' } } }).find(c => c.method === 'sendMessage' && c.reply_markup)!;
+  assert.match(String(cap.text), /Уведомления об артах — включены/);
+  assert.ok(String(cap.text).length <= 1024);
   replies({ message: { message_id: 1, text: '/start vote', chat: { id: 503, type: 'private' }, from: { id: 503, first_name: 'Боря' } } });
   assert.strictEqual(f.getSubscriber(503)!.source, 'vote');
   replies({ message: { message_id: 1, text: '/start channel', chat: { id: -9, type: 'supergroup' }, from: { id: 504, first_name: 'Группа', username: 'grp' } } });

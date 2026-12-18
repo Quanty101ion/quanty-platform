@@ -31,7 +31,7 @@ if(/[?&]nosplash/.test(location.search)){document.getElementById('splash').remov
 try{if(sessionStorage.getItem('quanty-launch')==='1'){document.getElementById('splash').remove();return;}sessionStorage.setItem('quanty-launch','1');}catch(e){}
 document.getElementById('splash').addEventListener('pointerdown',function(e){ if(e.target.closest&&e.target.closest('button'))return; var s=document.getElementById('splash'); if(s){s.classList.add('out');setTimeout(function(){s.remove();},300);} });
 var reduce=matchMedia('(prefers-reduced-motion:reduce)').matches, DUR=reduce?450:1200, HARD=3500;
-var steps=[[0,'init quanty.core'],[18,'verifying initData'],[38,'connecting laptop'],[58,'loading votes'],[78,'rendering art'],[96,'handshake']];
+var steps=[[0,'init quanty.core'],[18,'verifying initData'],[38,'connecting pc'],[58,'loading votes'],[78,'rendering art'],[96,'handshake']];
 var pctEl=document.getElementById('spPct'),bar=document.getElementById('spBar'),log=document.getElementById('spLog'),sp=document.getElementById('splash');
 var FZ=+(new URLSearchParams(location.search).get('sfreeze')||0),lastPct=-1,t0=performance.now(),dataReady=false,shown=0,done=false,cur=null;
 window.splashDataReady=function(){dataReady=true;};
@@ -181,7 +181,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
     </div>
   </section>
 
-  <section class="tab" id="tab-status"><div class="card"><h2><i data-px="laptop"></i> <span data-i18n="status.title">Ноутбук</span></h2><div id="status" style="margin-top:10px"></div></div></section>
+  <section class="tab" id="tab-status"><div class="card"><h2><i data-px="monitor"></i> <span data-i18n="status.title">ПК</span></h2><div id="status" style="margin-top:10px"></div></div></section>
   <section class="tab" id="tab-tasks"><div class="card"><h2><i data-px="tasks"></i> <span data-i18n="tasks.title">Задачи</span></h2><div id="tasks" style="margin-top:6px"></div></div></section>
   <section class="tab" id="tab-admin">
     <div class="card"><h2><i data-px="stats"></i> <span>Статистика каналов / Channel stats</span></h2><div id="ownerStats"></div><script src="/static/stats.js" defer></script></div>
@@ -253,7 +253,7 @@ if(FZ){for(var q=0;q<=FZ;q++){while(shown<steps.length&&steps[shown][0]<=q){addL
   <button data-tab="gallery"><i data-px="gallery"></i><span data-i18n="nav.gallery">Галерея</span></button>
   <button data-tab="order"><i data-px="spark"></i><span data-i18n="nav.order">Заказать</span></button>
   <button data-tab="profile"><i data-px="crown"></i><span data-i18n="nav.profile">Профиль</span></button>
-  <button data-tab="status" class="owner hidden"><i data-px="laptop"></i><span data-i18n="nav.status">Ноутбук</span></button>
+  <button data-tab="status" class="owner hidden"><i data-px="monitor"></i><span data-i18n="nav.status">ПК</span></button>
   <button data-tab="tasks" class="owner hidden"><i data-px="tasks"></i><span data-i18n="nav.tasks">Задачи</span></button>
   <button data-tab="admin" class="owner hidden"><i data-px="gear"></i><span data-i18n="nav.admin">Управление</span></button>
 </div></nav>

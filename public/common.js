@@ -72,7 +72,7 @@ function renderPoll(el, poll, opts = {}) {
 }
 function plural(n, a, b, c) { const m = Math.abs(n) % 100, k = m % 10; if (m > 10 && m < 20) return c; if (k > 1 && k < 5) return b; if (k === 1) return a; return c; }
 
-/* ---------- laptop status ---------- */
+/* ---------- PC status ---------- */
 function gaugeSvg(pct, label, sub) {
   const R = 34, C = 2 * Math.PI * R, p = Math.max(0, Math.min(100, Number(pct) || 0));
   const cls = p >= 92 ? 'bad' : p >= 80 ? 'warn' : '';

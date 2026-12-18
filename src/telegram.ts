@@ -21,6 +21,7 @@ import { newYearHtml, fortuneHtml } from './newyear.ts';
 import { moderationGate, isBlockedTelegram } from './moderation.ts';
 import { callApi } from './channel.ts';
 import { siteUrl } from './site.ts';
+import { startScreen, startMarkup, setSiteLink, setVoteRows, setHelpFn, isMenuCallback, menuCallback, menuInput, stripCustomEmoji, hasCustomEmoji } from './menu.ts';
 import { pick, startIntro, startIntroEn, startSubscribeNote, smallTalk, unknownCommandIntro, ownerName, IDEA_THANKS, IDEA_THANKS_OWNER, VOTE_THANKS, VOTE_THANKS_OWNER } from './persona.ts';
 
 /** Bot id is public (the part of the token before ':'). Enough for Ed25519 initData checks and webhook replies. */
@@ -102,6 +103,9 @@ const miniAppButton = (publicUrl: string, text = '🚀 Открыть Mini App')
 /** Website address for buttons: SITE_URL, else <public url>/portfolio. */
 export const siteLink = (publicUrl: string) => siteUrl({ ...process.env, PUBLIC_URL: process.env.PUBLIC_URL || publicUrl });
 const siteButton = (publicUrl: string) => [{ text: '🌐 Сайт / Website', url: siteLink(publicUrl) }];
+setSiteLink(siteLink);
+setVoteRows(() => voteKeyboard(null).inline_keyboard.map(r => r.map(b => ({ ...b, style: b.style as 'success' | undefined, callback_data: b.callback_data.replace(/^vote:/, 'mv:') }))));
+setHelpFn(owner => helpHtml(PUBLIC_COMMANDS, owner, OWNER_COMMANDS));
 
 type Call = { method: string; optional?: boolean } & Record<string, unknown>;
 
@@ -127,7 +131,7 @@ export const PUBLIC_COMMANDS = [
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'channel_post', 'my_chat_member', 'chat_member', 'message_reaction', 'message_reaction_count', 'poll'];
 export const OWNER_COMMANDS = [
   ...PUBLIC_COMMANDS,
-  { command: 'status', description: 'Статус ноутбука' },
+  { command: 'status', description: 'Статус ПК' },
   { command: 'tasks', description: 'Список задач' },
   { command: 'orders', description: 'Заказы арта' },
   { command: 'stats', description: 'Статистика голосов за неделю' },
@@ -288,16 +292,22 @@ export function buildReplies(u: any, publicUrl: string): Call[] {
         subscribe(fromId, { username: from?.username, name: [from?.first_name, from?.last_name].filter(Boolean).join(' '), source });
       }
       if (payload === 'vote') return voteReply();
+      if (isPrivate) {
+        // Main menu (Bot API 9.4 style): admin menu for the owner, user menu for everyone else. Chosen by numeric id.
+        const screen = startScreen(fromId, u.message.from?.first_name, owner, publicUrl, payload);
+        return [typing(), {
+          method: 'sendMessage', chat_id, text: screen.text, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
+          message_effect_id: EFFECT_CONFETTI, reply_markup: startMarkup(screen),
+        }, react('❤')];
+      }
       const caption =
         `${startIntro(u.message.from?.first_name, owner)}\n\n` +
-        (isPrivate ? `${startSubscribeNote(payload)}\n${startIntroEn(u.message.from?.first_name, owner)}\n\n` : '') +
         (owner
-          ? `Здесь можно голосовать за арты, смотреть статус ноутбука и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n💻 /status — статус ноутбука\n📋 /tasks — задачи\n🎨 /orders — заказы арта\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n🔨 /ban, /mute, /kick, /bans, /whois — порядок в чатах\n📱 Всё это есть и в Mini App</blockquote>`
+          ? `Здесь можно голосовать за арты, смотреть статус ПК и задачи.\n\n<blockquote expandable>🗳 /vote — голосуем за следующий арт\n🖥️ /status — статус ПК\n📋 /tasks — задачи\n🎨 /orders — заказы арта\n📊 /stats — голоса за неделю\n💡 /idea, 🔔 /subscribe\n📣 /channel, /postvote, /pin — канал\n🗓 фото с подписью → публикация по расписанию, /queue — очередь\n🏆 /weektop — топ артов за неделю\n🔨 /ban, /mute, /kick, /bans, /whois — порядок в чатах\n📱 Всё это есть и в Mini App</blockquote>`
           : `Здесь можно выбрать, какой арт Кванти будет следующим.\n\n<blockquote expandable>🗳 /vote — проголосовать\n💡 /idea — предложить идею арта\n🎨 Заказать арт — в Mini App\n🔔 /subscribe — уведомления о новых артах\n📱 Mini App — результаты и голосование в один тап</blockquote>`) +
         `\n<tg-spoiler>Подсказка: в Mini App всё выглядит ещё красивее 💜</tg-spoiler>`;
       return [typing('upload_photo'), {
         method: 'sendPhoto', chat_id, photo: `${publicUrl}/static/quanty-bot.png`, caption, parse_mode: 'HTML',
-        ...(isPrivate ? { message_effect_id: EFFECT_CONFETTI } : {}),
         reply_markup: { inline_keyboard: [miniAppButton(publicUrl), [{ text: '🗳 Голосовать', callback_data: 'open:vote', style: 'success' }], siteButton(publicUrl)] },
       }, react('❤')];
     }
@@ -476,7 +486,13 @@ export async function handleUpdate(u: any, publicUrl: string): Promise<Call | nu
   // owner moderation + silence for banned/muted users; runs before channel logic so it also works in groups
   const gated = await moderationGate(u, TOKEN ? callApi : null);
   if (gated) return deliver(gated);
+  if (u?.message) {
+    try { const mi = await menuInput(u.message, ideaOwnerCall); if (mi) return deliver(mi); } catch (e) { logError('menu', e); }
+  }
   if (TOKEN && await handleChannelUpdate(u)) return null;
+  if (u?.callback_query && isMenuCallback(u.callback_query.data)) {
+    try { return deliver(await menuCallback(u.callback_query, publicUrl)); } catch (e) { logError('menu', e); return deliver([{ method: 'answerCallbackQuery', callback_query_id: u.callback_query.id, text: 'Не получилось, попробуй /start' }]); }
+  }
   return deliver(buildReplies(u, publicUrl));
 }
 
@@ -491,6 +507,13 @@ async function deliver(calls: Call[]): Promise<Call | null> {
       const { message_effect_id, ...plain } = body;
       const r2 = await tg(method, plain);
       if (r2.ok) continue;
+    }
+    if (hasCustomEmoji(body) && !/not modified/i.test(String(r.description || ''))) {
+      const plain = stripCustomEmoji(body);
+      const r3 = await tg(method, plain);
+      if (r3.ok) continue;
+      if (method === 'sendPhoto') await tg('sendMessage', { chat_id: body.chat_id, text: String(plain.caption || ''), parse_mode: 'HTML', reply_markup: plain.reply_markup });
+      continue;
     }
     if (method === 'sendPhoto') {
       await tg('sendMessage', { chat_id: body.chat_id, text: String(body.caption || ''), parse_mode: 'HTML', reply_markup: body.reply_markup });
