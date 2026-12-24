@@ -32,7 +32,7 @@ test('sqlite waits for a busy database instead of failing at once', () => {
 });
 
 test('migration adds publishing columns and keeps existing rows', () => {
-  for (const name of ['x_url', 'discord_message_id', 'tg_views', 'tg_reactions', 'discord_reactions', 'stats_at', 'source']) {
+  for (const name of ['x_url', 'vk_url', 'vk_post_id', 'caption', 'discord_message_id', 'tg_views', 'tg_reactions', 'discord_reactions', 'stats_at', 'source']) {
     assert.ok(cols().includes(name), name);
   }
   const row = db.prepare('SELECT ts, sha, tg_message_id, tg_url, discord, x_url, source, tg_views FROM published_arts').get() as any;
