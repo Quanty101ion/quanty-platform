@@ -114,14 +114,17 @@ async function loadVk() {
 }
 async function loadVkBackfill(preview) {
   const box = document.getElementById('vkBackfill'); if (!box) return;
-  const j = preview || await fetch('/api/admin/vk/backfill', { headers: auth() }).then(r => r.json()).catch(() => ({}));
+  const j = preview || await fetch('/api/admin/vk/backfill?resolve=0', { headers: auth() }).then(r => r.json()).catch(() => ({}));
   const q = j.queue || {};
   box.textContent = 'Бэкафилл: ' + (j.count ?? '—') + ' без поста VK · готовы ' + (j.ready ?? '—') + ' · без картинки ' + (j.missingImage ?? '—') + ' · без подписи ' + (j.missingCaption ?? '—') + ' · очередь ' + (q.state || 'idle');
   const notes = (j.notes || []).map(n => '<p class="lead">' + esc(n) + '</p>').join('');
   const rows = (j.items || []).slice(0, 30).map(it => 't.me/Quanty_family/' + it.tgMessageId + ' · ' + (it.imageSource === 'hub' ? 'из Hub' : it.hasImage ? 'из канала' : 'нет картинки') + (it.caption ? '' : ' · нет подписи')).join('<br>');
   document.getElementById('vkBackfillList').innerHTML = notes + (rows ? '<p class="lead">' + rows + ((j.items || []).length > 30 ? '<br>…' : '') + '</p>' : '');
 }
-document.getElementById('vkBfPreview').onclick = () => loadVkBackfill();
+document.getElementById('vkBfPreview').onclick = async () => {
+  const j = await fetch('/api/admin/vk/backfill', { headers: auth() }).then(r => r.json()).catch(() => ({}));
+  loadVkBackfill(j);
+};
 document.getElementById('vkBfStart').onclick = async () => {
   if (!confirm('Запустить бэкафилл VK? Не больше 40 постов за 24 часа, пауза около 30 минут.')) return;
   const r = await fetch('/api/admin/vk/backfill/start', { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }) });

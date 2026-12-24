@@ -757,7 +757,7 @@ export const server = createServer(async (req, res) => {
         return r.ok ? json(res, 200, { ok: true, ...vkStatus() }) : json(res, 400, { error: r.error });
       }
       if (m === 'POST' && p === '/api/admin/vk/disconnect') { vkDisconnect(); return json(res, 200, { ok: true }); }
-      if (m === 'GET' && p === '/api/admin/vk/backfill') return json(res, 200, await previewVkBackfill());
+      if (m === 'GET' && p === '/api/admin/vk/backfill') return json(res, 200, await previewVkBackfill({ resolveChannel: url.searchParams.get('resolve') !== '0' }));
       if (m === 'POST' && p === '/api/admin/vk/backfill/start') {
         const body = await readBody(req, 4 * 1024).catch(() => ({}));
         if (body.confirm !== true) return json(res, 400, { error: 'Нужно подтверждение (confirm: true)' });

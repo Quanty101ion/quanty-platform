@@ -136,7 +136,14 @@ async function describe(messageId: number, resolveChannel: boolean): Promise<Bac
   let imageSource: BackfillItem['imageSource'] = hasImage ? 'hub' : '';
   let skip: string | undefined;
   const missing: string[] = [];
-  if (!hasImage && resolveChannel) {
+  const cached = db.prepare(`SELECT file_id, caption, error FROM vk_backfill WHERE tg_message_id = ?`).get(messageId) as { file_id: string; caption: string; error: string } | undefined;
+  if (!caption && cached?.caption) caption = vkCaption(cached.caption);
+  if (!hasImage && cached?.file_id) {
+    hasImage = true;
+    imageSource = 'channel';
+  }
+  if (!hasImage && cached?.error) skip = cached.error;
+  if (!hasImage && !skip && resolveChannel) {
     const got = await channelReader(messageId);
     if (got.ok) {
       hasImage = true;
@@ -147,8 +154,12 @@ async function describe(messageId: number, resolveChannel: boolean): Promise<Bac
         ON CONFLICT(tg_message_id) DO UPDATE SET file_id = CASE WHEN vk_backfill.file_id = '' THEN excluded.file_id ELSE vk_backfill.file_id END,
           caption = CASE WHEN vk_backfill.caption = '' THEN excluded.caption ELSE vk_backfill.caption END`)
         .run(messageId, hub?.published_id ?? null, got.fileId, got.caption, Date.now());
-    } else if (got.skip) skip = got.error;
-    else missing.push('image');
+    } else if (got.skip) {
+      skip = got.error;
+      db.prepare(`INSERT INTO vk_backfill (tg_message_id, published_id, status, error, updated_at) VALUES (?, ?, 'pending', ?, ?)
+        ON CONFLICT(tg_message_id) DO UPDATE SET error = excluded.error, updated_at = excluded.updated_at`)
+        .run(messageId, hub?.published_id ?? null, got.error.slice(0, 300), Date.now());
+    } else missing.push('image');
   } else if (!hasImage) {
     missing.push('image');
   }
@@ -170,12 +181,13 @@ function alreadyPosted(messageId: number): boolean {
 }
 
 /** Preview of the anchored range. Does not start the queue and does not post to VK. */
-export async function previewVkBackfill() {
+export async function previewVkBackfill(opts: { resolveChannel?: boolean } = {}) {
+  const resolveChannel = opts.resolveChannel !== false;
   const items: BackfillItem[] = [];
   const skipped: { tgMessageId: number; reason: string }[] = [];
   for (const id of backfillMessageIds()) {
     if (alreadyPosted(id)) continue;
-    const item = await describe(id, true);
+    const item = await describe(id, resolveChannel);
     if (item.skip) { skipped.push({ tgMessageId: id, reason: item.skip }); continue; }
     items.push(item);
   }

@@ -72,6 +72,13 @@ test('anchor ranges are 611-710 and 716-745, 130 posts, and preview does not sta
   assert.strictEqual(r.json.queue.state, 'idle');
   assert.strictEqual(await bf.runVkBackfillTick(), 'idle');
   assert.strictEqual(posted.length, 0);
+  let reads = 0;
+  bf._setVkChannelReader(async (id) => { reads++; return { ok: true, fileId: 'ch-' + id, caption: '', date: 0 }; });
+  const again = await bf.previewVkBackfill();
+  assert.strictEqual(again.count, 129);
+  assert.strictEqual(reads, 0, 'cached channel file ids and skips are reused');
+  const cheap = await bf.previewVkBackfill({ resolveChannel: false });
+  assert.strictEqual(cheap.queue.state, 'idle');
 });
 
 test('start posts oldest first with the channel caption, pause stops, and a Telegram post is not sent twice', async () => {
