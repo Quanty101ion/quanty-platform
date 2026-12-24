@@ -64,6 +64,38 @@ async function vkMethod(method: string, params: Record<string, string>, token: s
 
 export type VkPostOpts = { text?: string; force?: boolean };
 
+const VK_JPEG_QUALITY = 92;
+const VK_MAX_SIDE = 2560;
+
+type Sharp = typeof import('sharp').default;
+let sharpMod: Sharp | null | undefined;
+async function loadSharp(): Promise<Sharp | null> {
+  if (sharpMod !== undefined) return sharpMod;
+  try { sharpMod = ((await import('sharp')) as any).default as Sharp; } catch { sharpMod = null; }
+  return sharpMod;
+}
+
+/**
+ * VK wall upload is unreliable with PNG/WebP and with alpha. Re-encode to JPEG q92,
+ * flatten transparency onto white, and keep the long side at most 2560.
+ * If the bytes are not a real image (tests), the original bytes are uploaded unchanged.
+ */
+export async function jpegForVk(bytes: Uint8Array): Promise<Uint8Array> {
+  const sharp = await loadSharp();
+  if (!sharp) return bytes;
+  try {
+    const out = await sharp(bytes)
+      .rotate()
+      .flatten({ background: '#ffffff' })
+      .resize({ width: VK_MAX_SIDE, height: VK_MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: VK_JPEG_QUALITY })
+      .toBuffer();
+    return new Uint8Array(out);
+  } catch {
+    return bytes;
+  }
+}
+
 /** VK upload sometimes returns photo "" or "[]". saveWallPhoto then fails with "photo is undefined". */
 export function wallPhotoPayload(photo: unknown): string {
   if (photo == null) return '';
@@ -85,24 +117,24 @@ export async function postArtToVk(bytes: Uint8Array, mime: string, env: NodeJS.P
   const groupId = vkGroupId(env);
   try {
     const token = await vkAccessToken(env);
-    const up = await vkMethod('photos.getWallUploadServer', { group_id: String(groupId) }, token);
-    if (!up.ok) return { status: 'failed', error: `сервер загрузки: ${up.error}`, ...(up.code ? { code: up.code } : {}) };
-    const uploadUrl = String(up.response?.upload_url || '');
-    if (!vkUploadHost(uploadUrl)) return { status: 'failed', error: 'VK вернул недопустимый адрес загрузки' };
-
-    const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+    const jpeg = await jpegForVk(bytes);
     let upJson: { photo: string; server: string; hash: string } | null = null;
+    let lastUploadError = 'загрузка фото на сервер VK не удалась: пустой photo';
     for (let attempt = 0; attempt < 3 && !upJson; attempt++) {
       if (attempt) await new Promise(r => setTimeout(r, 1500 * attempt));
+      const up = await vkMethod('photos.getWallUploadServer', { group_id: String(groupId) }, token);
+      if (!up.ok) { lastUploadError = `сервер загрузки: ${up.error}`; continue; }
+      const uploadUrl = String(up.response?.upload_url || '');
+      if (!vkUploadHost(uploadUrl)) { lastUploadError = 'VK вернул недопустимый адрес загрузки'; continue; }
       const form = new FormData();
-      form.set('photo', new Blob([Buffer.from(bytes)], { type: mime }), `art.${ext}`);
+      form.set('photo', new Blob([Buffer.from(jpeg)], { type: 'image/jpeg' }), 'art.jpg');
       const uploaded = await fetchImpl(uploadUrl, { method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(60_000) });
       let raw: any = null;
       try { raw = await uploaded.json(); } catch { raw = null; }
       const photo = wallPhotoPayload(raw?.photo);
       if (uploaded.ok && photo && raw?.server != null && raw?.hash) upJson = { photo, server: String(raw.server), hash: String(raw.hash) };
     }
-    if (!upJson) return { status: 'failed', error: 'загрузка фото на сервер VK не удалась: пустой photo', code: 22 };
+    if (!upJson) return { status: 'failed', error: lastUploadError, code: 22 };
 
     const saved = await vkMethod('photos.saveWallPhoto', {
       group_id: String(groupId),
