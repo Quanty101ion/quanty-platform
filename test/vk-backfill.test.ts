@@ -81,7 +81,7 @@ test('anchor ranges are 611-710 and 716-745, 130 posts, and preview does not sta
   assert.strictEqual(cheap.queue.state, 'idle');
 });
 
-test('start posts oldest first with the channel caption, pause stops, and a Telegram post is not sent twice', async () => {
+test('start posts oldest first with an empty VK caption, pause stops, and a Telegram post is not sent twice', async () => {
   assert.strictEqual((await call('POST', '/api/admin/vk/backfill/start', {})).status, 400);
   const started = await call('POST', '/api/admin/vk/backfill/start', { confirm: true });
   assert.strictEqual(started.status, 200);
@@ -90,6 +90,7 @@ test('start posts oldest first with the channel caption, pause stops, and a Tele
   const t0 = 2_000_000;
   assert.strictEqual(await bf.runVkBackfillTick(t0), 'posted');
   assert.strictEqual((db.prepare('SELECT vk_post_id FROM published_arts WHERE tg_message_id = 611').get() as any).vk_post_id, 201);
+  assert.strictEqual(bf.vkBackfillSpacingMs(), 2 * 60_000);
   assert.strictEqual(await bf.runVkBackfillTick(t0 + 1000), 'wait');
 
   await call('POST', '/api/admin/vk/backfill/pause', {});
@@ -116,5 +117,49 @@ test('daily cap counts recent VK posts and blocks another post', async () => {
   const before = posted.length;
   assert.strictEqual(await bf.runVkBackfillTick(now), 'wait');
   assert.strictEqual(posted.length, before);
+  bf.pauseVkBackfill();
+});
+
+test('backfill wall.post has no message even when the channel caption is set', async () => {
+  const vp = await import('../src/vkpost.ts');
+  bf._setVkBackfillPoster(null);
+  bf._setVkBackfillLoader(async () => ({ ok: true, bytes: jpeg, mime: 'image/jpeg', caption: 'лор только для Telegram и X' }));
+  const bodies: string[] = [];
+  vp._setVkFetch((async (url: any, init: any) => {
+    const u = String(url);
+    if (typeof init?.body === 'string') bodies.push(init.body);
+    if (u.includes('photos.getWallUploadServer')) return new Response(JSON.stringify({ response: { upload_url: 'https://pu.vk.ru/upload.php' } }), { status: 200 });
+    if (u === 'https://pu.vk.ru/upload.php') return new Response(JSON.stringify({ server: 1, photo: '[{}]', hash: 'abc' }), { status: 200 });
+    if (u.includes('photos.saveWallPhoto')) return new Response(JSON.stringify({ response: [{ owner_id: -240416218, id: 55 }] }), { status: 200 });
+    if (u.includes('wall.post')) return new Response(JSON.stringify({ response: { post_id: 88 } }), { status: 200 });
+    return new Response('{}', { status: 500 });
+  }) as typeof fetch);
+  db.prepare('DELETE FROM vk_post_log').run();
+  await bf.startVkBackfill();
+  assert.strictEqual(await bf.runVkBackfillTick(Date.now()), 'posted');
+  const wall = bodies.find(b => b.includes('owner_id=-240416218') || b.includes('from_group=1'));
+  assert.ok(wall);
+  assert.doesNotMatch(wall!, /(?:^|&)message=/);
+  assert.doesNotMatch(wall!, /лор/);
+  bf.pauseVkBackfill();
+  vp._setVkFetch(null);
+});
+
+test('VK flood control and captcha leave the row pending and retry later', async () => {
+  db.prepare('DELETE FROM vk_post_log').run();
+  db.prepare(`UPDATE vk_backfill SET status = 'pending', vk_post_id = 0, vk_url = '', error = '' WHERE status != 'posted'`).run();
+  const next = db.prepare(`SELECT tg_message_id AS id FROM vk_backfill WHERE status = 'pending' ORDER BY tg_message_id LIMIT 1`).get() as { id: number };
+  assert.ok(next?.id);
+  bf._setVkBackfillPoster(async () => ({ status: 'failed', error: 'пост: Flood control', code: 9 }));
+  await bf.startVkBackfill();
+  const t = Date.now() + 60 * 60_000;
+  assert.strictEqual(await bf.runVkBackfillTick(t), 'wait');
+  const row = db.prepare('SELECT status, error FROM vk_backfill WHERE tg_message_id = ?').get(next.id) as any;
+  assert.strictEqual(row.status, 'pending');
+  assert.match(row.error, /Flood/);
+  assert.strictEqual(bf.vkBackfillState(), 'running');
+  bf._setVkBackfillPoster(async () => ({ status: 'failed', error: 'пост: Captcha needed', code: 14 }));
+  assert.strictEqual(await bf.runVkBackfillTick(t + 1000), 'wait');
+  assert.strictEqual((db.prepare('SELECT status FROM vk_backfill WHERE tg_message_id = ?').get(next.id) as any).status, 'pending');
   bf.pauseVkBackfill();
 });

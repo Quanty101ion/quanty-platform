@@ -23,7 +23,19 @@ import { postArtToVk, vkCaption, type VkArtResult } from './vkpost.ts';
 import { redact } from './net.ts';
 
 export const VK_BACKFILL_PER_DAY = 40;
-export const VK_BACKFILL_SPACING_MS = 30 * 60_000;
+export const VK_BACKFILL_SPACING_MS = 2 * 60_000;
+/** Pause between backfill posts. Override with VK_BACKFILL_SPACING_MS. */
+export function vkBackfillSpacingMs(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.VK_BACKFILL_SPACING_MS);
+  if (Number.isFinite(n) && n >= 1_000 && n <= 30 * 60_000) return Math.floor(n);
+  return VK_BACKFILL_SPACING_MS;
+}
+const FLOOD_CODES = new Set([9, 14]);
+function isVkFlood(result: VkArtResult): boolean {
+  if (result.status !== 'failed') return false;
+  if (result.code && FLOOD_CODES.has(result.code)) return true;
+  return /flood control|too many requests|captcha/i.test(result.error);
+}
 export const VK_BACKFILL_CHANNEL = 'Quanty_family';
 /** Last Telegram message already represented on the VK wall. */
 export const VK_BACKFILL_ANCHOR = 610;
@@ -230,10 +242,10 @@ export function queueStatus() {
   return {
     state: vkBackfillState(),
     perDay: VK_BACKFILL_PER_DAY,
-    spacingMs: VK_BACKFILL_SPACING_MS,
+    spacingMs: vkBackfillSpacingMs(),
     posted24h,
     lastPostAt: last || null,
-    nextAt: last ? last + VK_BACKFILL_SPACING_MS : null,
+    nextAt: last ? last + vkBackfillSpacingMs() : null,
     pending: by.pending || 0,
     posted: by.posted || 0,
     skipped: by.skipped || 0,
@@ -280,9 +292,9 @@ export function pauseVkBackfill() {
 }
 
 type Poster = (bytes: Uint8Array, mime: string, caption: string) => Promise<VkArtResult>;
-let poster: Poster = (bytes, mime, caption) => postArtToVk(bytes, mime, process.env, { force: true, text: caption });
+let poster: Poster = (bytes, mime, _caption) => postArtToVk(bytes, mime, process.env, { force: true, text: '' });
 export const _setVkBackfillPoster = (f: Poster | null) => {
-  poster = f || ((bytes, mime, caption) => postArtToVk(bytes, mime, process.env, { force: true, text: caption }));
+  poster = f || ((bytes, mime, _caption) => postArtToVk(bytes, mime, process.env, { force: true, text: '' }));
 };
 
 async function download(fileId: string): Promise<Uint8Array | null> {
@@ -325,7 +337,9 @@ export async function runVkBackfillTick(now = Date.now()): Promise<'idle' | 'wai
     if (!vkReady()) return 'wait';
     if (postsSince(now - DAY_MS) >= VK_BACKFILL_PER_DAY) return 'wait';
     const last = lastPostAt();
-    if (last && now - last < VK_BACKFILL_SPACING_MS) return 'wait';
+    const retryAt = Number(kvGet('vk.backfill.retryAt') || 0);
+    if (retryAt && now < retryAt) return 'wait';
+    if (last && now - last < vkBackfillSpacingMs()) return 'wait';
 
     const row = db.prepare(`SELECT tg_message_id AS id FROM vk_backfill WHERE status = 'pending' ORDER BY tg_message_id ASC LIMIT 1`).get() as { id: number } | undefined;
     if (!row) {
@@ -359,6 +373,14 @@ export async function runVkBackfillTick(now = Date.now()): Promise<'idle' | 'wai
       return 'posted';
     }
     const error = result.status === 'failed' ? result.error : result.reason;
+    if (isVkFlood(result)) {
+      // Flood control / captcha: leave the row pending and retry after the spacing. Do not mark failed.
+      db.prepare(`UPDATE vk_backfill SET status = 'pending', error = ?, updated_at = ? WHERE tg_message_id = ?`)
+        .run(String(error || 'vk flood').slice(0, 300), now, row.id);
+      kvSet('vk.backfill.retryAt', String(now + Math.max(vkBackfillSpacingMs(), 2 * 60_000)));
+      console.error(redact(`[vk-backfill] post ${row.id} flood/captcha, retry later: ${error}`));
+      return 'wait';
+    }
     db.prepare(`UPDATE vk_backfill SET status = 'failed', error = ?, updated_at = ? WHERE tg_message_id = ?`).run(String(error || 'vk failed').slice(0, 300), now, row.id);
     console.error(redact(`[vk-backfill] post ${row.id} failed: ${error}`));
     return 'failed';

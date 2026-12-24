@@ -163,7 +163,8 @@ test('wall post uploads one photo to group 240416218 even when groups is not gra
     return new Response('{}', { status: 500 });
   }) as typeof fetch);
 
-  const posted = await vp.postArtToVk(jpeg(1), 'image/jpeg');
+  process.env.VK_ART_TEXT = 'этот текст не должен попасть в VK';
+  const posted = await vp.postArtToVk(jpeg(1), 'image/jpeg', process.env, { text: 'и этот тоже' });
   assert.strictEqual(posted.status, 'posted');
   if (posted.status === 'posted') assert.strictEqual(posted.url, 'https://vk.com/wall-240416218_17');
   assert.match(calls[0].body, /group_id=240416218/);
@@ -173,6 +174,8 @@ test('wall post uploads one photo to group 240416218 even when groups is not gra
   assert.match(wall.body, /from_group=1/);
   assert.match(wall.body, /attachments=photo-240416218_99/);
   assert.match(wall.body, /v=5.199/);
+  assert.doesNotMatch(wall.body, /(?:^|&)message=/);
+  delete process.env.VK_ART_TEXT;
 
   vp._setVkFetch(null);
   vk._setVkAuthFetch(null);
@@ -180,16 +183,21 @@ test('wall post uploads one photo to group 240416218 even when groups is not gra
 
 test('publishPlainArt still succeeds when VK fails, and stores vk_url when VK posts', async () => {
   let mode: 'fail' | 'posted' = 'fail';
-  pub._setVkArtPoster(async () => mode === 'fail' ? { status: 'failed', error: 'vk down' } : { status: 'posted', url: 'https://vk.com/wall-240416218_21', postId: 21 });
-  const fail = await call('POST', '/api/publish-art', { image: b64(jpeg(8)) });
+  const vkTexts: unknown[] = [];
+  pub._setVkArtPoster(async (_b, _m, opts) => {
+    vkTexts.push(opts?.text);
+    return mode === 'fail' ? { status: 'failed', error: 'vk down' } : { status: 'posted', url: 'https://vk.com/wall-240416218_21', postId: 21 };
+  });
+  const fail = await call('POST', '/api/publish-art', { image: b64(jpeg(8)), caption: 'подпись только для X' });
   assert.strictEqual(fail.status, 200);
   assert.strictEqual(fail.json.ok, true);
   assert.strictEqual((db.prepare('SELECT vk_url FROM published_arts WHERE id = ?').get(fail.json.id) as any).vk_url, '');
 
   mode = 'posted';
-  const ok = await call('POST', '/api/publish-art', { image: b64(jpeg(9)) });
+  const ok = await call('POST', '/api/publish-art', { image: b64(jpeg(9)), caption: 'подпись только для X' });
   assert.strictEqual(ok.status, 200);
   assert.strictEqual((db.prepare('SELECT vk_url FROM published_arts WHERE id = ?').get(ok.json.id) as any).vk_url, 'https://vk.com/wall-240416218_21');
+  assert.deepStrictEqual(vkTexts, ['', '']);
   pub._setVkArtPoster(null);
   vk.vkDisconnect();
 });

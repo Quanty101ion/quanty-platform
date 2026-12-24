@@ -126,7 +126,7 @@ document.getElementById('vkBfPreview').onclick = async () => {
   loadVkBackfill(j);
 };
 document.getElementById('vkBfStart').onclick = async () => {
-  if (!confirm('Запустить бэкафилл VK? Не больше 40 постов за 24 часа, пауза около 30 минут.')) return;
+  if (!confirm('Запустить бэкафилл VK? Не больше 40 постов за 24 часа, пауза около 2 минут.')) return;
   const r = await fetch('/api/admin/vk/backfill/start', { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
   const j = await r.json().catch(() => ({}));
   toast(r.ok ? 'Бэкафилл запущен' : '⚠️ ' + (j.error || r.status));
