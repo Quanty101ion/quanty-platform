@@ -64,6 +64,14 @@ async function vkMethod(method: string, params: Record<string, string>, token: s
 
 export type VkPostOpts = { text?: string; force?: boolean };
 
+/** VK upload sometimes returns photo "" or "[]". saveWallPhoto then fails with "photo is undefined". */
+export function wallPhotoPayload(photo: unknown): string {
+  if (photo == null) return '';
+  const text = typeof photo === 'string' ? photo.trim() : JSON.stringify(photo);
+  if (!text || text === '[]' || text === 'undefined' || text === 'null') return '';
+  return text;
+}
+
 /** Upload one picture and post it to the community wall. Never throws. */
 export async function postArtToVk(bytes: Uint8Array, mime: string, env: NodeJS.ProcessEnv = process.env, opts: VkPostOpts = {}): Promise<VkArtResult> {
   if (!opts.force && !vkArtAutopostEnabled(env)) {
@@ -82,21 +90,25 @@ export async function postArtToVk(bytes: Uint8Array, mime: string, env: NodeJS.P
     const uploadUrl = String(up.response?.upload_url || '');
     if (!vkUploadHost(uploadUrl)) return { status: 'failed', error: 'VK вернул недопустимый адрес загрузки' };
 
-    const form = new FormData();
     const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
-    form.set('photo', new Blob([Buffer.from(bytes)], { type: mime }), `art.${ext}`);
-    const uploaded = await fetchImpl(uploadUrl, { method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(60_000) });
-    let upJson: any = null;
-    try { upJson = await uploaded.json(); } catch { upJson = null; }
-    if (!uploaded.ok || upJson?.photo == null || upJson?.server == null || !upJson?.hash) {
-      return { status: 'failed', error: 'загрузка фото на сервер VK не удалась' };
+    let upJson: { photo: string; server: string; hash: string } | null = null;
+    for (let attempt = 0; attempt < 3 && !upJson; attempt++) {
+      if (attempt) await new Promise(r => setTimeout(r, 1500 * attempt));
+      const form = new FormData();
+      form.set('photo', new Blob([Buffer.from(bytes)], { type: mime }), `art.${ext}`);
+      const uploaded = await fetchImpl(uploadUrl, { method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(60_000) });
+      let raw: any = null;
+      try { raw = await uploaded.json(); } catch { raw = null; }
+      const photo = wallPhotoPayload(raw?.photo);
+      if (uploaded.ok && photo && raw?.server != null && raw?.hash) upJson = { photo, server: String(raw.server), hash: String(raw.hash) };
     }
+    if (!upJson) return { status: 'failed', error: 'загрузка фото на сервер VK не удалась: пустой photo', code: 22 };
 
     const saved = await vkMethod('photos.saveWallPhoto', {
       group_id: String(groupId),
-      photo: String(upJson.photo),
-      server: String(upJson.server),
-      hash: String(upJson.hash),
+      photo: upJson.photo,
+      server: upJson.server,
+      hash: upJson.hash,
     }, token);
     if (!saved.ok) return { status: 'failed', error: `сохранение фото: ${saved.error}`, ...(saved.code ? { code: saved.code } : {}) };
     const photo = Array.isArray(saved.response) ? saved.response[0] : saved.response;

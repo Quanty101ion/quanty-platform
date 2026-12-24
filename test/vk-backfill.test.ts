@@ -70,6 +70,7 @@ test('anchor ranges are 611-710 and 716-745, 130 posts, and preview does not sta
   assert.ok(r.json.items.find((i: any) => i.tgMessageId === 736).caption.includes('736'));
   assert.ok(r.json.missingCaption > 0);
   assert.strictEqual(r.json.queue.state, 'idle');
+  assert.ok(Array.isArray(r.json.recentErrors));
   assert.strictEqual(await bf.runVkBackfillTick(), 'idle');
   assert.strictEqual(posted.length, 0);
   let reads = 0;
@@ -161,5 +162,27 @@ test('VK flood control and captcha leave the row pending and retry later', async
   bf._setVkBackfillPoster(async () => ({ status: 'failed', error: 'пост: Captcha needed', code: 14 }));
   assert.strictEqual(await bf.runVkBackfillTick(t + 1000), 'wait');
   assert.strictEqual((db.prepare('SELECT status FROM vk_backfill WHERE tg_message_id = ?').get(next.id) as any).status, 'pending');
+  bf.pauseVkBackfill();
+});
+
+test('photo upload failure stays pending, and a failed row is requeued only when it has no VK post', async () => {
+  db.prepare('DELETE FROM vk_post_log').run();
+  db.prepare(`DELETE FROM kv WHERE k = 'vk.backfill.retryAt'`).run();
+  db.prepare(`UPDATE vk_backfill SET status = 'pending', vk_post_id = 0, vk_url = '', error = '' WHERE status != 'posted'`).run();
+  const next = db.prepare(`SELECT tg_message_id AS id FROM vk_backfill WHERE status = 'pending' ORDER BY tg_message_id LIMIT 1`).get() as { id: number };
+  bf._setVkBackfillPoster(async () => ({ status: 'failed', error: 'сохранение фото: photo is undefined' }));
+  await bf.startVkBackfill();
+  const t = Date.now() + 2 * 60 * 60_000;
+  assert.strictEqual(await bf.runVkBackfillTick(t), 'wait');
+  assert.strictEqual((db.prepare('SELECT status FROM vk_backfill WHERE tg_message_id = ?').get(next.id) as any).status, 'pending');
+
+  db.prepare(`UPDATE vk_backfill SET status = 'failed', error = 'сохранение фото: photo is undefined', vk_post_id = 0, vk_url = '' WHERE tg_message_id = ?`).run(next.id);
+  const postedId = next.id === 611 ? 613 : 611;
+  db.prepare(`UPDATE vk_backfill SET status = 'failed', error = 'сохранение фото: photo is undefined', vk_post_id = 1826, vk_url = 'https://vk.com/wall-240416218_1826' WHERE tg_message_id = ?`).run(postedId);
+  assert.strictEqual(bf.requeueRetryableVkFailures(), 1);
+  assert.strictEqual((db.prepare('SELECT status FROM vk_backfill WHERE tg_message_id = ?').get(next.id) as any).status, 'pending');
+  assert.strictEqual((db.prepare('SELECT status, vk_post_id FROM vk_backfill WHERE tg_message_id = ?').get(postedId) as any).vk_post_id, 1826);
+  const preview = await bf.previewVkBackfill({ resolveChannel: false });
+  assert.ok(preview.recentErrors.some(e => e.tgMessageId === next.id && /photo is undefined/.test(e.error)));
   bf.pauseVkBackfill();
 });

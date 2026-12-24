@@ -181,6 +181,39 @@ test('wall post uploads one photo to group 240416218 even when groups is not gra
   vk._setVkAuthFetch(null);
 });
 
+test('empty VK upload photo is retried and is not sent to saveWallPhoto', async () => {
+  vk.vkDisconnect();
+  const start = vk.vkStart();
+  assert.ok(start.ok);
+  vk._setVkAuthFetch((async () => new Response(JSON.stringify({
+    access_token: 'wall-token', refresh_token: 'wall-refresh', expires_in: 3600, user_id: 7, scope: 'wall photos',
+  }), { status: 200 })) as typeof fetch);
+  assert.ok((await vk.vkExchange('c', 'd', start.state)).ok);
+  let uploads = 0;
+  const saved: string[] = [];
+  vp._setVkFetch((async (url: any, init: any) => {
+    const u = String(url);
+    if (u.includes('photos.getWallUploadServer')) return new Response(JSON.stringify({ response: { upload_url: 'https://pu.vk.ru/upload.php' } }), { status: 200 });
+    if (u === 'https://pu.vk.ru/upload.php') {
+      uploads++;
+      const photo = uploads === 1 ? '[]' : '[{"photo":"ok"}]';
+      return new Response(JSON.stringify({ server: 1, photo, hash: 'abc' }), { status: 200 });
+    }
+    if (u.includes('photos.saveWallPhoto')) { saved.push(String(init.body)); return new Response(JSON.stringify({ response: [{ owner_id: -240416218, id: 77 }] }), { status: 200 }); }
+    if (u.includes('wall.post')) return new Response(JSON.stringify({ response: { post_id: 18 } }), { status: 200 });
+    return new Response('{}', { status: 500 });
+  }) as typeof fetch);
+  const posted = await vp.postArtToVk(jpeg(3), 'image/jpeg');
+  assert.strictEqual(posted.status, 'posted');
+  assert.strictEqual(uploads, 2);
+  assert.strictEqual(saved.length, 1);
+  assert.match(saved[0], /photo=/);
+  assert.doesNotMatch(saved[0], /photo=%5B%5D/);
+  vp._setVkFetch(null);
+  vk._setVkAuthFetch(null);
+  vk.vkDisconnect();
+});
+
 test('publishPlainArt still succeeds when VK fails, and stores vk_url when VK posts', async () => {
   let mode: 'fail' | 'posted' = 'fail';
   const vkTexts: unknown[] = [];
