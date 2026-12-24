@@ -221,7 +221,7 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
 
   // 4) VK wall (only when a VK ID token is stored). Same file; never rolls Telegram/Discord/X back.
   let vk: VkArtResult;
-  try { vk = await vkArtPoster(bytes, img.mime, opts.caption !== undefined ? { text: opts.caption } : {}); }
+  try { vk = await vkArtPoster(bytes, img.mime, { text: '' }); }
   catch (e: any) { vk = { status: 'failed', error: String(e?.message || e).slice(0, 200) }; }
   if (vk.status === 'posted') {
     db.prepare(`UPDATE published_arts SET vk_url = ?, vk_post_id = ? WHERE id = ? AND vk_url = ''`).run(vk.url, vk.postId, id);

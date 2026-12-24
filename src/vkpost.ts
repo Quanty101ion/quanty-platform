@@ -13,16 +13,16 @@ export const VK_API_VERSION = '5.199';
 export type VkArtResult =
   | { status: 'posted'; url: string; postId: number }
   | { status: 'skipped'; reason: string }
-  | { status: 'failed'; error: string };
+  | { status: 'failed'; error: string; code?: number };
 
 type Fetch = typeof fetch;
 let fetchImpl: Fetch = (input, init) => fetch(input, init);
 export function _setVkFetch(f: Fetch | null) { fetchImpl = f || ((input, init) => fetch(input, init)); }
 
 const truthy = (v: unknown) => /^(1|true|yes|on)$/i.test(String(v ?? '').trim());
-/** Optional caption under the picture. Empty = picture only, like the Telegram post. */
-export function vkArtText(env: NodeJS.ProcessEnv = process.env): string {
-  return String(env.VK_ART_TEXT || '').trim().slice(0, 4000);
+/** VK posts never carry a caption. Kept so old env docs do not break callers. */
+export function vkArtText(_env: NodeJS.ProcessEnv = process.env): string {
+  return '';
 }
 export const vkCaption = (raw: unknown) => String(raw ?? '').replace(/\r\n?/g, '\n').trim().slice(0, 4000);
 
@@ -42,7 +42,7 @@ function vkUploadHost(raw: string): boolean {
   } catch { return false; }
 }
 
-async function vkMethod(method: string, params: Record<string, string>, token: string): Promise<{ ok: true; response: any } | { ok: false; error: string }> {
+async function vkMethod(method: string, params: Record<string, string>, token: string): Promise<{ ok: true; response: any } | { ok: false; error: string; code?: number }> {
   const body = new URLSearchParams({ ...params, access_token: token, v: VK_API_VERSION });
   const res = await fetchImpl(`${VK_API}/${method}`, {
     method: 'POST',
@@ -55,8 +55,9 @@ async function vkMethod(method: string, params: Record<string, string>, token: s
   try { json = await res.json(); } catch { json = null; }
   if (!res.ok) return { ok: false, error: redact(`HTTP ${res.status}`) };
   if (json?.error) {
+    const code = Number(json.error.error_code) || 0;
     const msg = String(json.error.error_msg || json.error.error_code || 'VK error').slice(0, 180);
-    return { ok: false, error: redact(msg) };
+    return { ok: false, error: redact(msg), ...(code ? { code } : {}) };
   }
   return { ok: true, response: json?.response };
 }
@@ -77,7 +78,7 @@ export async function postArtToVk(bytes: Uint8Array, mime: string, env: NodeJS.P
   try {
     const token = await vkAccessToken(env);
     const up = await vkMethod('photos.getWallUploadServer', { group_id: String(groupId) }, token);
-    if (!up.ok) return { status: 'failed', error: `сервер загрузки: ${up.error}` };
+    if (!up.ok) return { status: 'failed', error: `сервер загрузки: ${up.error}`, ...(up.code ? { code: up.code } : {}) };
     const uploadUrl = String(up.response?.upload_url || '');
     if (!vkUploadHost(uploadUrl)) return { status: 'failed', error: 'VK вернул недопустимый адрес загрузки' };
 
@@ -97,20 +98,19 @@ export async function postArtToVk(bytes: Uint8Array, mime: string, env: NodeJS.P
       server: String(upJson.server),
       hash: String(upJson.hash),
     }, token);
-    if (!saved.ok) return { status: 'failed', error: `сохранение фото: ${saved.error}` };
+    if (!saved.ok) return { status: 'failed', error: `сохранение фото: ${saved.error}`, ...(saved.code ? { code: saved.code } : {}) };
     const photo = Array.isArray(saved.response) ? saved.response[0] : saved.response;
     const ownerId = photo?.owner_id;
     const photoId = photo?.id;
     if (ownerId == null || photoId == null) return { status: 'failed', error: 'VK не вернул id фото' };
 
-    const text = opts.text !== undefined ? vkCaption(opts.text) : vkArtText(env);
+    // VK wall posts are picture-only. Lore captions stay on Telegram and X.
     const posted = await vkMethod('wall.post', {
       owner_id: String(-groupId),
       from_group: '1',
       attachments: `photo${ownerId}_${photoId}`,
-      ...(text ? { message: text } : {}),
     }, token);
-    if (!posted.ok) return { status: 'failed', error: `пост: ${posted.error}` };
+    if (!posted.ok) return { status: 'failed', error: `пост: ${posted.error}`, ...(posted.code ? { code: posted.code } : {}) };
     const postId = Number(posted.response?.post_id);
     if (!Number.isSafeInteger(postId) || postId <= 0) return { status: 'failed', error: 'VK не вернул id поста' };
     return { status: 'posted', postId, url: `https://vk.com/wall-${groupId}_${postId}` };
