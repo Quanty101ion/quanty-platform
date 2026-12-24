@@ -190,10 +190,11 @@ test('empty VK upload photo is retried and is not sent to saveWallPhoto', async 
   }), { status: 200 })) as typeof fetch);
   assert.ok((await vk.vkExchange('c', 'd', start.state)).ok);
   let uploads = 0;
+  let servers = 0;
   const saved: string[] = [];
   vp._setVkFetch((async (url: any, init: any) => {
     const u = String(url);
-    if (u.includes('photos.getWallUploadServer')) return new Response(JSON.stringify({ response: { upload_url: 'https://pu.vk.ru/upload.php' } }), { status: 200 });
+    if (u.includes('photos.getWallUploadServer')) { servers++; return new Response(JSON.stringify({ response: { upload_url: 'https://pu.vk.ru/upload.php' } }), { status: 200 }); }
     if (u === 'https://pu.vk.ru/upload.php') {
       uploads++;
       const photo = uploads === 1 ? '[]' : '[{"photo":"ok"}]';
@@ -206,12 +207,24 @@ test('empty VK upload photo is retried and is not sent to saveWallPhoto', async 
   const posted = await vp.postArtToVk(jpeg(3), 'image/jpeg');
   assert.strictEqual(posted.status, 'posted');
   assert.strictEqual(uploads, 2);
+  assert.strictEqual(servers, 2);
   assert.strictEqual(saved.length, 1);
   assert.match(saved[0], /photo=/);
   assert.doesNotMatch(saved[0], /photo=%5B%5D/);
   vp._setVkFetch(null);
   vk._setVkAuthFetch(null);
   vk.vkDisconnect();
+});
+
+test('VK upload re-encodes a real PNG to JPEG with no alpha and a side of at most 2560', async () => {
+  const sharp = (await import('sharp')).default;
+  const png = await sharp({ create: { width: 3000, height: 1000, channels: 4, background: { r: 20, g: 40, b: 80, alpha: 0.4 } } }).png().toBuffer();
+  const jpeg = await vp.jpegForVk(new Uint8Array(png));
+  const meta = await sharp(jpeg).metadata();
+  assert.strictEqual(meta.format, 'jpeg');
+  assert.strictEqual(meta.hasAlpha, false);
+  assert.ok((meta.width || 0) <= 2560 && (meta.height || 0) <= 2560);
+  assert.strictEqual(meta.width, 2560);
 });
 
 test('publishPlainArt still succeeds when VK fails, and stores vk_url when VK posts', async () => {
