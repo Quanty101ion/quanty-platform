@@ -36,6 +36,11 @@ function isVkFlood(result: VkArtResult): boolean {
   if (result.code && FLOOD_CODES.has(result.code)) return true;
   return /flood control|too many requests|captcha/i.test(result.error);
 }
+/** Temporary upload/save failures and flood control. These stay pending and are retried. */
+export function isRetryableVkError(error: string, code?: number): boolean {
+  if (code === 9 || code === 14 || code === 6 || code === 10 || code === 22) return true;
+  return /flood control|too many requests|captcha|photo is undefined|пустой photo|загрузка фото|HTTP 5|timeout|fetch failed|network/i.test(error);
+}
 export const VK_BACKFILL_CHANNEL = 'Quanty_family';
 /** Last Telegram message already represented on the VK wall. */
 export const VK_BACKFILL_ANCHOR = 610;
@@ -229,7 +234,36 @@ export async function previewVkBackfill(opts: { resolveChannel?: boolean } = {})
     notes,
     items,
     queue: queueStatus(),
+    recentErrors: recentVkBackfillErrors(),
   };
+}
+
+export function recentVkBackfillErrors(limit = 20) {
+  return (db.prepare(`
+    SELECT tg_message_id AS tgMessageId, status, error, updated_at AS updatedAt
+    FROM vk_backfill
+    WHERE error != ''
+    ORDER BY updated_at DESC, tg_message_id DESC
+    LIMIT ?
+  `).all(limit) as { tgMessageId: number; status: string; error: string; updatedAt: number }[]);
+}
+
+/** Put retryable failed rows back to pending. Posted rows and rows with a VK post id stay untouched. */
+export function requeueRetryableVkFailures(): number {
+  const rows = db.prepare(`
+    SELECT tg_message_id AS id, error FROM vk_backfill
+    WHERE status = 'failed' AND COALESCE(vk_post_id, 0) = 0 AND COALESCE(vk_url, '') = ''
+  `).all() as { id: number; error: string }[];
+  let n = 0;
+  const now = Date.now();
+  for (const row of rows) {
+    if (alreadyPosted(row.id)) continue;
+    if (!isRetryableVkError(String(row.error || ''))) continue;
+    db.prepare(`UPDATE vk_backfill SET status = 'pending', updated_at = ? WHERE tg_message_id = ? AND status = 'failed' AND COALESCE(vk_post_id, 0) = 0`).run(now, row.id);
+    n++;
+  }
+  if (n) console.log(`[vk-backfill] requeued ${n} retryable failed posts`);
+  return n;
 }
 
 export function queueStatus() {
@@ -373,12 +407,12 @@ export async function runVkBackfillTick(now = Date.now()): Promise<'idle' | 'wai
       return 'posted';
     }
     const error = result.status === 'failed' ? result.error : result.reason;
-    if (isVkFlood(result)) {
+    if (isVkFlood(result) || (result.status === 'failed' && isRetryableVkError(result.error, result.code))) {
       // Flood control / captcha: leave the row pending and retry after the spacing. Do not mark failed.
       db.prepare(`UPDATE vk_backfill SET status = 'pending', error = ?, updated_at = ? WHERE tg_message_id = ?`)
         .run(String(error || 'vk flood').slice(0, 300), now, row.id);
       kvSet('vk.backfill.retryAt', String(now + Math.max(vkBackfillSpacingMs(), 2 * 60_000)));
-      console.error(redact(`[vk-backfill] post ${row.id} flood/captcha, retry later: ${error}`));
+      console.error(redact(`[vk-backfill] post ${row.id} temporary VK error, retry later: ${error}`));
       return 'wait';
     }
     db.prepare(`UPDATE vk_backfill SET status = 'failed', error = ?, updated_at = ? WHERE tg_message_id = ?`).run(String(error || 'vk failed').slice(0, 300), now, row.id);
@@ -392,6 +426,7 @@ export function startVkBackfillScheduler(everyMs = 60_000) {
   if (timer) return;
   timer = setInterval(() => { runVkBackfillTick().catch(e => console.error('[vk-backfill] tick', e?.message || e)); }, everyMs);
   timer.unref?.();
+  requeueRetryableVkFailures();
   if (vkBackfillState() === 'running') console.log('[vk-backfill] resuming queue started earlier');
   else console.log('[vk-backfill] idle until the owner starts it');
 }
