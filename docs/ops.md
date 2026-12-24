@@ -15,6 +15,7 @@
 | --- | --- |
 | База и процесс | `GET /healthz` отвечает `{"ok":true}` (Railway проверяет именно его), `HEAD` тоже работает |
 | Версия и аптайм | `GET /api/health` → `uptimeSec`, `commit` (7 символов) |
+| VK | `GET /vk/connect` и `GET /vk/callback` отвечают 200. Статус: `GET /api/admin/vk` с `ADMIN_TOKEN` (connected, scopes). Подключение: открыть `/vk/connect` |
 | Telegram | в личке с @Quanty101bot команда `/ping` (владельцу покажет аптайм, коммит, базу, Discord и возраст бэкапа) |
 | Логи | Railway → quanty-hub → Logs; строки `[config]` при старте, `[http] 5xx ...` и `[http] slow ...` для проблемных запросов |
 

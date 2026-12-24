@@ -312,6 +312,46 @@ const migrations: { version: number; name: string; up: () => void }[] = [
       addColumn('subscribers', 'source', "TEXT NOT NULL DEFAULT ''");
     },
   },
+  {
+    version: 27,
+    name: 'published_arts_vk_url',
+    up() {
+      if (!tableExists('published_arts')) return;
+      addColumn('published_arts', 'vk_url', `TEXT NOT NULL DEFAULT ''`);
+    },
+  },
+  {
+    version: 28,
+    name: 'vk_backfill_and_art_caption',
+    up() {
+      if (tableExists('published_arts')) {
+        addColumn('published_arts', 'caption', `TEXT NOT NULL DEFAULT ''`);
+        addColumn('published_arts', 'vk_post_id', `INTEGER NOT NULL DEFAULT 0`);
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS vk_backfill (
+          tg_message_id INTEGER PRIMARY KEY,
+          published_id INTEGER,
+          status TEXT NOT NULL,
+          vk_post_id INTEGER NOT NULL DEFAULT 0,
+          vk_url TEXT NOT NULL DEFAULT '',
+          file_id TEXT NOT NULL DEFAULT '',
+          caption TEXT NOT NULL DEFAULT '',
+          error TEXT NOT NULL DEFAULT '',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS vk_post_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ts INTEGER NOT NULL,
+          published_id INTEGER,
+          vk_post_id INTEGER NOT NULL DEFAULT 0,
+          source TEXT NOT NULL DEFAULT 'live'
+        );
+        CREATE INDEX IF NOT EXISTS vk_post_log_ts ON vk_post_log (ts);
+      `);
+    },
+  },
 ];
 
 /** Apply any pending migrations. Safe to call more than once; already-applied versions are skipped. */

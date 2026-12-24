@@ -19,6 +19,8 @@ import { onShutdown, runShutdownHooks } from './shutdown.ts';
 import { isTelegramOwner, secretEquals } from './auth.ts';
 import { xReady, xAuthMode, oauth2StartUrl, oauth2Callback, oauth2Disconnect } from './xauth.ts';
 import { xArtAutopostEnabled } from './xpost.ts';
+import { vkConnectHtml, vkCallbackHtml, vkDisconnect, vkExchange, vkReady, vkStart, vkStatus } from './vkauth.ts';
+import { pauseVkBackfill, previewVkBackfill, startVkBackfill, startVkBackfillScheduler } from './vk-backfill.ts';
 import { isBlockedTelegram } from './moderation.ts';
 import { clientIp, errText, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
 import { checkHttp } from './ratelimit.ts';
@@ -244,7 +246,33 @@ export const server = createServer(async (req, res) => {
       const ok = store.dbHealthy();
       return json(res, ok ? 200 : 503, ok ? { ok: true } : { ok: false, status: 'db' });
     }
-    if ((m === 'GET' || m === 'HEAD') && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, x: xReady(), time: new Date().toISOString(), ...healthExtras() });
+    if ((m === 'GET' || m === 'HEAD') && p === '/api/health') return json(res, 200, { ok: true, telegram: tgMode, discord: !!process.env.DISCORD_BOT_TOKEN, x: xReady(), vk: vkReady(), time: new Date().toISOString(), ...healthExtras() });
+    if ((m === 'GET' || m === 'HEAD') && p === '/vk/connect') {
+      return sendBytes(req, res, Buffer.from(vkConnectHtml()), 'text/html; charset=utf-8', 'no-store');
+    }
+    if ((m === 'GET' || m === 'HEAD') && p === '/vk/callback') {
+      const err = String(url.searchParams.get('error') || '');
+      const code = String(url.searchParams.get('code') || '');
+      const deviceId = String(url.searchParams.get('device_id') || '');
+      const state = String(url.searchParams.get('state') || '');
+      let payload: any = null;
+      const rawPayload = url.searchParams.get('payload');
+      if (rawPayload) { try { payload = JSON.parse(rawPayload); } catch { payload = null; } }
+      const c = code || String(payload?.code || '');
+      const d = deviceId || String(payload?.device_id || '');
+      const s = state || String(payload?.state || '');
+      if (err) {
+        const html = vkCallbackHtml(false, `VK не подключён: ${String(url.searchParams.get('error_description') || err).slice(0, 180)}`);
+        return sendBytes(req, res, Buffer.from(html), 'text/html; charset=utf-8', 'no-store');
+      }
+      if (!c) {
+        const html = vkCallbackHtml(true, 'VK callback готов. Открой /vk/connect и войди через VK ID.', 'VK callback');
+        return sendBytes(req, res, Buffer.from(html), 'text/html; charset=utf-8', 'no-store');
+      }
+      const r = await vkExchange(c, d, s);
+      const html = vkCallbackHtml(r.ok, r.ok ? 'VK подключён. Можно закрыть вкладку.' : `VK не подключён: ${r.error}`);
+      return sendBytes(req, res, Buffer.from(html), 'text/html; charset=utf-8', 'no-store');
+    }
     if (m === 'GET' && p === '/x/oauth2/callback') {
       const r = await oauth2Callback(String(url.searchParams.get('code') || ''), String(url.searchParams.get('state') || ''));
       res.writeHead(r.ok ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
@@ -718,6 +746,25 @@ export const server = createServer(async (req, res) => {
         return json(res, r.ok ? 200 : r.status, r);
       }
       if (m === 'GET' && p === '/api/admin/x') return json(res, 200, { ready: xReady(), mode: xAuthMode(), autopost: xArtAutopostEnabled() });
+      if (m === 'GET' && p === '/api/admin/vk') return json(res, 200, vkStatus());
+      if (m === 'GET' && p === '/api/admin/vk/start') {
+        const r = vkStart();
+        return r.ok ? json(res, 200, r) : json(res, 503, { error: r.error });
+      }
+      if (m === 'POST' && p === '/api/admin/vk/exchange') {
+        const body = await readBody(req, 8 * 1024).catch(() => ({}));
+        const r = await vkExchange(String(body.code || ''), String(body.device_id || body.deviceId || ''), String(body.state || ''));
+        return r.ok ? json(res, 200, { ok: true, ...vkStatus() }) : json(res, 400, { error: r.error });
+      }
+      if (m === 'POST' && p === '/api/admin/vk/disconnect') { vkDisconnect(); return json(res, 200, { ok: true }); }
+      if (m === 'GET' && p === '/api/admin/vk/backfill') return json(res, 200, await previewVkBackfill());
+      if (m === 'POST' && p === '/api/admin/vk/backfill/start') {
+        const body = await readBody(req, 4 * 1024).catch(() => ({}));
+        if (body.confirm !== true) return json(res, 400, { error: 'Нужно подтверждение (confirm: true)' });
+        const r = await startVkBackfill();
+        return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
+      }
+      if (m === 'POST' && p === '/api/admin/vk/backfill/pause') return json(res, 200, pauseVkBackfill());
       if (m === 'GET' && p === '/api/admin/x/oauth2/start') {
         const base = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
         if (!base) return json(res, 503, { error: 'Нужен PUBLIC_URL' });
@@ -1027,6 +1074,7 @@ export function start() {
     if (!LAPTOP_KEY) console.warn('[http] LAPTOP_KEY not set: heartbeat API disabled');
     if (!process.env.PUBLISH_KEY) console.warn('[http] PUBLISH_KEY not set: POST /api/publish-art accepts only ADMIN_TOKEN');
     startArtScheduler();
+    startVkBackfillScheduler();
     startArtOfDayScheduler();
     startWeekTopScheduler();
     startDigestScheduler();

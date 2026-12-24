@@ -36,6 +36,10 @@
       </section>
     </div>
     <section class="card admin hidden"><h2><i data-px="stats"></i> Статистика каналов</h2><div id="ownerStats"></div><script src="/static/stats.js" defer></script></section>
+    <section class="card admin hidden"><h2><i data-px="send"></i> VK</h2><p class="lead" id="vkAdminStatus">…</p><p class="lead"><a href="/vk/connect">Подключить VK</a></p>
+      <p class="lead" id="vkBackfill">…</p>
+      <div class="form"><button class="ghost small" id="vkBfPreview">Превью бэкафилла</button><button class="small" id="vkBfStart">Запустить бэкафилл</button><button class="ghost small" id="vkBfPause">Пауза</button></div>
+      <div id="vkBackfillList"></div></section>
     <section class="card admin hidden"><h2><i data-px="idea"></i> Идеи <span class="pill" id="subCount"></span></h2><div id="ideas"></div></section>
     <section class="card admin hidden" id="dcCard"><h2><i data-px="stats"></i> Discord <button class="ghost small" id="dcRefresh">обновить</button></h2>
       <div id="dcStatus" class="lead">…</div>
@@ -100,6 +104,36 @@ document.getElementById('adminOrders').addEventListener('click', async e => {
   toast(r.ok ? 'Готово ✅' : '⚠️ Не вышло'); load();
 });
 async function loadStats() { try { renderStats(document.getElementById('stats'), await fetch('/api/stats').then(r => r.json())); } catch {} }
+async function loadVk() {
+  const el = document.getElementById('vkAdminStatus'); if (!el) return;
+  const j = await fetch('/api/admin/vk', { headers: auth() }).then(r => r.json()).catch(() => ({}));
+  const scopes = (j.scopes || []).join(', ') || 'нет';
+  const miss = (j.missing || []).length ? ' · не хватает: ' + j.missing.join(', ') : '';
+  const opt = (j.optionalMissing || []).length ? ' · нет ' + j.optionalMissing.join(', ') + ' (пост всё равно пробуем)' : '';
+  el.textContent = j.connected ? ('Подключён · доступы: ' + scopes + miss + opt) : ('Не подключён. ' + (j.hint || 'Открой /vk/connect'));
+}
+async function loadVkBackfill(preview) {
+  const box = document.getElementById('vkBackfill'); if (!box) return;
+  const j = preview || await fetch('/api/admin/vk/backfill', { headers: auth() }).then(r => r.json()).catch(() => ({}));
+  const q = j.queue || {};
+  box.textContent = 'Бэкафилл: ' + (j.count ?? '—') + ' без поста VK · готовы ' + (j.ready ?? '—') + ' · без картинки ' + (j.missingImage ?? '—') + ' · без подписи ' + (j.missingCaption ?? '—') + ' · очередь ' + (q.state || 'idle');
+  const notes = (j.notes || []).map(n => '<p class="lead">' + esc(n) + '</p>').join('');
+  const rows = (j.items || []).slice(0, 30).map(it => 't.me/Quanty_family/' + it.tgMessageId + ' · ' + (it.imageSource === 'hub' ? 'из Hub' : it.hasImage ? 'из канала' : 'нет картинки') + (it.caption ? '' : ' · нет подписи')).join('<br>');
+  document.getElementById('vkBackfillList').innerHTML = notes + (rows ? '<p class="lead">' + rows + ((j.items || []).length > 30 ? '<br>…' : '') + '</p>' : '');
+}
+document.getElementById('vkBfPreview').onclick = () => loadVkBackfill();
+document.getElementById('vkBfStart').onclick = async () => {
+  if (!confirm('Запустить бэкафилл VK? Не больше 40 постов за 24 часа, пауза около 30 минут.')) return;
+  const r = await fetch('/api/admin/vk/backfill/start', { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
+  const j = await r.json().catch(() => ({}));
+  toast(r.ok ? 'Бэкафилл запущен' : '⚠️ ' + (j.error || r.status));
+  loadVkBackfill();
+};
+document.getElementById('vkBfPause').onclick = async () => {
+  await fetch('/api/admin/vk/backfill/pause', { method: 'POST', headers: auth() });
+  toast('Бэкафилл на паузе');
+  loadVkBackfill();
+};
 async function loadChannel() {
   const c = await fetch('/api/admin/channel', { headers: auth() }).then(r => r.json()).catch(() => ({}));
   document.getElementById('chInfo').textContent = c.connected ? `Канал: ${c.title}${c.username ? ' (@' + c.username + ')' : ''}. Публикация: ${c.canPost ? 'да' : 'нет'}, обсуждение: ${c.discussion ? 'подключено' : 'нет'}.` : 'Канал не подключён: добавь бота админом канала (публикация и редактирование сообщений).';
@@ -164,7 +198,7 @@ async function load() {
   if (token) {
     const [s, t] = await Promise.all([fetch('/api/status', { headers: auth() }).then(r => r.json()), fetch('/api/tasks', { headers: auth() }).then(r => r.json())]);
     if (s.error || t.error) return;
-    loadChannel(); loadIdeas(); loadOrders(); if (!window.__dc) { window.__dc = 1; loadDiscord(); }
+    loadChannel(); loadIdeas(); loadOrders(); loadVk(); loadVkBackfill(); if (!window.__dc) { window.__dc = 1; loadDiscord(); }
     if (!window.__sc) window.__sc = mountSchedule(document.getElementById('sched'), auth); else window.__sc.reload();
     if (!window.__pub) window.__pub = mountPublishing({ inbox: document.getElementById('pub'), calendar: document.getElementById('pubcal'), stats: document.getElementById('pubstats') }, auth); else window.__pub.reload();
     renderStatus(document.getElementById('status'), s);

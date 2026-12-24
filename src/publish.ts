@@ -15,6 +15,8 @@ import { autoCropsAfterPublish } from './crops.ts';
 import { archiveAfterPublish } from './art-archive.ts';
 import { backfillPublishedArts, pickPhotoSizes, recordGalleryArt, downloadTelegramFile } from './gallery.ts';
 import { postArtToX, xCaption, type XArtResult, type XPostOpts } from './xpost.ts';
+import { postArtToVk, type VkArtResult, type VkPostOpts } from './vkpost.ts';
+import { noteVkPost } from './vk-backfill.ts';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS published_arts (
@@ -26,6 +28,9 @@ CREATE TABLE IF NOT EXISTS published_arts (
   discord TEXT NOT NULL DEFAULT '',
   discord_error TEXT NOT NULL DEFAULT '',
   x_url TEXT NOT NULL DEFAULT '',
+  vk_url TEXT NOT NULL DEFAULT '',
+  vk_post_id INTEGER NOT NULL DEFAULT 0,
+  caption TEXT NOT NULL DEFAULT '',
   discord_message_id TEXT NOT NULL DEFAULT '',
   tg_views INTEGER,
   tg_reactions INTEGER,
@@ -49,6 +54,10 @@ export type XArtPoster = (bytes: Uint8Array, mime: string, opts?: XPostOpts) => 
 let xArtPoster: XArtPoster = (bytes, mime, opts) => postArtToX(bytes, mime, process.env, opts);
 /** Tests replace the X step. null restores the real one. */
 export const _setXArtPoster = (f: XArtPoster | null) => { xArtPoster = f || ((bytes, mime, opts) => postArtToX(bytes, mime, process.env, opts)); };
+export type VkArtPoster = (bytes: Uint8Array, mime: string, opts?: VkPostOpts) => Promise<VkArtResult>;
+let vkArtPoster: VkArtPoster = (bytes, mime, opts) => postArtToVk(bytes, mime, process.env, opts);
+/** Tests replace the VK step. null restores the real one. */
+export const _setVkArtPoster = (f: VkArtPoster | null) => { vkArtPoster = f || ((bytes, mime, opts) => postArtToVk(bytes, mime, process.env, opts)); };
 
 /** Bearer check for the publish endpoint: ADMIN_TOKEN or the dedicated PUBLISH_KEY (scoped to this endpoint only). */
 export function isPublishAuth(authorization: string | undefined, env = process.env): boolean {
@@ -169,7 +178,9 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
     galleryId = recordGalleryArt({
       publishedId: id, fileId, thumbFileId, thumbPx, url, sha, createdAt: now,
       tags: opts.tags, xUrl: opts.xUrl, authorKey: opts.authorKey,
+      caption: opts.caption !== undefined ? opts.caption : '',
     });
+    if (opts.caption) db.prepare(`UPDATE published_arts SET caption = ? WHERE id = ?`).run(String(opts.caption).slice(0, 4000), id);
   } catch (e: any) { console.error(`[publish] art #${id}: gallery record failed`, e?.message); }
   console.log(`[publish] art #${id} -> gallery #${galleryId}, telegram message ${mid}`);
 
@@ -206,6 +217,20 @@ async function doPublish(bytes: Uint8Array, opts: PublishOpts): Promise<PublishR
     console.error(redact(`[publish] art #${id}: X post failed (Telegram/Discord kept): ${x.error}`));
     logPublishError({ stage: 'x', status: 502, error: x.error, sha, artId: id });
     await reportError('publish', `X: ${x.error}`).catch(() => {});
+  }
+
+  // 4) VK wall (only when a VK ID token is stored). Same file; never rolls Telegram/Discord/X back.
+  let vk: VkArtResult;
+  try { vk = await vkArtPoster(bytes, img.mime, opts.caption !== undefined ? { text: opts.caption } : {}); }
+  catch (e: any) { vk = { status: 'failed', error: String(e?.message || e).slice(0, 200) }; }
+  if (vk.status === 'posted') {
+    db.prepare(`UPDATE published_arts SET vk_url = ?, vk_post_id = ? WHERE id = ? AND vk_url = ''`).run(vk.url, vk.postId, id);
+    noteVkPost({ publishedId: id, postId: vk.postId, source: 'live' });
+    console.log(`[publish] art #${id} -> vk posted`);
+  } else if (vk.status === 'failed') {
+    console.error(redact(`[publish] art #${id}: VK post failed (Telegram/Discord/X kept): ${vk.error}`));
+    logPublishError({ stage: 'vk', status: 502, error: vk.error, sha, artId: id });
+    await reportError('publish', `VK: ${vk.error}`).catch(() => {});
   }
 
   autoCropsAfterPublish(galleryId, bytes); // ART_CROPS_AUTO=1: crops to the owner in Telegram, fire and forget
