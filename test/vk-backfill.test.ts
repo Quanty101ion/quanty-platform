@@ -53,16 +53,22 @@ bf._setVkBackfillPoster(async (_b, _m, caption) => {
   return { status: 'posted', postId: 200 + posted.length, url: 'https://vk.com/wall-240416218_' + (200 + posted.length) };
 });
 
-test('anchor ranges are 611-710 and 716-745, 130 posts, and preview does not start the queue', async () => {
-  assert.strictEqual(bf.backfillMessageIds().length, 130);
+test('anchor ranges are 611-710, 716-745 and 747-756, and preview does not start the queue', async () => {
+  assert.strictEqual(bf.backfillMessageIds().length, 140);
   assert.strictEqual(bf.backfillMessageIds()[0], 611);
   assert.ok(!bf.backfillMessageIds().includes(610));
   assert.ok(!bf.backfillMessageIds().includes(711));
-  assert.strictEqual(bf.backfillMessageIds().at(-1), 745);
+  assert.ok(!bf.backfillMessageIds().includes(746));
+  assert.ok(bf.backfillMessageIds().includes(747));
+  assert.strictEqual(bf.backfillMessageIds().at(-1), 756);
+  assert.deepStrictEqual(bf.vkBackfillRanges({ VK_BACKFILL_RANGES: '611-710,716-745,747-756' }), [[611, 710], [716, 745], [747, 756]]);
+  assert.deepStrictEqual(bf.vkBackfillRanges({ VK_BACKFILL_RANGES: 'nope' }), bf.vkBackfillRanges({}));
+  assert.strictEqual(bf.VK_BACKFILL_TICK_MS, 15_000);
+  assert.strictEqual(bf.vkBackfillSpacingMs({ VK_BACKFILL_SPACING_MS: '15000' }), 15_000);
   assert.strictEqual((await call('GET', '/api/admin/vk/backfill', undefined, '')).status, 403);
   const r = await call('GET', '/api/admin/vk/backfill');
   assert.strictEqual(r.status, 200);
-  assert.strictEqual(r.json.count, 129);
+  assert.strictEqual(r.json.count, 139);
   assert.strictEqual(r.json.items[0].tgMessageId, 611);
   assert.strictEqual(r.json.items[0].imageSource, 'hub');
   assert.strictEqual(r.json.items[1].tgMessageId, 613);
@@ -76,7 +82,7 @@ test('anchor ranges are 611-710 and 716-745, 130 posts, and preview does not sta
   let reads = 0;
   bf._setVkChannelReader(async (id) => { reads++; return { ok: true, fileId: 'ch-' + id, caption: '', date: 0 }; });
   const again = await bf.previewVkBackfill();
-  assert.strictEqual(again.count, 129);
+  assert.strictEqual(again.count, 139);
   assert.strictEqual(reads, 0, 'cached channel file ids and skips are reused');
   const cheap = await bf.previewVkBackfill({ resolveChannel: false });
   assert.strictEqual(cheap.queue.state, 'idle');
@@ -163,6 +169,33 @@ test('VK flood control and captcha leave the row pending and retry later', async
   assert.strictEqual(await bf.runVkBackfillTick(t + 1000), 'wait');
   assert.strictEqual((db.prepare('SELECT status FROM vk_backfill WHERE tg_message_id = ?').get(next.id) as any).status, 'pending');
   bf.pauseVkBackfill();
+});
+
+test('a deleted channel post is skipped, and new range ids append without resetting posted rows', async () => {
+  bf._setVkChannelReader(async (id) => {
+    if (id === 747) return { ok: false, skip: true, error: 'пост удалён или не найден' };
+    const row = channel.get(id);
+    if (!row || row.skip) return { ok: false, skip: true, error: row?.skip || 'нет поста' };
+    return { ok: true, fileId: row.fileId!, caption: row.caption || '', date: 0 };
+  });
+  db.prepare('DELETE FROM vk_backfill WHERE tg_message_id BETWEEN 747 AND 756').run();
+  const postedBefore = db.prepare(`SELECT tg_message_id, status, vk_post_id FROM vk_backfill WHERE status = 'posted' ORDER BY tg_message_id`).all();
+  db.prepare(`INSERT INTO kv (k, v) VALUES ('vk.backfill.state', 'running') ON CONFLICT(k) DO UPDATE SET v = 'running'`).run();
+  const added = await bf.appendMissingBackfillItems();
+  assert.ok(added >= 10);
+  assert.strictEqual((db.prepare('SELECT status, error FROM vk_backfill WHERE tg_message_id = 747').get() as any).status, 'skipped');
+  assert.match(String((db.prepare('SELECT error FROM vk_backfill WHERE tg_message_id = 747').get() as any).error), /удалён|не найден/);
+  assert.strictEqual((db.prepare('SELECT status FROM vk_backfill WHERE tg_message_id = 756').get() as any).status, 'pending');
+  const postedAfter = db.prepare(`SELECT tg_message_id, status, vk_post_id FROM vk_backfill WHERE status = 'posted' ORDER BY tg_message_id`).all();
+  assert.deepStrictEqual(postedAfter, postedBefore);
+  const next = db.prepare(`SELECT tg_message_id AS id FROM vk_backfill WHERE status = 'pending' ORDER BY tg_message_id LIMIT 1`).get() as { id: number };
+  assert.ok(next.id < 747, 'new posts stay behind the existing queue');
+  bf.pauseVkBackfill();
+  bf._setVkChannelReader(async (id) => {
+    const row = channel.get(id);
+    if (!row || row.skip) return { ok: false, skip: true, error: row?.skip || 'нет поста' };
+    return { ok: true, fileId: row.fileId!, caption: row.caption || '', date: 0 };
+  });
 });
 
 test('photo upload failure stays pending, and a failed row is requeued only when it has no VK post', async () => {

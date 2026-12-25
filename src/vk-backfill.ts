@@ -3,8 +3,9 @@
  *
  * Anchor confirmed by the owner: the last arts already on VK are Telegram posts 601–610
  * (@Quanty_family, shark beach batch, 2026-12-18). Backfill is every single-art post after that
- * in 611–710 and 716–745. Non-art posts (711 «Топ недели» and the rest of 711–715) are outside
- * those ranges. A post with no single photo is skipped.
+ * in the ranges from VK_BACKFILL_RANGES (default 611–710, 716–745 and 747–756).
+ * Non-art posts (711 «Топ недели» and the rest of 711–715) stay outside those ranges.
+ * A post with no single photo, or a deleted channel post, is skipped.
  *
  * Image and caption come from Hub history when published_arts.tg_message_id (or tg_url) matches.
  * Otherwise the bot, as channel admin, forwards the channel post to the owner, reads the photo
@@ -44,15 +45,48 @@ export function isRetryableVkError(error: string, code?: number): boolean {
 export const VK_BACKFILL_CHANNEL = 'Quanty_family';
 /** Last Telegram message already represented on the VK wall. */
 export const VK_BACKFILL_ANCHOR = 610;
-export const VK_BACKFILL_RANGES: [number, number][] = [[611, 710], [716, 745]];
+/** Default Telegram ranges. Override with VK_BACKFILL_RANGES, e.g. "611-710,716-745,747-756". */
+export const VK_BACKFILL_RANGES_DEFAULT = '611-710,716-745,747-756';
+export const VK_BACKFILL_TICK_MS = 15_000;
 const DAY_MS = 24 * 60 * 60_000;
+
+/** Parse "611-710,716-745,747-756". A bare id is a one-post range. Invalid text returns null. */
+export function parseVkBackfillRanges(raw: string): [number, number][] | null {
+  const parts = String(raw || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  const ranges: [number, number][] = [];
+  for (const part of parts) {
+    const m = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(part);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b < a || b - a > 5000) return null;
+    ranges.push([a, b]);
+  }
+  return ranges;
+}
+
+export function vkBackfillRanges(env: NodeJS.ProcessEnv = process.env): [number, number][] {
+  const parsed = parseVkBackfillRanges(String(env.VK_BACKFILL_RANGES || ''));
+  return parsed || parseVkBackfillRanges(VK_BACKFILL_RANGES_DEFAULT)!;
+}
+
+/** @deprecated Use vkBackfillRanges(). Kept so older callers still see the default ranges. */
+export const VK_BACKFILL_RANGES: [number, number][] = parseVkBackfillRanges(VK_BACKFILL_RANGES_DEFAULT)!;
 
 const kvGet = (k: string): string | null => (db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as any)?.v ?? null;
 const kvSet = (k: string, v: string) => { db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, v); };
 
-export function backfillMessageIds(): number[] {
+export function backfillMessageIds(env: NodeJS.ProcessEnv = process.env): number[] {
   const ids: number[] = [];
-  for (const [a, b] of VK_BACKFILL_RANGES) for (let n = a; n <= b; n++) ids.push(n);
+  const seen = new Set<number>();
+  for (const [a, b] of vkBackfillRanges(env)) {
+    for (let n = a; n <= b; n++) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      ids.push(n);
+    }
+  }
   return ids;
 }
 
@@ -115,7 +149,14 @@ async function readChannelPost(messageId: number): Promise<ChannelArt> {
   const ch = getChannel();
   const from = ch?.id || `@${VK_BACKFILL_CHANNEL}`;
   const fwd = await callApi('forwardMessage', { chat_id: owner, from_chat_id: from, message_id: messageId, disable_notification: true });
-  if (!fwd?.ok || !fwd.result) return { ok: false, skip: false, error: String(fwd?.description || 'не удалось переслать пост канала').slice(0, 180) };
+  if (!fwd?.ok || !fwd.result) {
+    const desc = String(fwd?.description || 'не удалось переслать пост канала');
+    // Deleted or never-existed channel posts must not fail the queue.
+    if (/message to forward not found|message not found|MESSAGE_ID_INVALID|message_id_invalid/i.test(desc)) {
+      return { ok: false, skip: true, error: 'пост удалён или не найден' };
+    }
+    return { ok: false, skip: false, error: desc.slice(0, 180) };
+  }
   const msg = fwd.result;
   const fwdId = Number(msg.message_id);
   try {
@@ -213,7 +254,7 @@ export async function previewVkBackfill(opts: { resolveChannel?: boolean } = {})
   const fromHub = items.filter(i => i.imageSource === 'hub').length;
   const fromChannel = items.filter(i => i.imageSource === 'channel').length;
   const notes: string[] = [
-    `Якорь: на стене VK уже есть арты Telegram-постов 601–${VK_BACKFILL_ANCHOR}. Бэкафилл — одиночные арты ${VK_BACKFILL_RANGES.map(([a, b]) => `${a}–${b}`).join(' и ')}, сначала старые.`,
+    `Якорь: на стене VK уже есть арты Telegram-постов 601–${VK_BACKFILL_ANCHOR}. Бэкафилл — одиночные арты ${vkBackfillRanges().map(([a, b]) => `${a}–${b}`).join(' и ')}, сначала старые.`,
   ];
   if (fromChannel) notes.push(`${fromChannel} артов нет в истории Hub (нет tg_message_id / file_id). Картинка и подпись читаются из поста канала @${VK_BACKFILL_CHANNEL}.`);
   if (fromHub) notes.push(`${fromHub} артов найдены в истории Hub по Telegram message id.`);
@@ -229,7 +270,7 @@ export async function previewVkBackfill(opts: { resolveChannel?: boolean } = {})
     fromHub,
     fromChannel,
     skipped,
-    anchor: { lastOnVk: [601, VK_BACKFILL_ANCHOR], ranges: VK_BACKFILL_RANGES },
+    anchor: { lastOnVk: [601, VK_BACKFILL_ANCHOR], ranges: vkBackfillRanges() },
     oldestFirst: true,
     notes,
     items,
@@ -288,28 +329,57 @@ export function queueStatus() {
   };
 }
 
+async function enqueueOne(id: number, now: number, onlyIfMissing: boolean) {
+  if (onlyIfMissing && db.prepare('SELECT 1 FROM vk_backfill WHERE tg_message_id = ?').get(id)) return false;
+  if (alreadyPosted(id)) {
+    db.prepare(`INSERT INTO vk_backfill (tg_message_id, status, updated_at) VALUES (?, 'posted', ?)
+      ON CONFLICT(tg_message_id) DO UPDATE SET status = 'posted', updated_at = excluded.updated_at`).run(id, now);
+    return true;
+  }
+  const item = await describe(id, true);
+  if (item.skip || !item.hasImage) {
+    // A temporary channel read stays pending so the next tick can try again. A deleted post is skipped.
+    if (!item.skip && item.missing.includes('image')) {
+      db.prepare(`INSERT INTO vk_backfill (tg_message_id, published_id, status, error, updated_at) VALUES (?, ?, 'pending', ?, ?)
+        ON CONFLICT(tg_message_id) DO UPDATE SET status = CASE WHEN vk_backfill.status IN ('posted', 'uncertain', 'posting') THEN vk_backfill.status ELSE 'pending' END,
+          error = excluded.error, updated_at = excluded.updated_at`)
+        .run(id, item.publishedId, 'нет картинки', now);
+      return true;
+    }
+    db.prepare(`INSERT INTO vk_backfill (tg_message_id, published_id, status, error, updated_at) VALUES (?, ?, 'skipped', ?, ?)
+      ON CONFLICT(tg_message_id) DO UPDATE SET status = 'skipped', error = excluded.error, updated_at = excluded.updated_at`)
+      .run(id, item.publishedId, item.skip || 'нет картинки', now);
+    return true;
+  }
+  db.prepare(`INSERT INTO vk_backfill (tg_message_id, published_id, status, caption, updated_at) VALUES (?, ?, 'pending', ?, ?)
+    ON CONFLICT(tg_message_id) DO UPDATE SET status = CASE WHEN vk_backfill.status IN ('posted', 'uncertain', 'posting') THEN vk_backfill.status ELSE 'pending' END,
+      published_id = COALESCE(vk_backfill.published_id, excluded.published_id),
+      caption = CASE WHEN excluded.caption != '' THEN excluded.caption ELSE vk_backfill.caption END,
+      updated_at = excluded.updated_at`)
+    .run(id, item.publishedId, item.caption, now);
+  return true;
+}
+
 async function enqueueRange() {
   const now = Date.now();
+  for (const id of backfillMessageIds()) await enqueueOne(id, now, false);
+}
+
+/**
+ * Add Telegram ids that are in the current ranges but not yet in the queue.
+ * Existing rows stay as they are, so a running backfill keeps its place and new posts go last
+ * (the tick always takes the lowest pending Telegram id).
+ */
+export async function appendMissingBackfillItems(): Promise<number> {
+  const state = vkBackfillState();
+  if (state !== 'running' && state !== 'paused') return 0;
+  const now = Date.now();
+  let added = 0;
   for (const id of backfillMessageIds()) {
-    if (alreadyPosted(id)) {
-      db.prepare(`INSERT INTO vk_backfill (tg_message_id, status, updated_at) VALUES (?, 'posted', ?)
-        ON CONFLICT(tg_message_id) DO UPDATE SET status = 'posted', updated_at = excluded.updated_at`).run(id, now);
-      continue;
-    }
-    const item = await describe(id, true);
-    if (item.skip || !item.hasImage) {
-      db.prepare(`INSERT INTO vk_backfill (tg_message_id, published_id, status, error, updated_at) VALUES (?, ?, 'skipped', ?, ?)
-        ON CONFLICT(tg_message_id) DO UPDATE SET status = 'skipped', error = excluded.error, updated_at = excluded.updated_at`)
-        .run(id, item.publishedId, item.skip || 'нет картинки', now);
-      continue;
-    }
-    db.prepare(`INSERT INTO vk_backfill (tg_message_id, published_id, status, caption, updated_at) VALUES (?, ?, 'pending', ?, ?)
-      ON CONFLICT(tg_message_id) DO UPDATE SET status = CASE WHEN vk_backfill.status IN ('posted', 'uncertain', 'posting') THEN vk_backfill.status ELSE 'pending' END,
-        published_id = COALESCE(vk_backfill.published_id, excluded.published_id),
-        caption = CASE WHEN excluded.caption != '' THEN excluded.caption ELSE vk_backfill.caption END,
-        updated_at = excluded.updated_at`)
-      .run(id, item.publishedId, item.caption, now);
+    if (await enqueueOne(id, now, true)) added++;
   }
+  if (added) console.log(`[vk-backfill] appended ${added} posts from the current ranges`);
+  return added;
 }
 
 export async function startVkBackfill(): Promise<{ ok: true; queue: ReturnType<typeof queueStatus> } | { ok: false; status: number; error: string }> {
@@ -361,9 +431,10 @@ let loader: Loader = loadArt;
 export const _setVkBackfillLoader = (f: Loader | null) => { loader = f || loadArt; };
 
 let ticking = false;
+let appending = false;
 export async function runVkBackfillTick(now = Date.now()): Promise<'idle' | 'wait' | 'posted' | 'skipped' | 'failed'> {
   if (vkBackfillState() !== 'running') return 'idle';
-  if (ticking) return 'wait';
+  if (ticking || appending) return 'wait';
   ticking = true;
   try {
     db.prepare(`UPDATE vk_backfill SET status = 'uncertain', error = 'прервано при публикации — проверь стену, автоповтора нет', updated_at = ?
@@ -422,11 +493,17 @@ export async function runVkBackfillTick(now = Date.now()): Promise<'idle' | 'wai
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
-export function startVkBackfillScheduler(everyMs = 60_000) {
+export function startVkBackfillScheduler(everyMs = VK_BACKFILL_TICK_MS) {
   if (timer) return;
   timer = setInterval(() => { runVkBackfillTick().catch(e => console.error('[vk-backfill] tick', e?.message || e)); }, everyMs);
   timer.unref?.();
   requeueRetryableVkFailures();
+  if (vkBackfillState() === 'running' || vkBackfillState() === 'paused') {
+    appending = true;
+    appendMissingBackfillItems()
+      .catch(e => console.error('[vk-backfill] append', e?.message || e))
+      .finally(() => { appending = false; });
+  }
   if (vkBackfillState() === 'running') console.log('[vk-backfill] resuming queue started earlier');
   else console.log('[vk-backfill] idle until the owner starts it');
 }
