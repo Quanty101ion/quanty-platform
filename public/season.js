@@ -52,11 +52,23 @@
     if (n.days > 0) return lng === 'en' ? n.days + ' d' : n.days + ' дн.';
     return lng === 'en' ? n.hours + ' h' : n.hours + ' ч';
   }
+  function newYearDecorPeriod(now) {
+    var e = new Date((now == null ? Date.now() : now) + 5 * 3600000), m = e.getUTCMonth() + 1, dd = e.getUTCDate();
+    return (m === 12 && dd >= 15) || (m === 1 && dd <= 15);
+  }
   function apply(season) {
     var d = doc(); if (!d || !d.body) return;
     if (root.QSeasonOverride) { try { season = root.QSeasonOverride(season); } catch (e) {} }
     // The visitor's own "decor off" (website toggle, localStorage quanty-decor) also applies in the Mini App.
     try { if (root.localStorage && root.localStorage.getItem('quanty-decor') === 'off') season = null; } catch (e) {}
+    // New Year decor by the calendar when nothing else set a season: Dec 15 - Jan 15 (Yekaterinburg),
+    // unless the visitor switched the decor off. A visitor's "on" shows the New Year decor on any date.
+    try {
+      var pref = null; try { pref = root.localStorage && root.localStorage.getItem('quanty-decor'); } catch (e) {}
+      if (pref !== 'off' && !(season && season.theme) && (pref === 'on' ? true : newYearDecorPeriod())) {
+        var nn = NAMES.newyear; season = { theme: 'newyear', name: nn };
+      }
+    } catch (e) {}
     clear();
     if (!season || !season.theme || !THEMES[season.theme]) return;
     var t = THEMES[season.theme];
@@ -85,7 +97,7 @@
       apply(s);
     }).catch(function () {});
   }
-  root.QSeason = { newYearLeft: newYearLeft, newYearShort: newYearShort, THEMES: THEMES, NAMES: NAMES, apply: apply, reload: load, refresh: function () { apply(last); } };
+  root.QSeason = { newYearLeft: newYearLeft, newYearShort: newYearShort, THEMES: THEMES, NAMES: NAMES, apply: apply, reload: load, refresh: function () { apply(last); }, newYearDecorPeriod: newYearDecorPeriod };
   if (doc()) {
     var go = function () { load(); if (root.QI && root.QI.onChange) root.QI.onChange(function () { if (last) apply(last); }); };
     if (doc().readyState === 'loading') doc().addEventListener('DOMContentLoaded', go); else go();
