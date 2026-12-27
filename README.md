@@ -22,6 +22,7 @@
 | `OWNER_TELEGRAM_ID` | Telegram id владельца (Quanty). `/status`, `/tasks`, `/orders`, `/weektop` и управление голосованием только для него |
 | `OWNER_DISCORD_ID` | необязательно: Discord id владельца; без него /status и /tasks в Discord никому не отвечают |
 | `ADMIN_TOKEN` | секрет для управления в дашборде (кнопка «Админ») и `/api/admin/*`. Также подходит для `POST /api/publish-art` |
+| `QH_DESKTOP_MONITOR_TOKEN` | необязательно: отдельный ключ только для чтения `GET /api/desktop/metrics`. 43–128 символов `A–Z a–z 0–9 _ -`. Пусто или недопустимое значение — маршрут отвечает 404. Нельзя совпадать с `ADMIN_TOKEN` и другими секретами |
 | `PUBLISH_KEY` | необязательно: отдельный секрет только для `POST /api/publish-art` и `POST /api/publish-art/:id/x-url`. К остальной админке доступа не даёт |
 | `PUBLISH_QUEUE_MS` | необязательно: период планировщика календаря артов в миллисекундах (по умолчанию 20000, от 5000 до 600000) |
 | `LAPTOP_KEY` | ключ для `POST /api/heartbeat` |
@@ -87,6 +88,7 @@
 ## API
 
 - `GET /api/health`
+- `GET /api/desktop/metrics` — снимок для Windows-клиента: `capturedAt`, `startedAt`, `uptimeSec`, `memory.rssMb`, `memory.limitMb` (порог `MONITOR_MEMORY_MB`), `telegram.mode`, `telegram.lastUpdateAt`, `discord.configured`, `discord.state`, `alerts.enabled`. Нужен `Authorization: Bearer <QH_DESKTOP_MONITOR_TOKEN>`. Без ключа в конфиге — 404, чужой ключ — 401, не GET — 405, query — 400. Админ-ключ сюда не подходит
 - `GET /api/poll` — варианты и голоса (с заголовком `X-Telegram-Init-Data` ещё и `myVote`)
 - `POST /api/vote` `{optionId}` — только из Mini App, initData проверяется по HMAC-SHA256; один голос на пользователя (повторный голос меняет выбор)
 - `GET /api/me` — `{ owner, user }` по initData
