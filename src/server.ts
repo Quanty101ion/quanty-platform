@@ -31,6 +31,7 @@ import * as backups from './backup.ts';
 import { artBackupStatus, autoEnabled as artBackupAuto, runArtBackup } from './art-backup.ts';
 import { archiveMissing } from './art-archive.ts';
 import { metrics, noteTelegramActivity, reportError, setFatalDrain, startMonitor } from './monitor.ts';
+import { desktopMonitor } from './desktop-monitor.ts';
 import { handleGallery, parsePublishMeta, normalizeTags, normalizeXUrl, normalizeAuthorKey, startArtOfDayScheduler, listLikedByUser } from './gallery.ts';
 import { startWeekTopScheduler } from './weektop.ts';
 import { startDigestScheduler } from './owner-digest.ts';
@@ -628,6 +629,11 @@ export const server = createServer(async (req, res) => {
       if (!secretEquals(String(req.headers['x-laptop-key'] || ''), LAPTOP_KEY)) return json(res, 401, { error: 'bad key' });
       store.saveHeartbeat(await readBody(req));
       return json(res, 200, { ok: true });
+    }
+
+    if (p === '/api/desktop/metrics') {
+      const reply = desktopMonitor(m, url, req.headersDistinct.authorization, metrics, process.env);
+      return json(res, reply.code, reply.body, reply.code === 405 ? { allow: 'GET' } : {});
     }
 
     if (p.startsWith('/api/admin/')) {
