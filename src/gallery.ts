@@ -12,6 +12,7 @@
  * posts; the scheduler posts that same pinned id.
  */
 import { db } from './db.ts';
+import { isLocalFileId, readLocalImage } from './gallery-channel-import.ts';
 import { isTelegramOwner } from './auth.ts';
 import { getChannel, callApi } from './channel.ts';
 import { tg as realTg } from './tgapi.ts';
@@ -252,7 +253,12 @@ export function recordGalleryArt(row: GalleryRecord): number {
   const thumbPx = Math.max(0, Math.floor(Number(row.thumbPx) || 0));
   // The X link lives on published_arts (one copy). Empty input never clears a link set elsewhere.
   if (xUrl) db.prepare('UPDATE published_arts SET x_url = ? WHERE id = ?').run(xUrl, row.publishedId);
-  const existing = db.prepare('SELECT id FROM gallery_arts WHERE published_id = ?').get(row.publishedId) as any;
+  let existing = db.prepare('SELECT id FROM gallery_arts WHERE published_id = ?').get(row.publishedId) as any;
+  // A channel_post update can record the same Telegram post first (published_id NULL): reuse that row.
+  if (!existing && row.url) {
+    existing = db.prepare('SELECT id FROM gallery_arts WHERE published_id IS NULL AND url = ? ORDER BY id LIMIT 1').get(row.url) as any;
+    if (existing) db.prepare('UPDATE gallery_arts SET published_id = ? WHERE id = ?').run(row.publishedId, existing.id);
+  }
   if (existing) {
     db.prepare(`UPDATE gallery_arts SET file_id = ?, thumb_file_id = ?, thumb_px = ?, url = ?, sha = ?, tags = ?,
       author_key = ?, author_name = ?, title = ?, caption = ? WHERE id = ?`)
@@ -531,6 +537,8 @@ async function readCapped(r: Response, max: number): Promise<Uint8Array | null> 
  * Content-Type comes from that sniff, not from the file name.
  */
 async function loadTelegramFile(fileId: string): Promise<Loaded> {
+  // Images imported from channel posts without a Telegram file_id are kept on the volume.
+  if (isLocalFileId(fileId)) return readLocalImage(fileId);
   if (fileLoader) return fileLoader(fileId);
   const token = process.env.TELEGRAM_BOT_TOKEN || '';
   if (!token) return { ok: false, status: 503, error: 'Нужен TELEGRAM_BOT_TOKEN' };
