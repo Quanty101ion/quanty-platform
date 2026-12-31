@@ -22,6 +22,7 @@ import { xReady, xAuthMode, oauth2StartUrl, oauth2Callback, oauth2Disconnect } f
 import { xArtAutopostEnabled } from './xpost.ts';
 import { vkConnectHtml, vkCallbackHtml, vkDisconnect, vkExchange, vkReady, vkStart, vkStatus } from './vkauth.ts';
 import { pauseVkBackfill, previewVkBackfill, startVkBackfill, startVkBackfillScheduler } from './vk-backfill.ts';
+import { directVkStatus, publishDirectVk } from './vk-direct.ts';
 import { isBlockedTelegram } from './moderation.ts';
 import { clientIp, errText, fetchPublicHttps, logError, readEnvInt, readLimited as readLimitedOrThrow } from './net.ts';
 import { checkHttp } from './ratelimit.ts';
@@ -772,6 +773,28 @@ export const server = createServer(async (req, res) => {
         return r.ok ? json(res, 200, r) : json(res, r.status, { error: r.error });
       }
       if (m === 'POST' && p === '/api/admin/vk/backfill/pause') return json(res, 200, pauseVkBackfill());
+      if (p === '/api/admin/vk/direct') {
+        if (m === 'GET') {
+          const from = Number(url.searchParams.get('from')), to = Number(url.searchParams.get('to'));
+          if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 1 || to < from || to - from > 100) return json(res, 400, { error: 'Некорректный диапазон' });
+          return json(res, 200, { items: directVkStatus(from, to) });
+        }
+        if (m === 'POST') {
+          if (url.searchParams.get('confirm') !== 'true') return json(res, 400, { error: 'Нужно подтверждение (confirm=true)' });
+          const raw = await readLimited(req, 12 * 1024 * 1024);
+          if ('error' in raw) return json(res, raw.status, { error: raw.error });
+          const encoded = req.headers['x-vk-caption'];
+          let caption: string | undefined;
+          try {
+            if (encoded !== undefined) {
+              if (typeof encoded !== 'string') throw new Error('caption');
+              caption = decodeURIComponent(encoded);
+            }
+          } catch { return json(res, 400, { error: 'Некорректная подпись' }); }
+          const result = await publishDirectVk(Number(url.searchParams.get('tg')), raw.buf, caption);
+          return json(res, result.code, result.body);
+        }
+      }
       if (m === 'GET' && p === '/api/admin/x/oauth2/start') {
         const base = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
         if (!base) return json(res, 503, { error: 'Нужен PUBLIC_URL' });
