@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { importChannelArts, storedChannelCandidates } from './gallery-channel-import.ts';
 import { recordRequest, cacheGet, cachePut, cacheInvalidate } from './perf.ts';
 import { open as openFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
@@ -965,6 +966,16 @@ export const server = createServer(async (req, res) => {
         }
         const r = await approveInbox(id, { force: url.searchParams.get('force') === '1' });
         return r.ok ? json(res, 200, { ok: true, id: r.id, publishedId: r.publishedId }) : json(res, r.status, { error: r.error });
+      }
+      // Import already published channel arts into the gallery (database only, nothing is posted). dryRun defaults to true.
+      if (p === '/api/admin/gallery/import-channel') {
+        if (m === 'GET') return json(res, 200, { stored: storedChannelCandidates() });
+        if (m === 'POST') {
+          const body = await readBody(req, 64 * 1024 * 1024).catch(() => null);
+          if (!body) return json(res, 400, { error: 'bad request' });
+          const r = importChannelArts(body);
+          return r.ok ? json(res, 200, r.report) : json(res, r.status, { error: r.error });
+        }
       }
       if (m === 'GET' && p === '/api/admin/portfolio') return json(res, 200, portfolioAdminList());
       if (m === 'POST' && p === '/api/admin/portfolio') {

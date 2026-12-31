@@ -4,6 +4,7 @@
  * Publishing is owner-only. Nothing is ever posted unless the owner asks for it.
  */
 import { noteSiteNews } from './site-news.ts';
+import { recordChannelArt } from './gallery-channel-import.ts';
 import { createHash } from 'node:crypto';
 import { db, pollResults, castVote } from './db.ts';
 import { sendPollWithFallback } from './votes.ts';
@@ -420,7 +421,7 @@ export async function handleChannelUpdate(u: any, now = Date.now()): Promise<boo
     noteUpdateChats(u, now);
     if (u.chat_member) { await onChatMemberUpdate(u.chat_member, getChannel()?.id ?? null, now); await extrasChatMember(u.chat_member, now); return true; }
     if (u.my_chat_member) return await onMyChatMember(u);
-    if (u.channel_post || u.edited_channel_post) { const post = u.channel_post || u.edited_channel_post; noteChannelPost(post); noteSiteNews(post, getChannel()?.id); return true; }
+    if (u.channel_post || u.edited_channel_post) { const post = u.channel_post || u.edited_channel_post; noteChannelPost(post); noteSiteNews(post, getChannel()?.id); if (u.channel_post) recordChannelArt(u.channel_post); return true; }
     if (u.message_reaction_count) { noteReactionCount(u.message_reaction_count); return true; }
     if (u.message_reaction) { telegramArtReaction(u.message_reaction, now); return true; } // XP for reactions on art posts
     if (u.callback_query) {
