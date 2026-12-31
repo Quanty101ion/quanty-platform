@@ -62,7 +62,7 @@ async function vkMethod(method: string, params: Record<string, string>, token: s
   return { ok: true, response: json?.response };
 }
 
-export type VkPostOpts = { text?: string; force?: boolean };
+export type VkPostOpts = { text?: string; caption?: string; force?: boolean };
 
 const VK_JPEG_QUALITY = 92;
 const VK_MAX_SIDE = 2560;
@@ -148,11 +148,13 @@ export async function postArtToVk(bytes: Uint8Array, mime: string, env: NodeJS.P
     const photoId = photo?.id;
     if (ownerId == null || photoId == null) return { status: 'failed', error: 'VK не вернул id фото' };
 
-    // VK wall posts are picture-only. Lore captions stay on Telegram and X.
+    // VK wall posts are picture-only unless an explicit caption is provided.
+    const caption = vkCaption(opts.caption);
     const posted = await vkMethod('wall.post', {
       owner_id: String(-groupId),
       from_group: '1',
       attachments: `photo${ownerId}_${photoId}`,
+      ...(caption ? { message: caption } : {}),
     }, token);
     if (!posted.ok) return { status: 'failed', error: `пост: ${posted.error}`, ...(posted.code ? { code: posted.code } : {}) };
     const postId = Number(posted.response?.post_id);
@@ -196,6 +198,22 @@ async function report(r: VkArtResult, tgUrl: string): Promise<VkArtResult> {
     } catch { /* logging must not throw */ }
   }
   return r;
+}
+
+/** Read back a community post to verify the published caption and attachment. */
+export async function verifyVkArt(postId: number, env: NodeJS.ProcessEnv = process.env) {
+  try {
+    const groupId = vkGroupId(env);
+    const token = await vkAccessToken(env);
+    const r = await vkMethod('wall.getById', { posts: `-${groupId}_${postId}` }, token);
+    if (!r.ok) return { verified: false, error: r.error };
+    const items = Array.isArray(r.response) ? r.response : r.response?.items;
+    const post = Array.isArray(items) ? items.find((x: any) => Number(x.id) === postId && Number(x.owner_id) === -groupId) : null;
+    if (!post) return { verified: false, error: 'VK не вернул пост для проверки' };
+    return { verified: true, text: String(post.text ?? ''), ownerId: post.owner_id, fromId: post.from_id, attachments: (post.attachments || []).map((x: any) => x.type) };
+  } catch (e) {
+    return { verified: false, error: redact(errText(e)).slice(0, 200) };
+  }
 }
 
 export { vkStatus };

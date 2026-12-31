@@ -265,3 +265,55 @@ test('missing token skips VK; missing wall/photos skips; groups is not required'
   vk.vkDisconnect();
   vk._setVkAuthFetch(null);
 });
+
+test('admin direct VK upload sends an explicit caption to the community and prevents duplicates', async () => {
+  vk.vkDisconnect();
+  const start = vk.vkStart();
+  assert.ok(start.ok);
+  vk._setVkAuthFetch((async () => new Response(JSON.stringify({
+    access_token: 'direct-token', refresh_token: 'direct-refresh', expires_in: 3600, user_id: 7, scope: 'wall photos',
+  }), { status: 200 })) as typeof fetch);
+  assert.ok((await vk.vkExchange('c', 'd', start.state)).ok);
+  const posts: URLSearchParams[] = [];
+  vp._setVkFetch((async (url: any, init: any) => {
+    const u = String(url);
+    const respond = (response: any) => new Response(JSON.stringify({ response }), { status: 200 });
+    if (u.includes('photos.getWallUploadServer')) return respond({ upload_url: 'https://pu.vk.ru/upload.php' });
+    if (u === 'https://pu.vk.ru/upload.php') return new Response(JSON.stringify({ server: 1, photo: '[{}]', hash: 'abc' }), { status: 200 });
+    if (u.includes('photos.saveWallPhoto')) return respond([{ owner_id: -240416218, id: 99 }]);
+    if (u.endsWith('wall.post')) { posts.push(new URLSearchParams(String(init.body))); return respond({ post_id: 100 + posts.length }); }
+    if (u.endsWith('wall.getById')) return respond({ items: [{ id: 100 + posts.length, owner_id: -240416218, from_id: -240416218, text: posts.at(-1)?.get('message') || '', attachments: [{ type: 'photo' }] }] });
+    return new Response('{}', { status: 500 });
+  }) as typeof fetch);
+  try {
+    const caption = 'С наступающим 2027 годом!\nHappy New Year 2027!';
+    const send = async (id: number, auth: boolean, text?: string) => {
+      const r = await fetch(`http://127.0.0.1:${port}/api/admin/vk/direct?confirm=true&tg=${id}`, {
+        method: 'POST',
+        headers: { ...(auth ? { authorization: 'Bearer adm-vk' } : {}), 'content-type': 'image/jpeg', ...(text ? { 'x-vk-caption': encodeURIComponent(text) } : {}) },
+        body: jpeg(1),
+      });
+      return { status: r.status, body: await r.json() as any };
+    };
+    assert.strictEqual((await send(90001, false, caption)).status, 403);
+    assert.strictEqual(posts.length, 0);
+    const first = await send(90001, true, caption);
+    assert.strictEqual(first.status, 200, JSON.stringify(first.body));
+    assert.strictEqual(posts.length, 1);
+    assert.strictEqual(posts[0].get('message'), caption);
+    assert.strictEqual(posts[0].get('owner_id'), '-240416218');
+    assert.strictEqual(posts[0].get('from_group'), '1');
+    assert.strictEqual(first.body.verification.text, caption);
+    const duplicate = await send(90001, true, caption);
+    assert.strictEqual(duplicate.body.existing, true);
+    assert.strictEqual(posts.length, 1);
+    const plain = await send(90002, true);
+    assert.strictEqual(plain.status, 200);
+    assert.strictEqual(posts[1].has('message'), false);
+    const status = await call('GET', '/api/admin/vk/direct?from=90001&to=90002');
+    assert.strictEqual(status.json.items.length, 2);
+  } finally {
+    vp._setVkFetch(null);
+    vk._setVkAuthFetch(null);
+  }
+});
